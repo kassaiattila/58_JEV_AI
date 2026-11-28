@@ -288,6 +288,18 @@ def test_an_absolute_hooks_path_to_the_checkouts_own_hooks_counts(repo, tmp_path
     assert not data_guard.hooks_installed(repo)
 
 
+def test_a_linked_worktree_counts_the_main_checkouts_absolute_hooks_path(repo):
+    """281: the shared config holds the main checkout's absolute hooks folder; a linked worktree reads the same
+    config, and there that path counts as installed too."""
+    (repo / "a.txt").write_text("a\n", encoding="utf-8")
+    _git(repo, "add", "a.txt")
+    _git(repo, "commit", "-q", "-m", "init")
+    worktree = repo / "wt"
+    _git(repo, "worktree", "add", "-q", "-b", "side", str(worktree))
+    _git(repo, "config", "core.hooksPath", str(repo / "scripts" / "githooks"))
+    assert data_guard.hooks_installed(worktree)
+
+
 def test_report_gives_only_the_matching_advice():
     value = data_guard.Finding("a.py", 1, "hu_tax_id", "13***42")
     path = data_guard.Finding("docs/BACKLOG.md", 0, "internal_doc", "belső")

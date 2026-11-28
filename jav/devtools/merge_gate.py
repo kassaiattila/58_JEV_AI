@@ -144,8 +144,10 @@ def merge_heads(root: Path) -> list[str]:
     path = path if path.is_absolute() else root / path
     try:
         heads = [line.strip() for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
-    except OSError:
+    except FileNotFoundError:
         heads = []
+    except OSError as exc:  # a MERGE_HEAD that exists but cannot be read is never "no merge in progress"
+        raise GateError(f"MERGE_HEAD cannot be read ({exc})") from exc
     if heads:
         return heads
     words = os.environ.get("GIT_REFLOG_ACTION", "").split()
@@ -432,6 +434,7 @@ class Audit:
     ok: bool
     summary: str
     problems: list[str] = field(default_factory=list)
+    active: bool = True  # False while `since` is unset: the audit layer is off
 
 
 def audit(root: Path, config: dict, ref: str = PROTECTED, since: str | None = None) -> Audit:
@@ -439,7 +442,7 @@ def audit(root: Path, config: dict, ref: str = PROTECTED, since: str | None = No
     merged commit; the verdict files too where this machine has them."""
     since = since or config.get("since")
     if not since:
-        return Audit(True, "not active: `since` is not set in configs/dev_gate.json")
+        return Audit(True, "not active: `since` is not set in configs/dev_gate.json", active=False)
     try:
         since_sha, head = resolve(root, since), resolve(root, ref)
     except GateError as exc:
@@ -607,7 +610,8 @@ if __name__ == "__main__":
     raise SystemExit(main())
 
 
-__all__ = ["Audit", "Evaluation", "GateError", "LensResult", "audit", "evaluate", "gate_applies", "hook_check",
+__all__ = ["Audit", "Evaluation", "GateError", "LensResult", "audit", "check_rules", "evaluate", "gate_applies",
+           "hook_check", "load_config", "parallel_state",
            "hook_commit_msg", "hook_pre_push", "main", "main_checkout", "merge_heads", "record_override",
            "slice_scope_problems",
            "status_text", "transcript_problem", "verdict_line"]

@@ -301,7 +301,8 @@ def merge_gate_status() -> tuple[bool, str]:
         parts.append("all: python -m jav.devtools.merge_gate audit")
     if ff.stdout.strip() != "false":
         parts.insert(0, "merge.ff is not false (python -m jav.cli hooks-install)")
-    return result.ok and ff.stdout.strip() == "false", "; ".join(parts)
+    # a layer of the gate that is off (no `since`) is not a green one
+    return result.active and result.ok and ff.stdout.strip() == "false", "; ".join(parts)
 
 
 def lang_guard_status() -> tuple[bool, str]:

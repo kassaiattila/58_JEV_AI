@@ -450,6 +450,29 @@ def test_the_doctors_static_checks_see_merge_ff_and_a_worktreeinclude(guard, mon
     assert not checks["merge.ff ="] and not checks["no .worktreeinclude"]
 
 
+def test_the_doctor_accepts_the_main_checkouts_absolute_hooks_path_from_a_worktree(guard, monkeypatch, repo,
+                                                                                    tmp_path) -> None:
+    worktree = tmp_path / "proj_worktrees" / "dev"
+    _git(repo, "worktree", "add", "-q", "-b", "dev-2", str(worktree))
+    monkeypatch.setattr(guard, "ROOT", worktree)
+    _git(repo, "config", "core.hooksPath", str(repo / "scripts" / "githooks"))  # as Claude Code rewrites it
+    checks = dict((line.split(" ")[0] + " " + line.split(" ")[1], ok) for ok, line in guard.doctor_static())
+    assert checks["core.hooksPath ="]
+    _git(repo, "config", "core.hooksPath", str(tmp_path / "elsewhere"))
+    checks = dict((line.split(" ")[0] + " " + line.split(" ")[1], ok) for ok, line in guard.doctor_static())
+    assert not checks["core.hooksPath ="]
+
+
+def test_an_unreadable_parallel_state_is_never_reset_by_the_doctor(guard, monkeypatch, capsys) -> None:
+    monkeypatch.setattr(guard, "canary_check", lambda: (True, "refused and reported"))
+    monkeypatch.setattr(guard, "doctor_static", lambda: [(True, "a")])
+    guard.STATE.parent.mkdir(parents=True, exist_ok=True)
+    guard.STATE.write_text("{not json", encoding="utf-8")
+    assert guard.doctor(["--check"]) == 1
+    assert "cannot be read" in capsys.readouterr().out
+    assert guard.STATE.read_text(encoding="utf-8") == "{not json"  # left as it was, never "the mode is off"
+
+
 def test_doctor_check_records_the_time_only_when_green(guard, monkeypatch, capsys) -> None:
     monkeypatch.setattr(guard, "canary_check", lambda: (True, "refused and reported"))
     monkeypatch.setattr(guard, "doctor_static", lambda: [(True, "a"), (False, "b")])

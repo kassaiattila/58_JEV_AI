@@ -158,3 +158,22 @@ def test_the_result_is_json_and_the_table_marks_an_unfinished_leakage(repo: Path
     lines = sm.table(result)
     assert any(line.startswith("102") and line.rstrip().endswith("1*") for line in lines)
     assert lines[-1].startswith("* fewer than two later stages")
+
+
+def test_the_command_writes_the_json_and_names_an_unknown_stage(repo: Path, tmp_path: Path, monkeypatch,
+                                                                 capsys) -> None:
+    import argparse
+
+    from jav.cli import maintenance_cli
+    from jav.core import config, devstate
+
+    monkeypatch.setattr(config, "PROJECT_ROOT", repo)
+    monkeypatch.setattr(devstate, "docs_root", lambda: tmp_path)
+    out = tmp_path / "metrics.json"
+    args = argparse.Namespace(ref="main", stages="101, 102", slices=["101=2"], gap_minutes=45.0, out=str(out))
+    assert maintenance_cli.cmd_stage_metrics(args) == 0
+    data = json.loads(out.read_text(encoding="utf-8"))
+    assert sorted(_by_stage(data)) == ["101", "102"] and _by_stage(data)["101"]["slices"] == 2
+    args.stages, args.out = "999", None
+    assert maintenance_cli.cmd_stage_metrics(args) == 2
+    assert "no stage metrics" in capsys.readouterr().out

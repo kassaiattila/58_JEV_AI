@@ -78,7 +78,9 @@ def repo(tmp_path) -> Path:
 
 def _record(main: Path, sha: str, lens: str, *, verdict: str = "PASS", target: str = "main", run: int = 1,
             findings: list | None = None, agent: str = "r1", transcript: bool = True, agent_type: str = "jav-reviewer",
-            other_report: bool = False) -> Path:
+            other_report: bool = False, as_text: int = 0, transcript_agent: str | None = None) -> Path:
+    """A verdict record as the role guard writes it, with the reviewer's transcript: the report handed back through
+    SubagentHandback, or (`as_text`) a plain final message in that many text parts (the SubagentStop route)."""
     block = {"schema": "jav.review/2", "lens": lens, "scope": "stage", "target": target, "branch": "stage-1",
              "head_sha": sha, "verdict": verdict, "findings": findings or []}
     message = f"Reviewed through the {lens} lens.\n\n```json\n{json.dumps(block, indent=2)}\n```\n"
@@ -89,9 +91,15 @@ def _record(main: Path, sha: str, lens: str, *, verdict: str = "PASS", target: s
     path = transcripts / f"agent-{agent}-{lens}-{run}.jsonl"
     if transcript:
         handed = message + ("tampered" if other_report else "")
-        entries = [{"type": "user", "agentId": agent, "message": {"role": "user", "content": "review"}},
-                   {"type": "assistant", "agentId": agent, "message": {"role": "assistant", "content": [
-                       {"type": "tool_use", "name": "SubagentHandback", "input": {"message": handed}}]}}]
+        if as_text:
+            cut = len(handed) // as_text
+            pieces = [handed[i * cut:(i + 1) * cut if i < as_text - 1 else len(handed)] for i in range(as_text)]
+            content = [{"type": "text", "text": piece} for piece in pieces]
+        else:
+            content = [{"type": "tool_use", "name": "SubagentHandback", "input": {"message": handed}}]
+        who = transcript_agent or agent
+        entries = [{"type": "user", "agentId": who, "message": {"role": "user", "content": "review"}},
+                   {"type": "assistant", "agentId": who, "message": {"role": "assistant", "content": content}}]
         path.write_text("".join(json.dumps(e) + "\n" for e in entries), encoding="utf-8")
         path.with_suffix(".meta.json").write_text(json.dumps({"agentType": agent_type}), encoding="utf-8")
     else:
@@ -482,7 +490,7 @@ def test_the_preflight_line_reports_the_audit_and_merge_ff(repo, monkeypatch) ->
     _git(repo, "config", "merge.ff", "false")
     monkeypatch.setattr(merge_gate, "load_config", lambda root: dict(CONFIG, since=None))
     ok, msg = preflight.merge_gate_status()
-    assert ok and "not active" in msg
+    assert not ok and "not active" in msg  # an audit layer that is off is not a green one
 
 
 def test_a_fast_forward_candidate_still_meets_the_gate(repo) -> None:
@@ -498,16 +506,91 @@ def test_a_fast_forward_candidate_still_meets_the_gate(repo) -> None:
     assert _sha(repo, "main") == head
 
 
-@pytest.mark.parametrize("hook", ["pre-merge-commit", "pre-commit"])
+@pytest.mark.parametrize("hook", ["pre-merge-commit", "pre-commit", "commit-msg"])
 def test_each_merge_layer_refuses_on_its_own(repo, hook) -> None:
-    env = _env()
+    sha = _sha(repo, "stage-1")
+    env, args = _env(), []
     if hook == "pre-merge-commit":  # git names the merged branch here, MERGE_HEAD comes later
         env["GIT_REFLOG_ACTION"] = "merge stage-1"
-    else:  # a merge with conflicts being committed
-        (repo / ".git" / "MERGE_HEAD").write_text(_sha(repo, "stage-1") + "\n", encoding="utf-8")
-    proc = subprocess.run(["sh", (HOOKS / hook).as_posix()], cwd=repo, capture_output=True, text=True, env=env)
+    else:  # a merge being committed: with conflicts (pre-commit), or any merge's message (commit-msg)
+        (repo / ".git" / "MERGE_HEAD").write_text(sha + "\n", encoding="utf-8")
+    if hook == "commit-msg":  # a well-formed line that no recorded verdict backs
+        message = repo.parent / "msg.txt"
+        message.write_text(f"merge: stage 1 (1)\n\n{_line(sha)}\n", encoding="utf-8")
+        args = [str(message)]
+    proc = subprocess.run(["sh", (HOOKS / hook).as_posix(), *args], cwd=repo, capture_output=True, text=True, env=env)
     (repo / ".git" / "MERGE_HEAD").unlink(missing_ok=True)
     assert proc.returncode == 1 and "no rules verdict" in proc.stderr
+
+
+def test_a_merge_pre_merge_commit_cannot_name_is_refused_by_commit_msg(repo) -> None:
+    # git merge keeps a GIT_REFLOG_ACTION it inherits (git pull sets "pull ..."): pre-merge-commit then cannot name the
+    # merged commit and lets it pass, so commit-msg, which has MERGE_HEAD, is the layer that refuses
+    sha = _sha(repo, "stage-1")
+    message = repo.parent / "merge-msg.txt"
+    message.write_text(f"merge: pulled\n\n{_line(sha)}\n", encoding="utf-8")
+    env = dict(_env(), GIT_REFLOG_ACTION="pull origin stage-1")
+    proc = subprocess.run(["git", "merge", "-F", str(message), "stage-1"], cwd=repo, capture_output=True, text=True,
+                          env=env)
+    assert proc.returncode != 0 and "no rules verdict" in proc.stderr
+    _abort(repo)
+
+
+def test_a_merge_head_that_cannot_be_read_is_an_error(repo) -> None:
+    (repo / ".git" / "MERGE_HEAD").mkdir()  # exists, but reading it fails
+    try:
+        with pytest.raises(merge_gate.GateError, match="MERGE_HEAD cannot be read"):
+            merge_gate.merge_heads(repo)
+    finally:
+        (repo / ".git" / "MERGE_HEAD").rmdir()
+
+
+@pytest.mark.parametrize("parts", [1, 2])
+def test_a_verdict_from_a_plain_final_message_passes_the_transcript_check(repo, parts) -> None:
+    sha = _sha(repo, "stage-1")
+    for lens in CONFIG["lenses"]["required"]:
+        _record(repo, sha, lens, as_text=parts)
+    assert merge_gate.evaluate(repo, sha, "main", CONFIG).ok
+
+
+def test_a_transcript_of_another_agent_does_not_count(repo) -> None:
+    sha = _sha(repo, "stage-1")
+    _pass_all(repo, sha)
+    _record(repo, sha, "rules", transcript_agent="someone-else")
+    result = merge_gate.evaluate(repo, sha, "main", CONFIG)
+    assert not result.ok and "belongs to another agent" in result.problems[0]
+
+
+def test_an_invalid_verdict_record_does_not_count(repo) -> None:
+    sha = _sha(repo, "stage-1")
+    _pass_all(repo, sha)
+    path = repo / "runs" / "review" / sha[:12] / "rules-1.json"
+    record = json.loads(path.read_text(encoding="utf-8"))
+    for broken in (dict(record, verdict=dict(record["verdict"], lens="tests")),  # a tests verdict filed as rules
+                   dict(record, head_sha="0" * 40)):
+        path.write_text(json.dumps(broken), encoding="utf-8")
+        result = merge_gate.evaluate(repo, sha, "main", CONFIG)
+        assert not result.ok and "not a valid verdict record" in result.problems[0]
+    path.write_text("{not json", encoding="utf-8")
+    result = merge_gate.evaluate(repo, sha, "main", CONFIG)
+    assert not result.ok and "not a valid verdict record" in result.problems[0]
+
+
+def test_a_slice_outside_its_manifest_is_refused_at_the_stage_branch(repo, monkeypatch) -> None:
+    _parallel(repo)
+    side = _sha(repo, "side")
+    _pass_all(repo, side, target="stage-1")
+    folder = repo / "runs" / "parallel" / "stage-1" / "slices"
+    folder.mkdir(parents=True)
+    manifest = {"schema": "jav.slice/2", "stage_branch": "stage-1", "slice": "S1", "touches": ["a.py"],
+                "branch": "side"}
+    (folder / "S1.json").write_text(json.dumps(manifest), encoding="utf-8")
+    _git(repo, "switch", "-q", "stage-1")
+    monkeypatch.setenv("GIT_REFLOG_ACTION", "merge side")
+    assert merge_gate.hook_check(repo) == 1  # b.py is outside the slice's touches
+    manifest["touches"] = ["*.py"]
+    (folder / "S1.json").write_text(json.dumps(manifest), encoding="utf-8")
+    assert merge_gate.hook_check(repo) == 0
 
 
 def test_the_gate_reads_its_rules_from_the_merging_branchs_last_commit(repo) -> None:
@@ -526,6 +609,10 @@ def test_the_gate_reads_its_rules_from_the_merging_branchs_last_commit(repo) -> 
     _git(repo, "commit", "-q", "-am", "chore: broken rules")
     with pytest.raises(merge_gate.GateError, match="not valid JSON"):
         merge_gate.load_config(repo)
+    with pytest.raises(merge_gate.GateError, match="not an object"):
+        merge_gate.check_rules([rules])
+    with pytest.raises(merge_gate.GateError, match="positive whole number"):
+        merge_gate.check_rules(dict(rules, max_runs_per_lens=True))
 
 
 def test_an_unreadable_parallel_state_is_an_error_not_the_mode_off(repo) -> None:

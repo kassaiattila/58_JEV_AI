@@ -68,17 +68,21 @@ def main_checkout(start: Path) -> Path:
     if dot_git.is_file():
         try:
             line = dot_git.read_text(encoding="utf-8").strip()
-        except OSError:
+        except OSError as exc:
+            print(f"[agent-guard] {dot_git} cannot be read ({exc}); the main checkout is taken as {start}",
+                  file=sys.stderr)
             return start
         if line.startswith("gitdir:"):
             gitdir = Path(line.split(":", 1)[1].strip())
             gitdir = gitdir if gitdir.is_absolute() else (start / gitdir)
-            common = gitdir
             try:
                 rel = (gitdir / "commondir").read_text(encoding="utf-8").strip()
                 common = (gitdir / rel) if not Path(rel).is_absolute() else Path(rel)
-            except OSError:
-                pass
+            except OSError as exc:
+                # as run_hook.sh does: a linked worktree's git folder is <main>/.git/worktrees/<name>
+                common = gitdir.parent.parent if gitdir.parent.name == "worktrees" else gitdir
+                print(f"[agent-guard] {gitdir / 'commondir'} cannot be read ({exc}); the main checkout is taken "
+                      f"from the worktree's git folder: {common.parent}", file=sys.stderr)
             return common.resolve().parent
     return start
 
@@ -450,7 +454,8 @@ def judge_report(payload: dict, message: str) -> str | None:
 def reviewer_handback(payload: dict) -> int:
     """PreToolUse on the reviewer's SubagentHandback: the report is checked while the reviewer still runs, so a refusal
     (exit 2, the reason on stderr) keeps it working. A report reaches the lead unrecorded only after the refusals are used up or when the
-    guard itself fails; the merge gate then finds no verdict and refuses the merge."""
+    guard itself fails; the merge gate counts only recorded runs, so it then refuses the merge unless an earlier
+    recorded run of the lens on that commit passed (the lead does not count an unrecorded run either)."""
     message = str((payload.get("tool_input") or {}).get("message") or "")
     try:
         reason = judge_report(payload, message)
@@ -582,13 +587,21 @@ def canary_check() -> tuple[bool, str]:
                   f"({reported})")
 
 
+class StateUnreadable(RuntimeError):
+    """The parallel state file exists but cannot be read."""
+
+
 def _save_state(**fields: object) -> None:
+    """Adds fields to the parallel state. A state file that exists but cannot be read is never reset to "the mode is
+    off": `StateUnreadable` is raised and the file stays as it is."""
     state: dict[str, object] = {"enabled": False}
-    try:
-        saved = json.loads(STATE.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        saved = None
-    if isinstance(saved, dict):
+    if STATE.exists():
+        try:
+            saved = json.loads(STATE.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise StateUnreadable(f"{STATE} cannot be read ({exc}); it was left as it is") from exc
+        if not isinstance(saved, dict):
+            raise StateUnreadable(f"{STATE} is not an object; it was left as it is")
         state = saved
     state.update(fields)
     STATE.parent.mkdir(parents=True, exist_ok=True)
@@ -634,7 +647,12 @@ def doctor(args: list[str]) -> int:
         ok, line = canary_check()
         print(f"{'OK  ' if ok else 'FAIL'} canary: {line}")
         if ok and static_ok:
-            _save_state(doctor=_now().isoformat(timespec="seconds"))
+            try:
+                _save_state(doctor=_now().isoformat(timespec="seconds"))
+            except StateUnreadable as exc:
+                print(f"FAIL state: {exc}")
+                print("doctor: RED")
+                return 1
             print("doctor: green; recorded in .claude/parallel/state.json")
             return 0
         print("doctor: RED")

@@ -947,14 +947,16 @@ def register(sub) -> None:
     p = sub.add_parser("test-worktree", help="the full test suite (pytest + UI) in a separate git worktree, with the uncommitted changes, so the main working tree stays free meanwhile")
     p.add_argument("--no-ui", action="store_true", help="pytest only")
     p.set_defaults(fn=cmd_test_worktree)
+    from jav.devtools.stage_metrics import GAP_MINUTES  # standard library only: cheap at start-up
+
     p = sub.add_parser("stage-metrics", help="each stage's duration, active time, commits, merge conflicts and "
                                              "the later fixes on its files, from main's merges (free, read-only)")
     p.add_argument("--ref", default="main", help="the branch whose first-parent merges are the stages (default main)")
     p.add_argument("--stages", help="only these stages, comma separated (e.g. 274,277,278,279)")
     p.add_argument("--slices", action="append", default=[], metavar="STAGE=N",
                    help="a stage's number of slices (else counted from the commits' slice tags); repeatable")
-    p.add_argument("--gap-minutes", type=float, default=45.0,
-                   help="gaps between commits shorter than this count as active time (default 45)")
+    p.add_argument("--gap-minutes", type=float, default=float(GAP_MINUTES),
+                   help=f"gaps between commits shorter than this count as active time (default {GAP_MINUTES})")
     p.add_argument("--out", help="also write the result as JSON to this file (e.g. runs/r281/baseline.json)")
     p.set_defaults(fn=cmd_stage_metrics)
     p = sub.add_parser("data-guard", help="data guard: scan the tracked files (personal data, keys, internal material)")
