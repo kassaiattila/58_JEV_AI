@@ -1072,7 +1072,9 @@ def cmd_issue(args: list[str]) -> int:
 
 def cmd_cleanup(args: list[str]) -> int:
     """After the slice's branch merged into the stage branch: its worktree and branch go. A worktree with uncommitted
-    changes, or a branch not merged, stays (`git worktree remove` and `git branch -d` refuse them)."""
+    changes, or a branch not merged, stays (`git worktree remove` and `git branch -d` refuse them). The branch is
+    deleted from the lead's checkout, which is on the stage branch (`git branch -d` judges a branch merged into the
+    checkout's own head; the main checkout stays on `main`). A cleanup that stopped half way can run again."""
     if len(args) != 1:
         print("usage: agent_guard.py cleanup <slice>", file=sys.stderr)
         return 2
@@ -1088,15 +1090,21 @@ def cmd_cleanup(args: list[str]) -> int:
         branch, worktree = manifest["branch"], manifest["worktree"]
         if _git_in(MAIN, "merge-base", "--is-ancestor", branch, stage).returncode != 0:
             return _print_problems(f"cleanup {slice_id}", [f"{branch} is not merged into {stage}: nothing is removed"])
-        _git_in(MAIN, "worktree", "unlock", worktree)  # Claude Code locks it; an unlocked one makes this a no-op
-        problems = []
-        for step in (("worktree", "remove", worktree), ("branch", "-d", branch)):
-            result = _git_in(MAIN, *step)
+        if _git_in(ROOT, "branch", "--show-current").stdout.strip() != stage:
+            return _print_problems(f"cleanup {slice_id}", [f"the lead's checkout is not on {stage}: switch back first"])
+        listed = [line[len("worktree "):] for line in _git_in(MAIN, "worktree", "list", "--porcelain").stdout.splitlines()
+                  if line.startswith("worktree ")]
+        steps = []
+        if any(_norm(Path(p)) == _norm(Path(worktree)) for p in listed):
+            _git_in(MAIN, "worktree", "unlock", worktree)  # Claude Code locks it; an unlocked one makes this a no-op
+            steps.append((MAIN, ("worktree", "remove", worktree)))
+        if branch_head(branch) is not None:
+            steps.append((ROOT, ("branch", "-d", branch)))
+        for folder, step in steps:
+            result = _git_in(folder, *step)
             if result.returncode != 0:
-                problems.append(f"git {' '.join(step[:2])}: {(result.stderr or result.stdout).strip()}")
-                break
-        if problems:
-            return _print_problems(f"cleanup {slice_id}", problems)
+                return _print_problems(f"cleanup {slice_id}",
+                                       [f"git {' '.join(step[:2])}: {(result.stderr or result.stdout).strip()}"])
         manifest.update(status="merged", cleaned_at=_now().isoformat(timespec="seconds"))
         save_manifest(stage, manifest)
     print(f"slice {slice_id}: merged; worktree and branch {branch} removed")

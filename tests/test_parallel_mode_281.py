@@ -648,6 +648,27 @@ def test_cleanup_removes_only_a_merged_slices_worktree_and_branch(mode_on, monke
     assert _read(repo, "S1")["status"] == "merged"
 
 
+def test_cleanup_works_when_the_main_checkout_stays_on_main_and_can_run_again(mode_on, monkeypatch, capsys,
+                                                                             repo) -> None:
+    """The real layout: the main checkout is on `main`, the lead works in a linked worktree on the stage branch; a
+    slice merged into the stage branch is not merged into `main`, so `git branch -d` must run in the lead's checkout."""
+    guard = mode_on
+    _git(repo, "switch", "-q", "main")
+    lead = repo.parent / "proj_worktrees" / "dev"
+    _git(repo, "worktree", "add", "-q", str(lead), STAGE)
+    monkeypatch.setattr(guard, "ROOT", lead)
+    worktree = _bound(guard, monkeypatch, capsys, repo)
+    _canary(guard, monkeypatch, capsys, worktree)
+    head = _commit_in(worktree)
+    assert _hook(guard, monkeypatch, capsys, "pre-tool-use", _handback(worktree, _report(head)))[0] == 0
+    _git(lead, "merge", "-q", "--no-ff", "-m", "merge: S1 (281)", "worktree-agent-i1")
+    _git(repo, "worktree", "remove", str(worktree))  # as if an earlier cleanup stopped after this step
+    code, out = _cli(guard, capsys, "cleanup", "S1")
+    assert code == 0, out
+    assert _git(repo, "branch", "--list", "worktree-agent-i1") == ""
+    assert _read(repo, "S1")["status"] == "merged"
+
+
 # --- the lead, the reviewer and the rules ------------------------------------------------------------------------
 
 def test_the_lead_cannot_switch_the_mode_on_in_the_bypass_permissions_mode(guard, monkeypatch, capsys, repo) -> None:
