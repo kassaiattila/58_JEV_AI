@@ -151,7 +151,8 @@ class Evaluation:
         return not self.problems
 
 
-def _sha256(text: str) -> str:
+def _text_digest(text: str) -> str:
+    """The sha256 of a report's text, as the role guard records it (`message_sha256`); not a file digest."""
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
@@ -236,7 +237,7 @@ def transcript_problem(record: dict) -> str | None:
             if not isinstance(entry, dict):
                 continue
             agent_seen = agent_seen or entry.get("agentId") == agent
-            report_seen = report_seen or any(_sha256(t) == want for t in _report_texts(entry))
+            report_seen = report_seen or any(_text_digest(t) == want for t in _report_texts(entry))
     if not agent_seen:
         return f"the {lens} transcript belongs to another agent than the recorded {agent!r}"
     if not report_seen:

@@ -947,7 +947,7 @@ def register(sub) -> None:
     p = sub.add_parser("test-worktree", help="the full test suite (pytest + UI) in a separate git worktree, with the uncommitted changes, so the main working tree stays free meanwhile")
     p.add_argument("--no-ui", action="store_true", help="pytest only")
     p.set_defaults(fn=cmd_test_worktree)
-    p = sub.add_parser("stage-metrics", help="281: each stage's duration, active time, commits, merge conflicts and "
+    p = sub.add_parser("stage-metrics", help="each stage's duration, active time, commits, merge conflicts and "
                                              "the later fixes on its files, from main's merges (free, read-only)")
     p.add_argument("--ref", default="main", help="the branch whose first-parent merges are the stages (default main)")
     p.add_argument("--stages", help="only these stages, comma separated (e.g. 274,277,278,279)")
