@@ -293,8 +293,8 @@ def merge_gate_status() -> tuple[bool, str]:
 
     try:
         result = merge_gate.audit(PROJECT_ROOT, merge_gate.load_config(PROJECT_ROOT))
-    except (merge_gate.GateError, OSError, ValueError) as e:
-        return True, f"cannot be checked ({e})"
+    except (merge_gate.GateError, OSError) as e:  # a layer of the gate that cannot run is not a green one
+        return False, f"cannot be checked ({e})"
     ff = subprocess.run(["git", "config", "--get", "merge.ff"], cwd=PROJECT_ROOT, capture_output=True, text=True)
     parts = [result.summary] + result.problems[:3]
     if len(result.problems) > 3:

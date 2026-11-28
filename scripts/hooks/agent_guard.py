@@ -10,15 +10,16 @@ Subcommands (the hooks are registered in `.claude/settings.json`, through `scrip
 
 - `pre-tool-use` (PreToolUse: Edit, Write, NotebookEdit, Bash, PowerShell, Agent, SubagentHandback) decides by the
   input's `agent_type`. The lead (no `agent_type`) is let through, except an Agent call that starts a
-  `jav-implementer` outside the parallel mode. `jav-reviewer`: no writing tool, no PowerShell, Bash only on the
-  read-only list of `configs/dev_gate.json`. `jav-implementer`: refused until its guard arrives (plan R, R5). Any
+  `jav-implementer` outside the parallel mode. `jav-reviewer`: no writing tool, no PowerShell, no Agent, Bash only on
+  the read-only list of `configs/dev_gate.json`. `jav-implementer`: refused until its guard arrives (plan R, R5). Any
   other helper: no Edit, Write or NotebookEdit inside the repository or its worktrees. A refusal exits with code 2 and
-  is logged to `runs/parallel/guard.log` of the main checkout.
+  is logged to `runs/parallel/guard.log` of the main checkout (best effort: a log that cannot be written does not undo
+  a refusal). An input that is not a JSON object is refused for a helper agent and warned about for the lead.
 - The reviewer's final report: a helper agent ends its run with the SubagentHandback tool, whose `message` is the
   report. The guard reads the verdict block at its end (schema `jav.review/2`) on that call, checks it, and records it
   under `runs/review/<sha12>/<lens>-<n>.json` (and `.md`) of the main checkout. An invalid block refuses the call with
-  a numbered list of what to fix, so the reviewer keeps working; after three refusals it may finish, and nothing is
-  recorded. `reviewer-stop` (SubagentStop, `jav-reviewer`) does the same for a run that ends with a plain final
+  a numbered list of what to fix, so the reviewer keeps working; after `reviewer.report_refusals` refusals (configs/dev_gate.json) the next invalid
+  block may finish, and nothing is recorded. `reviewer-stop` (SubagentStop, `jav-reviewer`) does the same for a run that ends with a plain final
   message instead (`last_assistant_message`); after a hand-back that field is absent and the stop cannot be refused.
 - `log-event` (SubagentStart, SubagentStop) logs the field names of the hook input to `runs/parallel/events.log`, so
   the fields the guard relies on are checked on the installed version.
@@ -54,8 +55,6 @@ HANDBACK = "SubagentHandback"
 GUARDED_TOOLS = ("Edit", "Write", "NotebookEdit", "Bash", "PowerShell", "Agent", HANDBACK)
 REVIEWER = "jav-reviewer"
 IMPLEMENTER = "jav-implementer"
-MAX_STOP_REFUSALS = 3
-DOCTOR_VALID = timedelta(hours=24)
 REQUIRED_DENY = ("Read(**/.env)", "Read(//**/.env)", "Edit(**/runs/review/**)", "Edit(//**/runs/review/**)",
                  "Agent(isolation:*)")
 _SHA = re.compile(r"^[0-9a-f]{40}$")
@@ -102,9 +101,14 @@ def load_config() -> dict:
 
 
 def _append(path: Path, record: dict) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a", encoding="utf-8", newline="\n") as fh:
-        fh.write(json.dumps(record, ensure_ascii=False) + "\n")
+    """Best effort: a log that cannot be written is named on stderr, and the decision it records still stands (a
+    refusal must not turn into an exit code Claude Code does not treat as one)."""
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8", newline="\n") as fh:
+            fh.write(json.dumps(record, ensure_ascii=False) + "\n")
+    except OSError as exc:
+        print(f"[agent-guard] the log {path} could not be written ({exc}); the decision stands", file=sys.stderr)
 
 
 def log_guard(payload: dict, decision: str, reason: str, target: str = "") -> None:
@@ -121,8 +125,9 @@ def _norm(path: Path) -> str:
 
 
 def project_roots() -> list[Path]:
-    """The folders no helper but a bound implementer may write into: the main checkout (its own `.claude/worktrees/`
-    included) and the sibling folder of the linked worktrees (`<main>_worktrees`)."""
+    """The folders no helper may write into: the main checkout (its own `.claude/worktrees/` included) and the sibling
+    folder of the linked worktrees (`<main>_worktrees`). A bound implementer's own worktree becomes the exception with
+    its guard (plan R, R5); until then every implementer call is refused."""
     return [MAIN, MAIN.parent / f"{MAIN.name}_worktrees"]
 
 
@@ -281,7 +286,7 @@ def pre_tool_use(payload: dict) -> int:
 # --- reviewer-stop -------------------------------------------------------------------------------------------------
 
 def extract_verdict(message: str) -> dict | None:
-    """The last fenced JSON block of the message whose schema is a review verdict."""
+    """The last fenced JSON object of the message that has a `schema` key (`validate_verdict` checks its value)."""
     for body in reversed(_FENCED.findall(message or "")):
         try:
             data = json.loads(body)
@@ -430,7 +435,7 @@ def judge_report(payload: dict, message: str) -> str | None:
     if problems or block is None:
         count = _attempts(agent_id)
         log_guard(payload, "verdict-refused", "; ".join(problems), agent_id)
-        if count >= MAX_STOP_REFUSALS:
+        if count > int(config["reviewer"]["report_refusals"]):
             log_guard(payload, "verdict-not-recorded", f"{count} invalid verdict blocks; the reviewer may stop", agent_id)
             return None
         listing = " ".join(f"{i}. {p}." for i, p in enumerate(problems, start=1))
@@ -444,7 +449,8 @@ def judge_report(payload: dict, message: str) -> str | None:
 
 def reviewer_handback(payload: dict) -> int:
     """PreToolUse on the reviewer's SubagentHandback: the report is checked while the reviewer still runs, so a refusal
-    (exit 2, the reason on stderr) keeps it working, and the lead never receives an unrecorded verdict."""
+    (exit 2, the reason on stderr) keeps it working. A report reaches the lead unrecorded only after the refusals are used up or when the
+    guard itself fails; the merge gate then finds no verdict and refuses the merge."""
     message = str((payload.get("tool_input") or {}).get("message") or "")
     try:
         reason = judge_report(payload, message)
@@ -589,6 +595,11 @@ def _save_state(**fields: object) -> None:
     STATE.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
 
 
+def doctor_valid() -> timedelta:
+    """How long a green doctor holds (`doctor_valid_hours` of configs/dev_gate.json)."""
+    return timedelta(hours=float(load_config()["doctor_valid_hours"]))
+
+
 def doctor_fresh(state: dict | None = None) -> bool:
     """Whether a green doctor ran within the last 24 hours."""
     if state is None:
@@ -599,7 +610,7 @@ def doctor_fresh(state: dict | None = None) -> bool:
     if not isinstance(state, dict):
         return False
     try:
-        return _now() - datetime.fromisoformat(str(state.get("doctor"))) < DOCTOR_VALID
+        return _now() - datetime.fromisoformat(str(state.get("doctor"))) < doctor_valid()
     except ValueError:
         return False
 
@@ -634,12 +645,28 @@ def doctor(args: list[str]) -> int:
 
 # --- entry ---------------------------------------------------------------------------------------------------------
 
-def _payload() -> dict:
+def _payload() -> tuple[dict | None, str]:
+    """The hook input and its raw text; None when it is not a JSON object."""
+    raw = sys.stdin.read()
     try:
-        data = json.loads(sys.stdin.read() or "{}")
+        data = json.loads(raw or "{}")
     except ValueError:
-        return {}
-    return data if isinstance(data, dict) else {}
+        return None, raw
+    return (data if isinstance(data, dict) else None), raw
+
+
+def _unreadable(raw: str, command: str) -> int:
+    """An input the guard cannot read: refused (exit 2) when it comes from a helper agent (it names an `agent_type`),
+    as run_hook.sh refuses one without an interpreter; for the lead a visible warning (exit 1), so a broken input
+    never locks the lead out of repairing the installation."""
+    helper = '"agent_type"' in raw
+    log_guard({"agent_type": "unknown" if helper else None}, "unreadable-input",
+              f"{command}: the hook input is not a JSON object", raw[:200])
+    if command == "pre-tool-use" and helper:
+        print("[agent-guard] refused: the hook input could not be read; report this to the lead", file=sys.stderr)
+        return 2
+    print(f"[agent-guard] {command}: the hook input could not be read; nothing was checked", file=sys.stderr)
+    return 1
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -652,10 +679,14 @@ def main(argv: list[str] | None = None) -> int:
                 pass
     args = sys.argv[1:] if argv is None else argv
     command = args[0] if args else ""
-    if command == "pre-tool-use":
-        return pre_tool_use(_payload())
-    if command == "reviewer-stop":
-        payload = _payload()
+    if command in ("pre-tool-use", "reviewer-stop", "log-event"):
+        payload, raw = _payload()
+        if payload is None:
+            return _unreadable(raw, command)
+        if command == "pre-tool-use":
+            return pre_tool_use(payload)
+        if command == "log-event":
+            return log_event(payload)
         try:
             code, output = reviewer_stop(payload)
         except Exception as exc:  # noqa: BLE001 - a failed recording lets the reviewer stop; the gate then refuses
@@ -664,8 +695,6 @@ def main(argv: list[str] | None = None) -> int:
         if output is not None:
             print(json.dumps(output, ensure_ascii=False))
         return code
-    if command == "log-event":
-        return log_event(_payload())
     if command == "doctor":
         return doctor(args[1:])
     print("usage: agent_guard.py pre-tool-use | reviewer-stop | log-event | doctor [--canary | --check]",

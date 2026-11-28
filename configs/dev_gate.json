@@ -1,9 +1,14 @@
 {
   "meta": {
     "name": "dev_gate",
-    "version": "1.0.2",
-    "description": "The merge gate and the role guard of the development process: the review lenses a merge needs, the run cap per lens and commit, the commit from which main's history is audited, the ceiling of parallel implementers, and the read-only commands a reviewer may run. Read by scripts/hooks/agent_guard.py (the Claude Code hooks) and jav/devtools/merge_gate.py (the git hooks); both use the Python standard library only.",
+    "version": "1.0.3",
+    "description": "The merge gate and the role guard of the development process: the review lenses a merge needs, the run cap per lens and commit, the commit from which main's history is audited, the ceiling of parallel implementers (reserved for the parallel mode, not read yet), how long a green doctor holds, how many invalid verdict blocks a reviewer's report is refused, and the read-only commands a reviewer may run. Read by scripts/hooks/agent_guard.py (the Claude Code hooks) and jav/devtools/merge_gate.py (the git hooks); both use the Python standard library only.",
     "changelog": [
+      {
+        "version": "1.0.3",
+        "date": "2026-11-28",
+        "note": "The role guard's limits are rules here, read without a code default: how many invalid verdict blocks a reviewer's report is refused (`reviewer.report_refusals`, 3) and how long a green doctor holds (`doctor_valid_hours`, 24). `max_implementers` is reserved for the parallel mode and not read yet."
+      },
       {
         "version": "1.0.2",
         "date": "2026-11-28",
@@ -30,8 +35,10 @@
   "max_runs_per_lens": 2,
   "since": "37d54928f47d030d71abaa3e896dc10109f0f141",
   "max_implementers": 2,
+  "doctor_valid_hours": 24,
   "reviewer": {
     "agent_type": "jav-reviewer",
+    "report_refusals": 3,
     "commands": {
       "git": {
         "subcommands": ["diff", "log", "show", "status", "rev-parse", "merge-base", "ls-files", "ls-tree", "cat-file", "blame", "grep"],

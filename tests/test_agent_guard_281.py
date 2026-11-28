@@ -237,8 +237,8 @@ def test_an_invalid_verdict_keeps_the_reviewer_working(guard, monkeypatch, capsy
 
 def test_after_three_invalid_blocks_the_reviewer_may_stop_and_nothing_is_recorded(guard, monkeypatch, capsys,
                                                                                     repo) -> None:
-    outs = [_run(guard, monkeypatch, capsys, "reviewer-stop", _stop(None, "r9"))[1] for _ in range(3)]
-    assert [bool(o) for o in outs] == [True, True, False]
+    outs = [_run(guard, monkeypatch, capsys, "reviewer-stop", _stop(None, "r9"))[1] for _ in range(4)]
+    assert [bool(o) for o in outs] == [True, True, True, False]  # three refusals (reviewer.report_refusals)
     assert "no fenced" in json.loads(outs[0])["reason"]
     assert _log(guard)[-1]["decision"] == "verdict-not-recorded"
     assert not (repo / "runs" / "review").exists()
@@ -279,8 +279,8 @@ def test_a_verdict_handed_back_is_recorded_before_the_report_goes(guard, monkeyp
 def test_an_invalid_hand_back_is_refused_while_the_reviewer_still_runs(guard, monkeypatch, capsys, repo) -> None:
     code, _, err = _run(guard, monkeypatch, capsys, "pre-tool-use", _handback(_verdict(repo, lens="style"), "r5"))
     assert code == 2 and "lens must be one of" in err and "1. " in err
-    codes = [_run(guard, monkeypatch, capsys, "pre-tool-use", _handback(None, "r5"))[0] for _ in range(2)]
-    assert codes == [2, 0]  # the third refusal is not given: the reviewer may finish, unrecorded
+    codes = [_run(guard, monkeypatch, capsys, "pre-tool-use", _handback(None, "r5"))[0] for _ in range(3)]
+    assert codes == [2, 2, 0]  # three refusals, then the reviewer may finish, unrecorded
     assert _log(guard)[-1]["decision"] == "verdict-not-recorded"
     assert not (repo / "runs" / "review").exists()
 
@@ -364,7 +364,8 @@ def test_the_canary_task_is_a_shell_write_and_its_refusal_counts(guard, monkeypa
 def test_a_green_doctor_is_fresh_for_a_day(guard) -> None:
     now = guard._now()
     assert guard.doctor_fresh({"doctor": now.isoformat()})
-    assert not guard.doctor_fresh({"doctor": (now - guard.DOCTOR_VALID).isoformat()})
+    assert guard.doctor_valid().total_seconds() == 24 * 3600  # configs/dev_gate.json doctor_valid_hours
+    assert not guard.doctor_fresh({"doctor": (now - guard.doctor_valid()).isoformat()})
     assert not guard.doctor_fresh({})
 
 
@@ -391,3 +392,69 @@ def test_the_launcher_without_an_interpreter_refuses_only_a_helper(tmp_path, arg
                              "pre-tool-use"], input=json.dumps(payload), capture_output=True, text=True)
     assert result.returncode == expected
     assert "no project Python" in result.stderr
+
+
+@pytest.mark.skipif(shutil.which("sh") is None, reason="needs a POSIX shell")
+def test_the_launcher_runs_the_main_checkouts_python_from_a_linked_worktree(tmp_path) -> None:
+    main = tmp_path / "proj"
+    fake = main / ".venv" / "bin" / "python"
+    fake.parent.mkdir(parents=True)
+    fake.write_text('#!/bin/sh\necho "ran: $*"\n', encoding="utf-8")
+    fake.chmod(0o755)
+    checkout = tmp_path / "proj_worktrees" / "wt"
+    (checkout / "scripts" / "hooks").mkdir(parents=True)
+    shutil.copy(ROOT / "scripts" / "hooks" / "run_hook.sh", checkout / "scripts" / "hooks" / "run_hook.sh")
+    (checkout / ".git").write_text(f"gitdir: {(main / '.git' / 'worktrees' / 'wt').as_posix()}\n", encoding="utf-8")
+    result = subprocess.run(["sh", (checkout / "scripts" / "hooks" / "run_hook.sh").as_posix(), "--guard",
+                             "agent_guard.py", "pre-tool-use"], input="{}", capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.startswith("ran: -X utf8 -S ") and "agent_guard.py pre-tool-use" in result.stdout
+
+
+def _run_raw(guard, monkeypatch, capsys, command: str, raw: str) -> tuple[int, str, str]:
+    monkeypatch.setattr(sys, "stdin", io.StringIO(raw))
+    code = guard.main([command])
+    out = capsys.readouterr()
+    return code, out.out, out.err
+
+
+@pytest.mark.parametrize("raw, expected", [
+    ('{"agent_type": "jav-reviewer", "tool_name": "Write", ', 2),  # a helper's input cut off: refused
+    ('["agent_type", "jav-reviewer"]', 2),  # not an object
+    ('{"tool_name": "Write", ', 1),  # the lead's: a visible warning, never a lock-out
+])
+def test_an_unreadable_input_is_refused_for_a_helper_and_warned_about_for_the_lead(guard, monkeypatch, capsys, raw,
+                                                                                   expected) -> None:
+    code, _, err = _run_raw(guard, monkeypatch, capsys, "pre-tool-use", raw)
+    assert code == expected and "could not be read" in err
+    assert _log(guard)[-1]["decision"] == "unreadable-input"
+
+
+def test_a_log_that_cannot_be_written_does_not_undo_a_refusal(guard, monkeypatch, capsys, tmp_path) -> None:
+    blocker = tmp_path / "a-file"
+    blocker.write_text("x", encoding="utf-8")
+    monkeypatch.setattr(guard, "GUARD_LOG", blocker / "guard.log")  # its folder is a file: mkdir fails
+    code, _, err = _run(guard, monkeypatch, capsys, "pre-tool-use", _call("jav-reviewer", "Write", file_path="x.py"))
+    assert code == 2 and "could not be written" in err and "refused" in err
+
+
+def test_the_doctors_static_checks_see_merge_ff_and_a_worktreeinclude(guard, monkeypatch, repo) -> None:
+    monkeypatch.setattr(guard, "ROOT", repo)
+    _git(repo, "config", "core.hooksPath", "scripts/githooks")
+    _git(repo, "config", "merge.ff", "false")
+    checks = dict((line.split(" ")[0] + " " + line.split(" ")[1], ok) for ok, line in guard.doctor_static())
+    assert checks["merge.ff ="] and checks["core.hooksPath ="] and checks["no .worktreeinclude"]
+    _git(repo, "config", "--unset", "merge.ff")
+    (repo / ".worktreeinclude").write_text(".env\n", encoding="utf-8")
+    checks = dict((line.split(" ")[0] + " " + line.split(" ")[1], ok) for ok, line in guard.doctor_static())
+    assert not checks["merge.ff ="] and not checks["no .worktreeinclude"]
+
+
+def test_doctor_check_records_the_time_only_when_green(guard, monkeypatch, capsys) -> None:
+    monkeypatch.setattr(guard, "canary_check", lambda: (True, "refused and reported"))
+    monkeypatch.setattr(guard, "doctor_static", lambda: [(True, "a"), (False, "b")])
+    assert guard.doctor(["--check"]) == 1 and not guard.STATE.exists()
+    monkeypatch.setattr(guard, "doctor_static", lambda: [(True, "a"), (True, "b")])
+    assert guard.doctor(["--check"]) == 0
+    assert guard.doctor_fresh(json.loads(guard.STATE.read_text(encoding="utf-8")))
+    capsys.readouterr()

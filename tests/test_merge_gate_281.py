@@ -127,7 +127,7 @@ def _abort(cwd: Path) -> None:
 
 # --- the hooks, end to end ----------------------------------------------------------------------------------------
 
-def test_a_merge_without_verdicts_is_refused_even_as_a_fast_forward_candidate(repo) -> None:
+def test_a_merge_without_verdicts_is_refused(repo) -> None:
     head = _sha(repo, "main")
     proc = _merge(repo, "stage-1", "merge: stage 1 (1)\n")
     assert proc.returncode != 0
@@ -255,7 +255,7 @@ def test_a_fail_counts_until_an_appeal_passes_within_the_run_cap(repo) -> None:
     assert not result.ok and "ran 3 times" in result.problems[0]
 
 
-def test_an_override_lets_a_capped_commit_through_with_its_own_line(repo) -> None:
+def test_an_override_lets_an_unreviewed_commit_through_with_its_own_line(repo) -> None:
     sha = _sha(repo, "stage-1")
     with pytest.raises(merge_gate.GateError, match="DECISIONS"):
         merge_gate.record_override(repo, sha, "the owner said so", "x")
@@ -422,3 +422,128 @@ def test_the_command_line_reads_the_push_refs_from_stdin(repo, monkeypatch) -> N
     monkeypatch.chdir(repo)
     monkeypatch.setattr(sys, "stdin", io.StringIO(""))
     assert merge_gate.main(["pre-push", "origin", "url"]) == 0
+
+
+def _commit_rules(repo: Path, rules: dict, message: str = "chore: the gate's rules") -> None:
+    (repo / "configs").mkdir(exist_ok=True)
+    (repo / "configs" / "dev_gate.json").write_text(json.dumps(rules), encoding="utf-8")
+    _git(repo, "config", "core.hooksPath", str(repo / "no-hooks"))
+    _git(repo, "add", "configs/dev_gate.json")
+    _git(repo, "commit", "-q", "-m", message)
+
+
+def test_the_pre_push_hook_hands_the_refs_to_the_data_guard_and_audits_main(repo, tmp_path) -> None:
+    fake = tmp_path / "fake"  # a stand-in for the data guard's pre-push step: it records the refs it gets
+    (fake / "jav" / "devtools").mkdir(parents=True)
+    (fake / "jav" / "__init__.py").write_text("", encoding="utf-8")
+    (fake / "jav" / "devtools" / "__init__.py").write_text("", encoding="utf-8")
+    seen = tmp_path / "data-guard-refs.txt"
+    (fake / "jav" / "devtools" / "data_guard.py").write_text(
+        f"import sys\nopen({str(seen)!r}, 'w', encoding='utf-8').write(sys.stdin.read())\n", encoding="utf-8")
+    rules = json.loads((ROOT / "configs" / "dev_gate.json").read_text(encoding="utf-8"))
+    _commit_rules(repo, dict(rules, since=_sha(repo, "main")))  # a direct commit on main after `since`
+    env = dict(_env(), PYTHONPATH=str(fake))
+    hook = (HOOKS / "pre-push").as_posix()
+
+    def push(line: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(["sh", hook, "origin", "https://example.invalid/repo.git"], cwd=repo, input=line + "\n",
+                              capture_output=True, text=True, env=env)
+
+    stage = f"refs/heads/stage-1 {_sha(repo, 'stage-1')} refs/heads/stage-1 {'0' * 40}"
+    assert push(stage).returncode == 0
+    assert seen.read_text(encoding="utf-8").strip() == stage
+    main_line = f"refs/heads/main {_sha(repo, 'main')} refs/heads/main {'0' * 40}"
+    refused = push(main_line)
+    assert refused.returncode == 1 and "the push of main is refused" in refused.stderr
+    assert "without a merge" in refused.stderr and seen.read_text(encoding="utf-8").strip() == main_line
+
+
+def test_the_preflight_line_reports_the_audit_and_merge_ff(repo, monkeypatch) -> None:
+    from jav.devtools import preflight
+
+    monkeypatch.setattr(preflight, "PROJECT_ROOT", repo)
+    since = _sha(repo, "main")
+    monkeypatch.setattr(merge_gate, "load_config", lambda root: dict(CONFIG, since=since))
+    ok, msg = preflight.merge_gate_status()
+    assert ok and "0 merge(s)" in msg, msg
+    _git(repo, "config", "core.hooksPath", str(repo / "no-hooks"))
+    _commit(repo, "c.py", "c = 1\n", "feat: straight onto main")
+    ok, msg = preflight.merge_gate_status()
+    assert not ok and "without a merge" in msg
+    _git(repo, "config", "--unset", "merge.ff")
+    ok, msg = preflight.merge_gate_status()
+    assert not ok and msg.startswith("merge.ff is not false")
+
+    def broken(root: Path) -> dict:
+        raise merge_gate.GateError("no rules")
+
+    monkeypatch.setattr(merge_gate, "load_config", broken)
+    assert preflight.merge_gate_status() == (False, "cannot be checked (no rules)")  # never a green layer
+    _git(repo, "config", "merge.ff", "false")
+    monkeypatch.setattr(merge_gate, "load_config", lambda root: dict(CONFIG, since=None))
+    ok, msg = preflight.merge_gate_status()
+    assert ok and "not active" in msg
+
+
+def test_a_fast_forward_candidate_still_meets_the_gate(repo) -> None:
+    _git(repo, "config", "core.hooksPath", str(repo / "no-hooks"))
+    _git(repo, "switch", "-q", "-c", "ff-1", "main")
+    _commit(repo, "d.py", "d = 1\n", "feat: d (4)")
+    _git(repo, "switch", "-q", "main")
+    _git(repo, "config", "core.hooksPath", HOOKS.as_posix())
+    head = _sha(repo, "main")
+    proc = _merge(repo, "ff-1", "merge: ff 1 (4)\n")  # merge.ff false: a merge commit, so the hooks run
+    assert proc.returncode != 0 and "no rules verdict" in proc.stderr
+    _abort(repo)
+    assert _sha(repo, "main") == head
+
+
+@pytest.mark.parametrize("hook", ["pre-merge-commit", "pre-commit"])
+def test_each_merge_layer_refuses_on_its_own(repo, hook) -> None:
+    env = _env()
+    if hook == "pre-merge-commit":  # git names the merged branch here, MERGE_HEAD comes later
+        env["GIT_REFLOG_ACTION"] = "merge stage-1"
+    else:  # a merge with conflicts being committed
+        (repo / ".git" / "MERGE_HEAD").write_text(_sha(repo, "stage-1") + "\n", encoding="utf-8")
+    proc = subprocess.run(["sh", (HOOKS / hook).as_posix()], cwd=repo, capture_output=True, text=True, env=env)
+    (repo / ".git" / "MERGE_HEAD").unlink(missing_ok=True)
+    assert proc.returncode == 1 and "no rules verdict" in proc.stderr
+
+
+def test_the_gate_reads_its_rules_from_the_merging_branchs_last_commit(repo) -> None:
+    rules = json.loads((ROOT / "configs" / "dev_gate.json").read_text(encoding="utf-8"))
+    _commit_rules(repo, rules)
+    loosened = dict(rules, lenses={"required": [], "advisory": []})
+    (repo / "configs" / "dev_gate.json").write_text(json.dumps(loosened), encoding="utf-8")  # a merged branch's file
+    assert merge_gate.load_config(repo)["lenses"]["required"] == rules["lenses"]["required"]
+    _git(repo, "commit", "-q", "-am", "chore: no lenses")
+    with pytest.raises(merge_gate.GateError, match="at least one lens"):
+        merge_gate.load_config(repo)
+    _commit_rules(repo, dict(rules, max_runs_per_lens=0), "chore: no runs")
+    with pytest.raises(merge_gate.GateError, match="positive whole number"):
+        merge_gate.load_config(repo)
+    (repo / "configs" / "dev_gate.json").write_text("{not json", encoding="utf-8")
+    _git(repo, "commit", "-q", "-am", "chore: broken rules")
+    with pytest.raises(merge_gate.GateError, match="not valid JSON"):
+        merge_gate.load_config(repo)
+
+
+def test_an_unreadable_parallel_state_is_an_error_not_the_mode_off(repo) -> None:
+    state = repo / ".claude" / "parallel" / "state.json"
+    state.parent.mkdir(parents=True)
+    state.write_text("{not json", encoding="utf-8")
+    with pytest.raises(merge_gate.GateError, match="cannot be read"):
+        merge_gate.gate_applies(repo, "stage-1", _sha(repo, "side"))
+
+
+def test_a_record_without_its_agents_description_or_agent_does_not_count(repo) -> None:
+    sha = _sha(repo, "stage-1")
+    _pass_all(repo, sha)
+    path = repo / "runs" / "review" / sha[:12] / "rules-1.json"
+    record = json.loads(path.read_text(encoding="utf-8"))
+    Path(record["transcript_path"]).with_suffix(".meta.json").unlink()
+    result = merge_gate.evaluate(repo, sha, "main", CONFIG)
+    assert not result.ok and "is not a jav-reviewer's" in result.problems[0]
+    path.write_text(json.dumps(dict(record, agent_id=None)), encoding="utf-8")
+    result = merge_gate.evaluate(repo, sha, "main", CONFIG)
+    assert not result.ok and "names no agent" in result.problems[0]

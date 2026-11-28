@@ -11,7 +11,7 @@ Git records every change, so a bad change can be undone in one step. The main br
 - **`main`** is always green: `python -m jav.cli preflight` passes on it.
 - Development happens **on a separate branch per stage**, named in English after its topic, usually with the session number: `<topic>-NNN`. A small fix may use a `fix-<topic>` branch.
 - A branch is merged into `main` once the full `preflight` is green; the handoff is written at the end of the session (§5). Merges use `--no-ff`, so that a stage stays visible as one unit.
-- **Merge gate** (`jav/devtools/merge_gate.py`, standard library only; rules in `configs/dev_gate.json`). A merge into `main` needs, on the merged branch's latest commit, a PASS verdict from each required review lens (rules, tests, failures; `types` and `comments` are advisory), within two runs per lens and commit, or an override decided by the owner. The verdicts come from the read-only `jav-reviewer` helper agent and are recorded by the role guard (§4) under the main checkout's `runs/review/<sha12>/`, never written by hand; the steps are in `.claude/skills/jav-review-gate/SKILL.md`. One hook alone can be bypassed, so the gate has layers, installed by `hooks-install`:
+- **Merge gate** (`jav/devtools/merge_gate.py`, standard library only; rules in `configs/dev_gate.json`, read from the merging branch's last commit, never from the working tree, so a merged branch cannot loosen its own gate; a rule file without a required lens or run cap is refused). A merge into `main` needs, on the merged branch's latest commit, a PASS verdict from each required review lens (rules, tests, failures; `types` and `comments` are advisory), within two runs per lens and commit, or an override decided by the owner. The verdicts come from the read-only `jav-reviewer` helper agent and are recorded by the role guard (§4) under the main checkout's `runs/review/<sha12>/`, never written by hand; the steps are in `.claude/skills/jav-review-gate/SKILL.md`. One hook alone can be bypassed, so the gate has layers, installed by `hooks-install`:
   - `merge.ff false`: no fast-forward merge, during which no hook runs;
   - `pre-merge-commit`: the merge without conflicts (git writes `MERGE_HEAD` only after this hook, so the gate reads the merged names from `GIT_REFLOG_ACTION`); `pre-commit` while `MERGE_HEAD` exists: the merge with conflicts, where git skips `pre-merge-commit`;
   - `commit-msg`: for every merge, the whole check again, plus the line `Review-Verdict: PASS <sha12> (rules, tests, failures)` of the merged commit in the message (`python -m jav.devtools.merge_gate verdict-line <branch>` prints it; after an override, `Review-Verdict: OVERRIDE <sha12> (DECISIONS NNN)`);
@@ -96,11 +96,14 @@ Types: `feat` (new capability), `fix` (bug), `refactor` (no behaviour change), `
   project's Python. `scripts/hooks/agent_guard.py` refuses a write by a helper agent inside the repository or its
   worktrees, lets the read-only reviewer (`.claude/agents/jav-reviewer.md`) run only the read-only commands of
   `configs/dev_gate.json`, logs each refusal to `runs/parallel/guard.log` of the main checkout, and records a reviewer's
-  verdict under `runs/review/<sha12>/`. The deny rules of `.claude/settings.json` keep the session from reading `.env`
-  and writing a verdict. `python scripts/hooks/agent_guard.py doctor` checks the registration, the git settings and the
-  interpreter; `--canary` and `--check` prove with a refused write that the guard runs. The review and merge steps:
-  `.claude/skills/jav-review-gate/SKILL.md`. Helper agents started with their own worktree get it under the main
-  checkout's `.claude/worktrees/` (git-ignored), branched from the remote `main` unless `worktree.baseRef` is `"head"`.
+  verdict when the reviewer hands back its report, under `runs/review/<sha12>/`. The deny rules of
+  `.claude/settings.json` keep the session from reading `.env`, from writing a verdict, and from starting a helper
+  agent in a worktree of its own (`Agent(isolation:*)`): until the implementer's guard of the parallel mode exists,
+  no helper gets a worktree to write in. `python scripts/hooks/agent_guard.py doctor` checks the registration, the git
+  settings and the interpreter; `--canary` and `--check` prove that a reviewer's shell write is refused and its report
+  reaches the guard. The review and merge steps: `.claude/skills/jav-review-gate/SKILL.md`. A helper agent's worktree,
+  once allowed, is made under the main checkout's `.claude/worktrees/` (git-ignored), branched from the remote `main`
+  unless `worktree.baseRef` is `"head"`.
 
 ### 4.1 A parallel session
 

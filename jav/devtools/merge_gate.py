@@ -73,7 +73,9 @@ def toplevel(cwd: Path) -> Path:
 
 
 def main_checkout(root: Path) -> Path:
-    """The folder of the shared git directory: the main checkout, also from a linked worktree."""
+    """The folder of the shared git directory: the main checkout, also from a linked worktree. `data_guard` has its
+    own copy (`_main_checkout`, None outside a `.git` folder) because this module stays standard library only, so the
+    git hooks can run it as a plain script without the project's packages."""
     common = Path(git(root, "rev-parse", "--path-format=absolute", "--git-common-dir"))
     return common.parent if common.name == ".git" else common
 
@@ -86,19 +88,52 @@ def resolve(root: Path, rev: str) -> str:
 
 
 def load_config(root: Path) -> dict:
-    """The gate's rules: the merging checkout's `configs/dev_gate.json`, else this file's own checkout's."""
-    for path in (root / "configs" / "dev_gate.json", OWN_ROOT / "configs" / "dev_gate.json"):
-        if path.is_file():
-            return json.loads(path.read_text(encoding="utf-8"))
-    raise GateError("no configs/dev_gate.json: the gate's rules are missing")
+    """The gate's rules: `configs/dev_gate.json` of the merging branch's last commit (`HEAD`), never the working tree,
+    which during a merge already holds the merged branch's files, so a branch cannot loosen its own gate. Where `HEAD`
+    has none (a repository without the file), this file's own checkout's. Checked by `check_rules`."""
+    proc = subprocess.run(["git", "show", "HEAD:configs/dev_gate.json"], cwd=root, capture_output=True, text=True,
+                          encoding="utf-8", errors="replace")
+    if proc.returncode == 0:
+        text, where = proc.stdout, "HEAD:configs/dev_gate.json"
+    else:
+        path = OWN_ROOT / "configs" / "dev_gate.json"
+        try:
+            text, where = path.read_text(encoding="utf-8"), str(path)
+        except OSError as exc:
+            raise GateError(f"no configs/dev_gate.json: the gate's rules are missing ({exc})") from exc
+    try:
+        config = json.loads(text)
+    except ValueError as exc:
+        raise GateError(f"{where} is not valid JSON ({exc})") from exc
+    return check_rules(config, where)
+
+
+def check_rules(config: object, where: str = "configs/dev_gate.json") -> dict:
+    """The rules the gate cannot do without, refused when missing: no required lens would pass every merge."""
+    if not isinstance(config, dict):
+        raise GateError(f"{where} is not an object")
+    required = (config.get("lenses") or {}).get("required")
+    if not isinstance(required, list) or not required or not all(isinstance(x, str) and x for x in required):
+        raise GateError(f"{where}: lenses.required must name at least one lens")
+    cap = config.get("max_runs_per_lens")
+    if not isinstance(cap, int) or isinstance(cap, bool) or cap < 1:
+        raise GateError(f"{where}: max_runs_per_lens must be a positive whole number")
+    return config
 
 
 def parallel_state(root: Path) -> dict:
-    try:
-        data = json.loads((root / ".claude" / "parallel" / "state.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    """The parallel mode's state; empty when the file does not exist. A file that exists but cannot be read is an
+    error, never "the mode is off", which would stop guarding the stage branch."""
+    path = root / ".claude" / "parallel" / "state.json"
+    if not path.exists():
         return {}
-    return data if isinstance(data, dict) else {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise GateError(f"the parallel mode's state {path} cannot be read ({exc})") from exc
+    if not isinstance(data, dict):
+        raise GateError(f"the parallel mode's state {path} is not an object")
+    return data
 
 
 def merge_heads(root: Path) -> list[str]:
@@ -125,7 +160,7 @@ def current_branch(root: Path) -> str:
 
 
 def required_lenses(config: dict) -> list[str]:
-    return list((config.get("lenses") or {}).get("required") or [])
+    return list(check_rules(config)["lenses"]["required"])
 
 
 # --- verdicts -------------------------------------------------------------------------------------------------------
@@ -218,15 +253,16 @@ def transcript_problem(record: dict) -> str | None:
     path = Path(str(raw)) if raw else None
     if path is None or not path.is_file():
         return f"the {lens} reviewer's transcript is missing ({raw}): run the lens again"
-    meta = path.with_suffix(".meta.json")
-    if meta.is_file():
-        try:
-            agent_type = json.loads(meta.read_text(encoding="utf-8")).get("agentType")
-        except (OSError, ValueError):
-            agent_type = None
-        if agent_type != REVIEWER:
-            return f"the {lens} transcript is not a {REVIEWER}'s ({agent_type!r})"
     want, agent = record.get("message_sha256"), record.get("agent_id")
+    if not agent or not want:
+        return f"the {lens} record names no agent or report hash: run the lens again"
+    meta = path.with_suffix(".meta.json")  # Claude Code's description of the helper agent, beside its transcript
+    try:
+        agent_type = json.loads(meta.read_text(encoding="utf-8")).get("agentType")
+    except (OSError, ValueError, AttributeError):
+        agent_type = None
+    if agent_type != REVIEWER:
+        return f"the {lens} transcript is not a {REVIEWER}'s ({agent_type!r}, from {meta.name})"
     agent_seen = report_seen = False
     with path.open(encoding="utf-8", errors="replace") as fh:
         for line in fh:
@@ -253,7 +289,7 @@ def evaluate(main: Path, sha: str, target: str, config: dict, *, transcripts: bo
     result.override = load_override(folder, sha)
     if result.override is not None:
         return result
-    cap = int(config.get("max_runs_per_lens") or 2)
+    cap = int(check_rules(config)["max_runs_per_lens"])
     for lens in required_lenses(config):
         runs = lens_records(folder, lens)
         lens_result = LensResult(lens=lens, runs=len(runs), record=runs[-1] if runs else None)
@@ -485,7 +521,7 @@ def status_text(root: Path, branch: str, target: str) -> tuple[bool, str]:
     lines = [f"merge gate: {branch} @ {sha[:12]} into {target}"]
     if evaluation.override is not None:
         lines.append(f"  override: {evaluation.override.get('decision')} - {evaluation.override.get('reason')}")
-    cap = int(config.get("max_runs_per_lens") or 2)
+    cap = int(check_rules(config)["max_runs_per_lens"])
     folder = main / "runs" / "review" / sha[:12]
     advisory = list((config.get("lenses") or {}).get("advisory") or [])
     for item in evaluation.lenses + [LensResult(lens=a) for a in advisory]:
