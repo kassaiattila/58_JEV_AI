@@ -150,8 +150,8 @@ def fresh_copy(baseline: Path, work_dir: Path) -> Path:
     (`SnapshotError`), so a mistyped `--work` never removes a folder of the project or of a person (a helper script
     once removed the whole project folder).
 
-    The folder is used by its full, resolved name: a short (8.3) Windows name would make the native readings' path
-    check refuse every file."""
+    The folder is used by its full, resolved name: under a short (8.3) Windows name the reader's input guard
+    (`bounded_file`) would refuse every source copy; the native readings' own path check accepts it since 281."""
     from jav.core import store
 
     source = _store_of(baseline)

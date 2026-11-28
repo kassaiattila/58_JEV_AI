@@ -60,6 +60,13 @@ def test_a_stamp_with_another_offset_is_its_moment_not_its_written_day():
 def test_a_text_that_is_no_time_stamp_is_refused():
     with pytest.raises(ValueError):
         clock.local_day("yesterday", EAST)
+    with pytest.raises(ValueError):
+        clock.local_day("2026-13-40", WEST)  # date-shaped, but no date
+
+
+def test_a_date_alone_stays_the_day_it_names_in_every_zone():
+    # the slice's gate (tests and failures lenses): read as UTC midnight it moved to the day before west of UTC
+    assert [clock.local_day("2026-10-22", zone) for zone in (EAST, WEST, timezone.utc)] == ["2026-10-22"] * 3
 
 
 def test_no_stamp_is_the_current_moment_and_no_zone_is_the_machine_s(monkeypatch):

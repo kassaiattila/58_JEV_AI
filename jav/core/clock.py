@@ -14,7 +14,7 @@ stored UTC time (`local_day`), so an approval shortly before or after midnight i
 
 from __future__ import annotations
 
-from datetime import datetime, timezone, tzinfo
+from datetime import date, datetime, timezone, tzinfo
 
 
 def utc_now() -> datetime:
@@ -30,7 +30,10 @@ def utc_stamp() -> str:
 def local_day(stamp: str | None = None, tz: tzinfo | None = None) -> str:
     """The calendar day (`YYYY-MM-DD`) an ISO time stamp falls on in the machine's local zone (`tz` names another
     one); the current moment's when `stamp` is None. A stamp without an offset is read as UTC, the form every stored
-    time has; a text that is no ISO time stamp raises `ValueError`."""
+    time has. A date alone is already a day and stays the day it names (read as UTC midnight, it would move to the day
+    before west of UTC). A text that is no ISO date or time stamp raises `ValueError`."""
+    if stamp is not None and len(stamp) == 10:
+        return date.fromisoformat(stamp).isoformat()
     moment = utc_now() if stamp is None else datetime.fromisoformat(stamp)
     if moment.tzinfo is None:
         moment = moment.replace(tzinfo=timezone.utc)
