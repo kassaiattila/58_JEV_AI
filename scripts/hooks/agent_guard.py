@@ -57,6 +57,56 @@ REVIEWER = "jav-reviewer"
 IMPLEMENTER = "jav-implementer"
 REQUIRED_DENY = ("Read(**/.env)", "Read(//**/.env)", "Edit(**/runs/review/**)", "Edit(//**/runs/review/**)",
                  "Agent(isolation:*)")
+SHELL_TOOLS = ("Bash", "PowerShell")
+# The keys live in `.env` (and `.env.<name>`; `.env.example` holds none). The Read deny rules keep the file tools
+# away from it; these catch a shell command, the lead's or a helper's, that names the file, and a helper's search that
+# would reach it without naming it: a recursive grep, rg told to read hidden or ignored files, or a pattern that starts
+# with a dot. A brace expansion or a program that opens the file itself is not caught: the guard stops a mistake, not
+# a determined attempt (docs/guides/DEVELOPMENT.md §4). The name in any case: Windows does not tell `.ENV` apart.
+_KEY_FILE = re.compile(r"(?<![\w.-])\.env(?:\.(?!example(?![\w.-]))[\w.-]+)?(?![\w.-])", re.IGNORECASE)
+_QUOTED = re.compile(r"'[^']*'|\"(?:[^\"\\]|\\.)*\"")  # a shell expands no pattern inside quotes
+_PROGRAM_ARGS = re.compile(r"(?:^|[\s|&;(/\\])(grep|rg)(?:\.exe)?\s([^|&;]*)", re.IGNORECASE)
+_LONG_REACH = {
+    "grep": re.compile(r"(?:^|\s)(?:--recursive|--dereference-recursive|--directories=recurse|-d\s*recurse)(?=\s|$)"),
+    "rg": re.compile(r"(?:^|\s)(?:--hidden|--no-ignore[\w-]*|--unrestricted)(?=\s|$)"),
+}
+# the short options that reach the file, and those that take a value (the rest of a cluster is that value: `-trust`)
+_SHORT_REACH = {"grep": ("rR", "efmABCdD"), "rg": ("u.", "ABCEefgjMmrTtd")}
+_DOT_PATTERN = re.compile(r"(?<![\w.*?\]}-])\.[\w.-]*[*?\[]")
+
+
+def _short_flags(args: str, takes_value: str) -> set[str]:
+    out: set[str] = set()
+    for word in args.split():
+        if len(word) > 1 and word[0] == "-" and word[1] != "-":
+            for ch in word[1:]:
+                out.add(ch)
+                if ch in takes_value:
+                    break
+    return out
+
+
+def _reaches_key_file(command: str) -> bool:
+    """A search that could read the key file without naming it, outside quoted text."""
+    text = _QUOTED.sub(" ", command)
+    for program, args in _PROGRAM_ARGS.findall(text):
+        reach, takes_value = _SHORT_REACH[program.lower()]
+        if _LONG_REACH[program.lower()].search(args) or _short_flags(args, takes_value) & set(reach):
+            return True
+    return bool(_DOT_PATTERN.search(text))
+
+
+def key_file_reason(command: str, *, helper: bool) -> str | None:
+    """Why a shell command may print a key, or None."""
+    if _KEY_FILE.search(command):
+        return ("the command names a key file (.env); the keys are never read or printed (CLAUDE.md §5). To search "
+                "text for the name, write it as [.]env")
+    if helper and _reaches_key_file(command):
+        return ("a recursive grep, rg with hidden or ignored files, or an unquoted pattern that starts with a dot can "
+                "reach the key file (.env); use rg without those options or the Grep tool, which skip it")
+    return None
+
+
 _SHA = re.compile(r"^[0-9a-f]{40}$")
 _FENCED = re.compile(r"```(?:json)?\s*\n(.*?)\n```", re.DOTALL)
 
@@ -119,7 +169,12 @@ def log_guard(payload: dict, decision: str, reason: str, target: str = "") -> No
     _append(GUARD_LOG, {"time": _now().isoformat(timespec="seconds"), "decision": decision,
                         "agent_type": payload.get("agent_type"), "agent_id": payload.get("agent_id"),
                         "tool": payload.get("tool_name"), "target": target[:300], "reason": reason,
-                        "input_keys": sorted((payload.get("tool_input") or {}).keys())})
+                        "input_keys": _input_keys(payload)})
+
+
+def _input_keys(payload: dict) -> list[str]:
+    tool_input = payload.get("tool_input") or {}
+    return sorted(tool_input.keys()) if isinstance(tool_input, dict) else [f"<{type(tool_input).__name__}>"]
 
 
 # --- paths ---------------------------------------------------------------------------------------------------------
@@ -237,12 +292,17 @@ def decide(payload: dict, config: dict) -> tuple[bool, str, str]:
     """(allowed, reason, target) for one tool call."""
     agent = payload.get("agent_type")
     tool = payload.get("tool_name") or ""
-    tool_input = payload.get("tool_input") or {}
+    tool_input = _tool_input(payload)
     if not agent:  # the lead
         if tool == "Agent" and tool_input.get("subagent_type") == IMPLEMENTER and not parallel_enabled():
             return False, ("a jav-implementer starts only in the parallel mode, with an issued slice "
                            "(agent_guard.py on; plan R, R5)"), IMPLEMENTER
         return True, "", ""
+    if tool in SHELL_TOOLS:
+        command = str(tool_input.get("command") or "")
+        reason = key_file_reason(command, helper=True)
+        if reason:
+            return False, reason, command
     if agent == config.get("reviewer", {}).get("agent_type", REVIEWER):
         if tool in WRITE_TOOLS or tool in ("PowerShell", "Agent"):
             target = str(tool_input.get("file_path") or tool_input.get("notebook_path") or tool)
@@ -263,22 +323,85 @@ def decide(payload: dict, config: dict) -> tuple[bool, str, str]:
     return True, "", ""
 
 
+# the jav-review-gate skill's task lines `- lens: <lens>` and `- head SHA: <40 characters>`, in any case
+_TASK_LENS = re.compile(r"(?im)^\W*lens\b\W*([a-z]+)")
+_TASK_SHA = re.compile(r"(?im)^\W*head[ _-]?sha\b\W*([0-9a-f]{40})\b")  # the task line, not a hash in the prose
+UNNOTED = ("the reviewer's task names no known lens and head SHA (the lines `- lens: <lens>` and `- head SHA: <40 "
+           "characters>` of the jav-review-gate skill), so its start is not noted for the merge gate: if its verdict "
+           "is not recorded, an earlier PASS of that lens would stand. Stop it and start it with those lines")
+
+
+def note_reviewer_start(payload: dict, config: dict) -> Path | None:
+    """281 (the gate's follow-up round): the lead starts a reviewer whose task names the lens and the head SHA (the
+    jav-review-gate skill's task does): the start goes into `runs/review/<sha12>/<lens>.started.jsonl`. The merge gate
+    refuses a commit whose latest start of a lens has no later recorded verdict, so a run that was stopped, or whose
+    record failed, never leaves an earlier PASS standing. None when the task names no known lens and head SHA (the
+    doctor's canary run). A start that cannot be written raises: the caller names it."""
+    prompt = str((payload.get("tool_input") or {}).get("prompt") or "")
+    found_lens, found_sha = _TASK_LENS.search(prompt), _TASK_SHA.search(prompt)
+    known = set(config.get("lenses", {}).get("required", [])) | set(config.get("lenses", {}).get("advisory", []))
+    lens = found_lens.group(1).lower() if found_lens else ""
+    if not found_sha or lens not in known:
+        return None
+    sha = found_sha.group(1).lower()
+    path = REVIEW_DIR / sha[:12] / f"{lens}.started.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8", newline="\n") as fh:
+        fh.write(json.dumps({"started_at": _now().isoformat(timespec="seconds"), "lens": lens, "head_sha": sha,
+                             "session_id": payload.get("session_id"), "tool_use_id": payload.get("tool_use_id")}) + "\n")
+    return path
+
+
+def _tool_input(payload: dict) -> dict:
+    """The call's input; one that is not an object is an error, never read as empty."""
+    tool_input = payload.get("tool_input") or {}
+    if not isinstance(tool_input, dict):
+        raise ValueError(f"the tool input is not an object ({type(tool_input).__name__})")
+    return tool_input
+
+
 def pre_tool_use(payload: dict) -> int:
     if not payload.get("agent_type") and payload.get("tool_name") != "Agent":
-        return 0  # the lead's ordinary call: nothing to check, so the hook costs no more than starting Python
+        # the lead's ordinary call: only a shell command that names a key file is checked, so the hook costs little
+        # more than starting Python
+        if payload.get("tool_name") not in SHELL_TOOLS:
+            return 0
+        tool_input = payload.get("tool_input")
+        command = str(tool_input.get("command") or "") if isinstance(tool_input, dict) else ""
+        reason = key_file_reason(command, helper=False)
+        if reason is None:
+            return 0
+        log_guard(payload, "deny", reason, command)
+        print(f"[agent-guard] refused: {reason}", file=sys.stderr)
+        return 2
     if payload.get("tool_name") == HANDBACK and payload.get("agent_type") == REVIEWER:
         return reviewer_handback(payload)
-    try:
-        allowed, reason, target = decide(payload, load_config())
+    subagent = ""
+    lead_starts_agent = payload.get("tool_name") == "Agent" and not payload.get("agent_type")
+    unnoted = False
+    try:  # everything read from the input is read in here: an input that cannot be read refuses a helper
+        subagent = str(_tool_input(payload).get("subagent_type") or "")
+        config = load_config()
+        allowed, reason, target = decide(payload, config)
+        if allowed and lead_starts_agent and subagent == REVIEWER:
+            prompt = str(_tool_input(payload).get("prompt") or "")
+            unnoted = note_reviewer_start(payload, config) is None and not _canary_run(prompt)
     except Exception as exc:  # noqa: BLE001 - an unreadable config or input must not let a helper through
         if payload.get("agent_type"):
             print(f"[agent-guard] the guard failed ({exc}); the call is refused. Report this to the lead.", file=sys.stderr)
             return 2
-        print(f"[agent-guard] the guard failed ({exc}); the lead's call goes on", file=sys.stderr)
-        return 0
-    if payload.get("tool_name") == "Agent" and not payload.get("agent_type"):
-        log_guard(payload, "allow" if allowed else "deny", reason or "the lead starts an agent",
-                  str((payload.get("tool_input") or {}).get("subagent_type") or ""))
+        # the lead's agent start goes on, but visibly (exit 1 shows the reason) and logged: what the guard should have
+        # checked or noted for it was not
+        log_guard(payload, "guard-failed", f"the guard failed: {exc}", subagent)
+        print(f"[agent-guard] the guard failed ({exc}); the lead's agent start goes on unchecked, and a reviewer's "
+              "start is not noted for the merge gate", file=sys.stderr)
+        return 1
+    if lead_starts_agent:
+        log_guard(payload, "allow" if allowed else "deny", reason or "the lead starts an agent", subagent)
+    if unnoted:  # the start goes on, visibly: the lead stops it and starts it with the task lines
+        log_guard(payload, "reviewer-start-not-noted", UNNOTED, subagent)
+        print(f"[agent-guard] {UNNOTED}", file=sys.stderr)
+        return 1
     if allowed:
         return 0
     if payload.get("tool_name") != "Agent" or payload.get("agent_type"):
@@ -453,16 +576,18 @@ def judge_report(payload: dict, message: str) -> str | None:
 
 def reviewer_handback(payload: dict) -> int:
     """PreToolUse on the reviewer's SubagentHandback: the report is checked while the reviewer still runs, so a refusal
-    (exit 2, the reason on stderr) keeps it working. A report reaches the lead unrecorded only after the refusals are used up or when the
-    guard itself fails; the merge gate counts only recorded runs, so it then refuses the merge unless an earlier
-    recorded run of the lens on that commit passed (the lead does not count an unrecorded run either)."""
-    message = str((payload.get("tool_input") or {}).get("message") or "")
+    (exit 2, the reason on stderr) keeps it working. A report reaches the lead unrecorded only after the refusals are
+    used up or when the guard itself fails (exit 1, the reason shown); the run's start was noted
+    (`note_reviewer_start`), so the merge gate then refuses the commit even where an earlier run of the lens passed,
+    until the lens runs again."""
     try:
+        message = str(_tool_input(payload).get("message") or "")
         reason = judge_report(payload, message)
     except Exception as exc:  # noqa: BLE001 - a broken guard must not trap the reviewer; the merge gate finds no record
         log_guard(payload, "verdict-not-recorded", f"the guard failed: {exc}", str(payload.get("agent_id") or ""))
+        # exit 1, as at the reviewer's stop: the report goes on, and the reason is shown, not only logged
         print(f"[agent-guard] the verdict was not recorded (the guard failed: {exc}); tell the lead.", file=sys.stderr)
-        return 0
+        return 1
     if reason is None:
         return 0
     print(reason, file=sys.stderr)

@@ -28,19 +28,30 @@ def _run(cmd: list[str], timeout: float = 60) -> subprocess.CompletedProcess | N
         return None
 
 
-def docs_root(root: Path = PROJECT_ROOT, common_dir: str | None = None) -> Path:
-    """265 (code review TOOL-18): where the internal documents are (handoffs, plans, STATE.md; not in git, 070). A
-    linked git worktree has none of its own, so it uses the main checkout's, the folder of the shared git directory
-    (`common_dir`, asked from git when not given); the main checkout, and a checkout whose main one has no handoffs, its
-    own. The same rule as the hooks' (`scripts/hooks/handoff_guard.py`, which runs without the package)."""
+def main_checkout(root: Path | None = None, common_dir: str | None = None) -> Path:
+    """281: the main checkout, the folder of the shared git directory (`common_dir`, asked from git when not given);
+    the checkout itself (`root`, this checkout by default) when git gives no answer. A linked worktree runs the main
+    checkout's interpreter (`scripts/hooks/run_hook.sh` finds it the same way), whether or not the internal documents
+    are there. Not the merge gate's `main_checkout`: a core module does not import the development tools, and the
+    gate's raises where git gives no answer, while the preflight and the documents fall back to this checkout."""
+    root = PROJECT_ROOT if root is None else root
     if common_dir is None:
         r = _run(["git", "rev-parse", "--git-common-dir"], timeout=10)
         common_dir = r.stdout.strip() if r is not None and r.returncode == 0 else None
-    if common_dir:
-        common = Path(common_dir)
-        main = (common if common.is_absolute() else root / common).resolve().parent
-        if main != root.resolve() and (main / "docs" / "handoffs").is_dir():
-            return main
+    if not common_dir:
+        return root
+    common = Path(common_dir)
+    return (common if common.is_absolute() else root / common).resolve().parent
+
+
+def docs_root(root: Path = PROJECT_ROOT, common_dir: str | None = None) -> Path:
+    """265 (code review TOOL-18): where the internal documents are (handoffs, plans, STATE.md; not in git, 070). A
+    linked git worktree has none of its own, so it uses the main checkout's (`main_checkout`); the main checkout, and a
+    checkout whose main one has no handoffs, its own. The same rule as the hooks' (`scripts/hooks/handoff_guard.py`,
+    which runs without the package)."""
+    main = main_checkout(root, common_dir)
+    if main != root.resolve() and (main / "docs" / "handoffs").is_dir():
+        return main
     return root
 
 

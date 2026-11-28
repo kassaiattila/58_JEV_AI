@@ -119,6 +119,9 @@ def test_public_doc_has_no_internal_information(doc):
         "Code review SEC-03, SEC-04, TOOL-10: push rules",
         "--evaluate | --golden   # 134 AI proposals for a package's lines",
         "(free) | 135 their hits against a person's decisions (free) | 158 the incoming kinds",
+        "| 071 the data guard |",
+        "# 188-A Measure every golden set",
+        "| 209 its rule file | 240 an answer | 265 a parallel session |",
     ],
 )
 def test_patterns_catch_internal_information(line):

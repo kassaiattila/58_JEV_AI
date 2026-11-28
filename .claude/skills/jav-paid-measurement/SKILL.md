@@ -19,8 +19,9 @@ rules live there.
    the replay (DEVELOPMENT §3); a free estimate of a JEV measurement with `jav/evals/jev_estimate.py`.
 3. **A clean working tree**, with the commit hash recorded: a live, paid measurement never starts on a dirty tree.
 4. **The keys** live in the main folder's `.env`; a worktree has none. Load the main folder's `.env` into the
-   measuring process, never copy it and never print a value. For the legacy golden sets from a worktree, set
-   `JAV_LEGACY_ROOT`.
+   measuring process through a start-up description that names it as its `env` (`JAV_START`; SETUP §5.1); never
+   copy it, never print a value, and never name it in a shell command (the role guard refuses that). For the legacy
+   golden sets from a worktree, set `JAV_LEGACY_ROOT`.
 
 ## Running it
 

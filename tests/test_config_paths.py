@@ -2,6 +2,20 @@
 
 import importlib
 
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def _restore_the_config_module():
+    """A reload makes new classes and functions in `jav.core.config`; a module imported earlier still holds the old
+    ones (`jav.ai.decisions` catches the old `MissingAPIKeyError`), so a later test in the same process would see the
+    new error escape the old `except`. Every name goes back to the object it was before the test."""
+    import jav.core.config as cfg_mod
+
+    saved = dict(cfg_mod.__dict__)
+    yield
+    cfg_mod.__dict__.update(saved)
+
 
 def _reload_config(monkeypatch, value):
     if value is None:

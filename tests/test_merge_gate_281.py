@@ -432,7 +432,7 @@ def test_a_push_of_main_is_refused_when_the_audit_fails(repo, monkeypatch) -> No
     since = _sha(repo, "main")
     _git(repo, "config", "core.hooksPath", str(repo / "no-hooks"))
     head = _commit(repo, "c.py", "c = 1\n", "feat: straight onto main")
-    monkeypatch.setattr(merge_gate, "load_config", lambda root: dict(CONFIG, since=since))
+    monkeypatch.setattr(merge_gate, "load_config", lambda root, rev="HEAD": dict(CONFIG, since=since))
     other = f"refs/heads/stage-1 {_sha(repo, 'stage-1')} refs/heads/stage-1 {'0' * 40}"
     assert merge_gate.hook_pre_push(repo, [other]) == 0
     line = f"refs/heads/main {head} refs/heads/main {'0' * 40}"
@@ -489,7 +489,7 @@ def test_the_preflight_line_reports_the_audit_and_merge_ff(repo, monkeypatch) ->
 
     monkeypatch.setattr(preflight, "PROJECT_ROOT", repo)
     since = _sha(repo, "main")
-    monkeypatch.setattr(merge_gate, "load_config", lambda root: dict(CONFIG, since=since))
+    monkeypatch.setattr(merge_gate, "load_config", lambda root, rev="HEAD": dict(CONFIG, since=since))
     ok, msg = preflight.merge_gate_status()
     assert ok and "0 merge(s)" in msg, msg
     _git(repo, "config", "core.hooksPath", str(repo / "no-hooks"))
@@ -506,7 +506,7 @@ def test_the_preflight_line_reports_the_audit_and_merge_ff(repo, monkeypatch) ->
     monkeypatch.setattr(merge_gate, "load_config", broken)
     assert preflight.merge_gate_status() == (False, "cannot be checked (no rules)")  # never a green layer
     _git(repo, "config", "merge.ff", "false")
-    monkeypatch.setattr(merge_gate, "load_config", lambda root: dict(CONFIG, since=None))
+    monkeypatch.setattr(merge_gate, "load_config", lambda root, rev="HEAD": dict(CONFIG, since=None))
     ok, msg = preflight.merge_gate_status()
     assert not ok and "not active" in msg  # an audit layer that is off is not a green one
 
@@ -652,3 +652,167 @@ def test_a_record_without_its_agents_description_or_agent_does_not_count(repo) -
     path.write_text(json.dumps(dict(record, agent_id=None)), encoding="utf-8")
     result = merge_gate.evaluate(repo, sha, "main", CONFIG)
     assert not result.ok and "names no agent" in result.problems[0]
+
+
+# --- the gate's follow-up round: no silent fallback ------------------------------------------------------------
+
+def _started(main: Path, sha: str, lens: str, at: str) -> None:
+    path = main / "runs" / "review" / sha[:12] / f"{lens}.started.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps({"started_at": at, "lens": lens, "head_sha": sha}) + "\n")
+
+
+def test_a_later_run_without_a_record_leaves_no_earlier_pass_standing(repo) -> None:
+    sha = _sha(repo, "stage-1")
+    _pass_all(repo, sha)  # recorded at 12:00
+    _started(repo, sha, "rules", "2026-11-28T11:30:00+00:00")  # the run that was recorded
+    assert merge_gate.evaluate(repo, sha, "main", CONFIG).ok
+    _started(repo, sha, "tests", "2026-11-28T12:30:00+00:00")  # stopped, or its record failed
+    result = merge_gate.evaluate(repo, sha, "main", CONFIG)
+    assert not result.ok and len(result.problems) == 1
+    assert "a later tests run" in result.problems[0] and "has no recorded verdict" in result.problems[0]
+    assert merge_gate.evaluate(repo, sha, "main", CONFIG, transcripts=False).ok  # the audit of past merges
+    _record(repo, sha, "tests", run=2)
+    record = repo / "runs" / "review" / sha[:12] / "tests-2.json"
+    data = json.loads(record.read_text(encoding="utf-8"))
+    record.write_text(json.dumps(dict(data, recorded_at="2026-11-28T12:40:00+00:00")), encoding="utf-8")
+    assert merge_gate.evaluate(repo, sha, "main", CONFIG).ok  # the run again: its record is later than its start
+
+
+@pytest.mark.parametrize("content, expected", [
+    (b"{not json\n", "line 1 of the failures start file"),
+    (b'{"lens": "failures"}\n', "line 1 of the failures start file"),
+    (b"\xff\xfe broken\n", "the failures start file"),
+    (None, "the failures start file"),  # a folder where the file should be: it cannot be read
+])
+def test_a_start_file_that_cannot_be_read_is_named(repo, content, expected) -> None:
+    sha = _sha(repo, "stage-1")
+    _pass_all(repo, sha)
+    path = repo / "runs" / "review" / sha[:12] / "failures.started.jsonl"
+    if content is None:
+        path.mkdir()
+    else:
+        path.write_bytes(content)
+    result = merge_gate.evaluate(repo, sha, "main", CONFIG)
+    assert not result.ok and len(result.problems) == 1
+    assert expected in result.problems[0] and str(path) in result.problems[0] and "cannot be read" in result.problems[0]
+    assert "a later" not in result.problems[0]  # no advice that a rerun could never follow
+
+
+@pytest.mark.parametrize("content", [b"\xff\xfe a reason saved in another code page", None])
+def test_an_override_that_cannot_be_read_is_named(repo, content) -> None:
+    sha = _sha(repo, "stage-1")
+    folder = repo / "runs" / "review" / sha[:12]
+    folder.mkdir(parents=True)
+    if content is None:
+        (folder / "override.json").mkdir()
+    else:
+        (folder / "override.json").write_bytes(content)
+    result = merge_gate.evaluate(repo, sha, "main", CONFIG)
+    assert not result.ok and "the override" in result.problems[0] and "cannot be read" in result.problems[0]
+
+
+def test_the_audit_names_a_merged_commits_override_that_cannot_be_read(repo) -> None:
+    since = _sha(repo, "main")
+    merged = _reviewed_merge(repo, "stage-1")
+    assert merge_gate.audit(repo, dict(CONFIG, since=since)).ok
+    (repo / "runs" / "review" / merged[:12] / "override.json").write_bytes(b"\xff\xfe saved in another code page")
+    result = merge_gate.audit(repo, dict(CONFIG, since=since))
+    assert not result.ok and any("the override" in p and "cannot be read" in p for p in result.problems)
+
+
+def test_the_status_names_a_problem_that_belongs_to_no_lens(repo, monkeypatch, capsys) -> None:
+    sha = _sha(repo, "stage-1")
+    folder = repo / "runs" / "review" / sha[:12]
+    folder.mkdir(parents=True)
+    (folder / "override.json").write_text("{not json", encoding="utf-8")
+    monkeypatch.chdir(repo)
+    assert merge_gate.main(["status", "stage-1"]) == 1
+    out = capsys.readouterr().out
+    assert "FAIL: 1 problem(s)" in out and "is not a valid override" in out
+
+
+def _failing_git(fail: str, real=merge_gate.git_run):
+    def run(root, *args):
+        if fail in args:
+            return subprocess.CompletedProcess(["git", *args], 128, "", f"fatal: {fail} broke")
+        return real(root, *args)
+    return run
+
+
+@pytest.mark.parametrize("fail, expected", [("ls-tree", "cannot be looked up"), ("show", "cannot be read")])
+def test_a_git_failure_reading_the_rules_stops_the_check(repo, monkeypatch, fail, expected) -> None:
+    _commit_rules(repo, dict(CONFIG, max_runs_per_lens=1))
+    monkeypatch.setattr(merge_gate, "git_run", _failing_git(fail))
+    with pytest.raises(merge_gate.GateError, match=expected):
+        merge_gate.load_config(repo)
+
+
+def test_git_that_cannot_be_run_stops_the_check(repo, monkeypatch) -> None:
+    def no_git(*_args, **_kwargs):
+        raise FileNotFoundError("git")
+    monkeypatch.setattr(merge_gate.subprocess, "run", no_git)
+    with pytest.raises(merge_gate.GateError, match="git cannot be run"):
+        merge_gate.load_config(repo)
+
+
+@pytest.mark.parametrize("content", ["{not json", json.dumps({"schema": "jav.review-override/1", "head_sha": "0" * 40}),
+                                     "[]"])
+def test_a_damaged_override_is_named_never_read_as_none_or_as_one(repo, content) -> None:
+    sha = _sha(repo, "stage-1")
+    folder = repo / "runs" / "review" / sha[:12]
+    folder.mkdir(parents=True)
+    (folder / "override.json").write_text(content, encoding="utf-8")
+    _pass_all(repo, sha)  # even with every lens passed: the file must be looked at
+    result = merge_gate.evaluate(repo, sha, "main", CONFIG)
+    assert not result.ok and "is not a valid override" in result.problems[0] and result.override is None
+    with pytest.raises(merge_gate.GateError, match="is not a valid override"):
+        merge_gate.record_override(repo, sha, "DECISIONS 281", "the owner decided")
+
+
+def test_an_unreadable_slice_manifest_is_named(repo) -> None:
+    _parallel(repo)
+    folder = repo / "runs" / "parallel" / "stage-1" / "slices"
+    folder.mkdir(parents=True)
+    (folder / "S1.json").write_text("{not json", encoding="utf-8")
+    problems = merge_gate.slice_scope_problems(repo, repo, "stage-1", _sha(repo, "side"))
+    assert len(problems) == 1 and "S1.json cannot be read" in problems[0]
+    (folder / "S1.json").write_text("[]", encoding="utf-8")
+    assert "is not an object" in merge_gate.slice_scope_problems(repo, repo, "stage-1", _sha(repo, "side"))[0]
+
+
+def test_the_rules_fall_back_to_the_own_checkout_only_where_the_commit_has_none(repo, tmp_path) -> None:
+    own = merge_gate.load_config(repo)  # the test repository's commits have no rules file
+    assert own == merge_gate.check_rules(json.loads((ROOT / "configs" / "dev_gate.json").read_text(encoding="utf-8")))
+    with pytest.raises(merge_gate.GateError, match="is not a commit"):
+        merge_gate.load_config(repo, "no-such-branch")
+    outside = tmp_path / "not-a-repository"
+    outside.mkdir()
+    with pytest.raises(merge_gate.GateError, match="is not a commit"):
+        merge_gate.load_config(outside)
+    fresh = tmp_path / "fresh"
+    fresh.mkdir()
+    _git(fresh, "init", "-q", "-b", "main")
+    assert merge_gate.load_config(fresh) == own  # no commit yet
+    rules = dict(CONFIG, max_runs_per_lens=1)
+    _commit_rules(repo, rules)
+    assert merge_gate.load_config(repo)["max_runs_per_lens"] == 1
+    assert merge_gate.load_config(repo, _sha(repo, "stage-1"))["max_runs_per_lens"] == own["max_runs_per_lens"]
+
+
+def test_a_push_of_main_is_audited_with_the_pushed_commits_rules(repo, capsys) -> None:
+    _commit_rules(repo, dict(CONFIG, since=_sha(repo, "main")))
+    _commit(repo, "c.py", "c = 1\n", "feat: straight onto main")
+    head = _sha(repo, "main")
+    _git(repo, "switch", "-q", "stage-1")  # the checked-out branch has no rules of its own: the audit would be off
+    line = f"refs/heads/main {head} refs/heads/main {'0' * 40}"
+    assert merge_gate.hook_pre_push(repo, [line]) == 1
+    assert "without a merge" in capsys.readouterr().err
+
+
+def test_a_push_with_the_audit_off_says_so(repo, capsys) -> None:
+    _commit_rules(repo, dict(CONFIG, since=None))
+    line = f"refs/heads/main {_sha(repo, 'main')} refs/heads/main {'0' * 40}"
+    assert merge_gate.hook_pre_push(repo, [line]) == 0
+    assert "the audit of main is off for this push" in capsys.readouterr().err

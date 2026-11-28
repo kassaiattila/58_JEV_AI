@@ -62,9 +62,10 @@ A general, multilingual **AI-flow framework for processing documents and emails*
    git state; PreCompact warns; Stop refreshes `STATE.md` when the handoff is stale and gives a **non-blocking**
    reminder (decision of 2026-09-27), blocking only under the autopilot (`--host claude`, 7.); the PostToolUse
    handoff review agent is specific to Claude Code. Every command hook runs through `scripts/hooks/run_hook.sh` with
-   the project's Python; the role guard (`scripts/hooks/agent_guard.py`) keeps the read-only reviewer and every
-   other helper agent from writing into the repository and records a reviewer's verdict when it hands back its
-   report; `agent_guard.py doctor` proves it runs. Details: DEVELOPMENT §4. In Codex, use the separate hook
+   the project's Python; the role guard (`scripts/hooks/agent_guard.py`) refuses any shell command that names the
+   key file, keeps the read-only reviewer and every other helper agent from writing into the repository and records
+   a reviewer's verdict when it hands back its report; `agent_guard.py doctor` proves it runs. Details: DEVELOPMENT
+   §4 (the role guard) and §5 (the Stop reminder); `--host claude`: AGENTS.md. In Codex, use the separate hook
    configuration and direct handoff review described in AGENTS.md; do not assume the Claude hooks ran.
 6. **The owner decides.** For unresolved policy questions (type boundaries, order, class sets, budget), use the host's available clarification tool with options and a recommendation. Continue work already authorised in the session without repeating the same question. Record decisions in the handoff and `DECISIONS.md`, with a date. Update persistent memory only when explicitly requested by the owner.
 7. **Autopilot and working mode (the owner's decision of 2026-10-24, DECISIONS 231).**
@@ -101,8 +102,10 @@ Before building, check whether the legacy project already has it: `scripts/` (e.
 
 The main commands: [docs/guides/COMMANDS.md](docs/guides/COMMANDS.md); every subcommand: `python -m jav.cli --help`. Activated venv:
 `.\.venv\Scripts\Activate.ps1`; without it: `.venv\Scripts\python.exe`. Every command that can make paid calls
-needs `--jev-budget-usd` / `--budget-usd` (OpenAI) for a live call; without them only earlier answers count (the
-`jav-paid-measurement` skill). Keys live in `.env`; never print a value.
+needs `--jev-budget-usd` / `--budget-usd` (OpenAI) for a live call, and Azure DI is paid too: the OCR escalation
+calls it by itself on weak local OCR, only within the run's Azure budget (`--azure-budget-usd`, recipe switch
+`azure_ocr`); without them only earlier answers count (the `jav-paid-measurement` skill). Keys live in `.env`; never
+print a value.
 
 ```powershell
 python -m jav.cli preflight [--skip-pytest]      # session start; before a commit (--skip-pytest) and a merge
@@ -132,7 +135,7 @@ each module registers its own tables. Where each part of the code is:
 
 - **Encoding:** on Windows cp1252/cp1250, output must be UTF-8 (`jav/__init__.py`). Write files from Python with `encoding="utf-8"`. The repository uses LF line endings throughout (`.gitattributes`). When writing a text file, make sure there is no CRLF and the accented characters survive: two sections of the decisions log were once corrupted into "?".
 - **The live service runs from the main folder** (`scripts/dev.ps1 start`), so the main folder stays on the released `main`: develop on a stage branch in a separate worktree (`git worktree add ../58_JAV_AI_worktrees/dev <branch>`, link `tools/tessdata` and `ui/node_modules` with `mklink /J`, remove the links with `rmdir` before removing the worktree). The service freezes its code and configs at start-up (231); `/api/health` `config_drift` names a folder that holds other configs. A worktree has no `.env` (the keys stay in the main folder): a paid command there names the missing key at its start and spends nothing, so load the main folder's `.env` into that process (never copy it); the legacy project's default location is the worktree's sibling, so set `JAV_LEGACY_ROOT` for a measurement of the legacy golden sets (231 D-h).
-- **Git from the tools:** write commit messages with the Bash tool (`git commit -F - <<'EOF' … EOF`); from PowerShell, `git commit -F -` with a here-string does not reach standard input, so use a message file. `git merge -F -` does not read standard input at all (it looks for a file named `-`): give it a message file, and tag only after the merge commit exists. Ruff is not in the venv; `preflight` finds it (`jav/core/devstate.py` `ruff_executable`). The test worktree (`test-worktree`) links the OCR language data and the UI's packages with directory junctions: remove the junctions (`rmdir`) before deleting the worktree, never `git worktree remove --force` it with them in place.
+- **Git from the tools:** write commit messages with the Bash tool (`git commit -F - <<'EOF' … EOF`); from PowerShell, `git commit -F -` with a here-string does not reach standard input, so use a message file; so does a message that names the key file, as the role guard refuses a command that names it. `git merge -F -` does not read standard input at all (it looks for a file named `-`): give it a message file, and tag only after the merge commit exists. Ruff is not in the venv; `preflight` finds it (`jav/core/devstate.py` `ruff_executable`). The test worktree (`test-worktree`) links the OCR language data and the UI's packages with directory junctions: remove the junctions (`rmdir`) before deleting the worktree, never `git worktree remove --force` it with them in place.
 - **Shell:** PowerShell 5.1 has no `&&`, and non-ASCII string literals are best avoided. PowerShell variable names are case-insensitive, so an inner `$action` overwrites the `$Action` parameter. In a Bash heredoc `\n` and `\\` can get mangled, so write code files with the Write/Edit tools.
 - **Documents:** `docs/handoffs/TEMPLATE.md` is not a handoff. `docs/STATE.md` is generated; never edit it by hand. Changes to internal working documents do not show up in `git status`; they still have to be made (backlog, decisions log, handoff), and the daily backup copies them. **Never switch (`git switch` / `checkout` / `merge`) to a commit or branch that still tracks the internal files** (the local archive branches and older commits): git overwrites the local internal files and deletes them when you switch back. Look at an old state with `git show <commit>:<path>` or a separate worktree (`git worktree add`); run `backup --with-docs` first. The frozen file list of 036 (223 hashes) is only valid for the old measurements; new measurements are identified by commit hash.
 - **PDF and OCR, JEV, Burr and the data:** [docs/guides/PITFALLS.md](docs/guides/PITFALLS.md).

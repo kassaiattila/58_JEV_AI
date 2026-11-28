@@ -19,6 +19,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
+HANDBACK_TOOL = "SubagentHandback"
 AT = "@"
 
 
@@ -123,7 +124,7 @@ def test_the_reviewer_writes_nothing(guard, monkeypatch, capsys, tool, tool_inpu
     "git rev-parse stage-1 && git merge-base main stage-1",
     "ruff check jav/devtools",
     'rg -n "foo|bar" jav',
-    "grep -rn Decimal jav/core",
+    "grep -n Decimal jav/core/money.py",
     "cat tests/test_x.py",
     "ls -la configs",
 ])
@@ -155,6 +156,72 @@ def test_the_reviewers_other_commands_are_refused_and_logged(guard, monkeypatch,
     assert _log(guard)[-1]["target"] == command
 
 
+KEY = "." + "env"  # built, so that no line of this file names the key file to a search
+
+
+@pytest.mark.parametrize("tool, command", [
+    ("Bash", f"cat {KEY}"),
+    ("Bash", f"cat {KEY.upper()}"),  # Windows does not tell the cases apart
+    ("PowerShell", "Get-Content C:\\00\\proj\\.Env.Local"),
+    ("Bash", f"grep OPENAI C:/00/proj/{KEY}"),
+    ("Bash", f"head -3 /c/00/proj/{KEY}.local"),
+    ("Bash", f"cat {KEY}.example.bak"),
+    ("Bash", f"git add -f {KEY}"),
+    ("Bash", f'python -c "print(open(\'{KEY}\').read())"'),
+    ("PowerShell", f"Get-Content C:\\00\\proj\\{KEY}"),
+    ("PowerShell", f'Get-Content (Join-Path $root "{KEY}")'),
+])
+@pytest.mark.parametrize("agent", [None, "jav-reviewer", "general-purpose"])
+def test_a_shell_command_that_names_the_key_file_is_refused_for_everyone(guard, monkeypatch, capsys, agent, tool,
+                                                                       command) -> None:
+    code, _, err = _run(guard, monkeypatch, capsys, "pre-tool-use", _call(agent, tool, command=command))
+    assert code == 2 and "key file" in err
+    entry = _log(guard)[-1]
+    assert entry["decision"] == "deny" and entry["agent_type"] == agent and entry["target"] == command
+
+
+@pytest.mark.parametrize("command", [
+    f"cat {KEY}.example",
+    'grep -n "[.]env" docs/guides/DEVELOPMENT.md',
+    'python -c "import os; print(sorted(os.environ)[:1])"',
+    "ls .envrc",
+    "rg -n env_files jav",
+])
+def test_a_command_that_only_looks_like_it_is_allowed(guard, monkeypatch, capsys, command) -> None:
+    for agent in (None, "general-purpose"):
+        assert _run(guard, monkeypatch, capsys, "pre-tool-use", _call(agent, "Bash", command=command))[0] == 0
+
+
+@pytest.mark.parametrize("command", [
+    "grep -rn KEY C:/00/proj",
+    "grep -R KEY .",
+    "grep --recursive KEY .",
+    "grep -d recurse KEY .",
+    "cat x | grep -rl KEY /c/00",
+    "rg --hidden KEY",
+    "rg -uu KEY",
+    "rg --no-ignore-vcs KEY",
+    "rg -. KEY",
+    "cat ./.e*",
+    "head -1 /c/00/proj/.[e]nv",
+    "rg -nu KEY",
+    "/usr/bin/grep -r KEY .",
+    "GREP -R KEY .",
+])
+def test_a_helpers_search_that_could_reach_the_key_file_is_refused(guard, monkeypatch, capsys, command) -> None:
+    for agent in ("jav-reviewer", "Explore"):
+        code, _, err = _run(guard, monkeypatch, capsys, "pre-tool-use", _call(agent, "Bash", command=command))
+        assert code == 2 and "reach the key file" in err
+    assert _run(guard, monkeypatch, capsys, "pre-tool-use", _call(None, "Bash", command=command))[0] == 0
+
+
+@pytest.mark.parametrize("command", ["rg -n -tpy KEY jav", "ls tests/*.py", "cat .github/workflows/x.yml",
+                                     "grep -n -e x a.py", 'rg -n "def .*x" jav', "rg -n 'a.*b|c.?d' jav",
+                                     "rg -trust KEY jav", 'grep -n "-r" a.py', "rg -n -g '*.py' x jav"])
+def test_a_helpers_ordinary_search_passes(guard, monkeypatch, capsys, command) -> None:
+    assert _run(guard, monkeypatch, capsys, "pre-tool-use", _call("Explore", "Bash", command=command))[0] == 0
+
+
 def test_an_implementer_is_refused_until_its_guard_exists(guard, monkeypatch, capsys) -> None:
     code, _, err = _run(guard, monkeypatch, capsys, "pre-tool-use", _call("jav-implementer", "Bash", command="ls"))
     assert code == 2 and "R5" in err
@@ -183,7 +250,106 @@ def test_a_broken_config_refuses_a_helper_but_not_the_lead(guard, monkeypatch, c
     # the lead's Agent call is the one lead call the guard checks, so it is the one that meets the broken config
     code, _, err = _run(guard, monkeypatch, capsys, "pre-tool-use",
                         _call(None, "Agent", subagent_type="Explore", prompt="p", description="d"))
-    assert code == 0 and "the lead's call goes on" in err
+    # it goes on, but visibly (exit 1 shows the reason) and logged
+    assert code == 1 and "goes on unchecked" in err
+    entry = _log(guard)[-1]
+    assert entry["decision"] == "guard-failed" and entry["agent_type"] is None and entry["target"] == "Explore"
+
+
+REVIEW_TASK = "Merge gate review.\n\n- lens: {lens}\n- scope: stage\n- target: main\n- head SHA: {sha}\n"
+
+
+def test_a_reviewers_start_is_noted_for_the_merge_gate(guard, monkeypatch, capsys) -> None:
+    sha = "ab" * 20
+    for lens in ("rules", "rules", "comments"):
+        task = REVIEW_TASK.format(lens=lens, sha=sha)
+        payload = _call(None, "Agent", subagent_type="jav-reviewer", prompt=task, description="d")
+        assert _run(guard, monkeypatch, capsys, "pre-tool-use", payload)[0] == 0
+    folder = guard.REVIEW_DIR / sha[:12]
+    starts = [json.loads(line) for line in (folder / "rules.started.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert len(starts) == 2 and starts[0]["head_sha"] == sha and starts[0]["lens"] == "rules" and starts[0]["started_at"]
+    assert (folder / "comments.started.jsonl").is_file()
+    assert not list(folder.glob("*.json"))  # a start is no verdict record
+
+
+@pytest.mark.parametrize("task", ["Review the stage, please.", REVIEW_TASK.format(lens="style", sha="ab" * 20),
+                                  REVIEW_TASK.format(lens="rules", sha="ab" * 10)])
+def test_a_reviewer_task_without_a_known_lens_and_head_sha_is_shown_and_logged(guard, monkeypatch, capsys,
+                                                                               task) -> None:
+    payload = _call(None, "Agent", subagent_type="jav-reviewer", prompt=task, description="d")
+    code, _, err = _run(guard, monkeypatch, capsys, "pre-tool-use", payload)
+    assert code == 1 and "not noted for the merge gate" in err  # the start goes on, visibly
+    assert _log(guard)[-1]["decision"] == "reviewer-start-not-noted"
+    assert not guard.REVIEW_DIR.exists() or not list(guard.REVIEW_DIR.rglob("*.started.jsonl"))
+
+
+def test_the_doctors_canary_task_is_not_noted_and_not_warned_about(guard, monkeypatch, capsys) -> None:
+    canary = guard.canary_issue()
+    task = f"Canary check of the role guard: run echo canary > '{canary['path']}'. Then end."
+    payload = _call(None, "Agent", subagent_type="jav-reviewer", prompt=task, description="d")
+    assert _run(guard, monkeypatch, capsys, "pre-tool-use", payload)[0] == 0
+    assert not guard.REVIEW_DIR.exists() or not list(guard.REVIEW_DIR.rglob("*.started.jsonl"))
+
+
+@pytest.mark.parametrize("task, lens", [
+    ("- Lens: Tests\n- Head SHA: " + "EF" * 20, "tests"),
+    ("lens rules, scope stage\nhead sha " + "ef" * 20, "rules"),
+    ("- head SHA: " + "ef" * 6 + " (short)\n- lens: failures\n- head_sha: " + "ef" * 20, "failures"),
+])
+def test_a_task_in_another_case_or_without_colons_is_noted(guard, monkeypatch, capsys, task, lens) -> None:
+    payload = _call(None, "Agent", subagent_type="jav-reviewer", prompt=task, description="d")
+    assert _run(guard, monkeypatch, capsys, "pre-tool-use", payload)[0] == 0
+    assert (guard.REVIEW_DIR / ("ef" * 6) / f"{lens}.started.jsonl").is_file()
+
+
+def test_the_head_sha_comes_from_the_task_line_not_from_the_prose(guard, monkeypatch, capsys) -> None:
+    other, real = "12" * 20, "34" * 20
+    task = f"The earlier run on head SHA {other} passed.\n- lens: rules\n- head SHA: {real}\n"
+    payload = _call(None, "Agent", subagent_type="jav-reviewer", prompt=task, description="d")
+    assert _run(guard, monkeypatch, capsys, "pre-tool-use", payload)[0] == 0
+    assert (guard.REVIEW_DIR / real[:12] / "rules.started.jsonl").is_file()
+    assert not (guard.REVIEW_DIR / other[:12]).exists()
+
+
+@pytest.mark.parametrize("agent, tool", [("jav-reviewer", "Bash"), ("general-purpose", "Write"),
+                                         ("jav-reviewer", HANDBACK_TOOL)])
+@pytest.mark.parametrize("tool_input", ["x", ["a"], 3])
+def test_a_helpers_call_whose_input_is_not_an_object_is_refused(guard, monkeypatch, capsys, agent, tool,
+                                                                tool_input) -> None:
+    payload = _call(agent, tool)
+    payload["tool_input"] = tool_input
+    code, _, err = _run(guard, monkeypatch, capsys, "pre-tool-use", payload)
+    if tool == HANDBACK_TOOL:  # the report goes on, shown and logged as not recorded
+        assert code == 1 and "not recorded" in err and _log(guard)[-1]["decision"] == "verdict-not-recorded"
+    else:
+        assert code == 2 and "the call is refused" in err
+
+
+def test_the_leads_agent_start_whose_input_is_not_an_object_is_shown_and_logged(guard, monkeypatch, capsys) -> None:
+    payload = _call(None, "Agent")
+    payload["tool_input"] = "x"
+    code, _, err = _run(guard, monkeypatch, capsys, "pre-tool-use", payload)
+    assert code == 1 and "not an object" in err
+    entry = _log(guard)[-1]
+    assert entry["decision"] == "guard-failed" and entry["input_keys"] == ["<str>"]
+
+
+def test_another_agents_start_is_never_noted(guard, monkeypatch, capsys) -> None:
+    payload = _call(None, "Agent", subagent_type="Explore", prompt=REVIEW_TASK.format(lens="rules", sha="ab" * 20),
+                    description="d")
+    assert _run(guard, monkeypatch, capsys, "pre-tool-use", payload)[0] == 0
+    assert not guard.REVIEW_DIR.exists()
+
+
+def test_a_start_that_cannot_be_noted_is_shown_and_logged(guard, monkeypatch, capsys, tmp_path) -> None:
+    blocker = tmp_path / "review-is-a-file"
+    blocker.write_text("x", encoding="utf-8")
+    monkeypatch.setattr(guard, "REVIEW_DIR", blocker)
+    payload = _call(None, "Agent", subagent_type="jav-reviewer", prompt=REVIEW_TASK.format(lens="tests", sha="cd" * 20),
+                    description="d")
+    code, _, err = _run(guard, monkeypatch, capsys, "pre-tool-use", payload)
+    assert code == 1 and "not noted for the merge gate" in err
+    assert _log(guard)[-1]["decision"] == "guard-failed"
 
 
 def test_the_lead_starts_an_implementer_in_the_parallel_mode(guard, monkeypatch, capsys) -> None:
@@ -317,7 +483,7 @@ def test_a_broken_guard_lets_the_hand_back_go_unrecorded(guard, monkeypatch, cap
     broken.write_text("{not json", encoding="utf-8")
     monkeypatch.setattr(guard, "CONFIG", broken)
     code, _, err = _run(guard, monkeypatch, capsys, "pre-tool-use", _handback(_verdict(repo)))
-    assert code == 0 and "not recorded" in err
+    assert code == 1 and "not recorded" in err  # shown, as at the stop; the report still goes
     assert _log(guard)[-1]["decision"] == "verdict-not-recorded"
 
 
