@@ -46,6 +46,9 @@ python -m jav.devtools.merge_gate status <branch>     # the recorded verdicts of
 - **The finding holds:** fix it, commit, and review the new head (all required lenses again: the SHA changed).
 - **You dispute a blocking finding:** appeal once. Run the same lens again on the same SHA and give the reviewer the
   disputed finding and your argument. The later run counts.
+- **A run that was stopped, or whose verdict was not recorded:** the guard noted its start, so the gate refuses the
+  commit until the lens runs again, even where an earlier run passed. Name the lens and the head SHA in every
+  task: only such a start is noted.
 - **Run cap:** at most two runs per lens and SHA (`max_runs_per_lens`). Beyond that the gate lets the merge through
   only with an owner override (step 6).
 - A slice gets at most two fixing rounds; a third failed round is a stop for the owner (`CLAUDE.md` §2.7).

@@ -293,6 +293,30 @@ def decide(payload: dict, config: dict) -> tuple[bool, str, str]:
     return True, "", ""
 
 
+_TASK_LENS = re.compile(r"(?im)^\W*lens\W*:\W*([a-z]+)")
+_TASK_SHA = re.compile(r"(?i)\bhead[ _-]?sha\W*:\W*([0-9a-f]{40})\b")
+
+
+def note_reviewer_start(payload: dict, config: dict) -> Path | None:
+    """281 (the gate's follow-up round): the lead starts a reviewer whose task names the lens and the head SHA (the
+    jav-review-gate skill's task does): the start goes into `runs/review/<sha12>/<lens>.started.jsonl`. The merge gate
+    refuses a commit whose latest start of a lens has no later recorded verdict, so a run that was stopped, or whose
+    record failed, never leaves an earlier PASS standing. None when the task names no known lens and head SHA (the
+    doctor's canary run). A start that cannot be written raises: the caller names it."""
+    prompt = str((payload.get("tool_input") or {}).get("prompt") or "")
+    lens, sha = _TASK_LENS.search(prompt), _TASK_SHA.search(prompt)
+    known = set(config.get("lenses", {}).get("required", [])) | set(config.get("lenses", {}).get("advisory", []))
+    if not lens or not sha or lens.group(1) not in known:
+        return None
+    path = REVIEW_DIR / sha.group(1).lower()[:12] / f"{lens.group(1)}.started.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8", newline="\n") as fh:
+        fh.write(json.dumps({"started_at": _now().isoformat(timespec="seconds"), "lens": lens.group(1),
+                             "head_sha": sha.group(1).lower(), "session_id": payload.get("session_id"),
+                             "tool_use_id": payload.get("tool_use_id")}) + "\n")
+    return path
+
+
 def pre_tool_use(payload: dict) -> int:
     if not payload.get("agent_type") and payload.get("tool_name") != "Agent":
         # the lead's ordinary call: only a shell command that names a key file is checked, so the hook costs little
@@ -306,17 +330,25 @@ def pre_tool_use(payload: dict) -> int:
         return 2
     if payload.get("tool_name") == HANDBACK and payload.get("agent_type") == REVIEWER:
         return reviewer_handback(payload)
+    subagent = str((payload.get("tool_input") or {}).get("subagent_type") or "")
+    lead_starts_agent = payload.get("tool_name") == "Agent" and not payload.get("agent_type")
     try:
-        allowed, reason, target = decide(payload, load_config())
+        config = load_config()
+        allowed, reason, target = decide(payload, config)
+        if allowed and lead_starts_agent and subagent == REVIEWER:
+            note_reviewer_start(payload, config)
     except Exception as exc:  # noqa: BLE001 - an unreadable config or input must not let a helper through
         if payload.get("agent_type"):
             print(f"[agent-guard] the guard failed ({exc}); the call is refused. Report this to the lead.", file=sys.stderr)
             return 2
-        print(f"[agent-guard] the guard failed ({exc}); the lead's call goes on", file=sys.stderr)
-        return 0
-    if payload.get("tool_name") == "Agent" and not payload.get("agent_type"):
-        log_guard(payload, "allow" if allowed else "deny", reason or "the lead starts an agent",
-                  str((payload.get("tool_input") or {}).get("subagent_type") or ""))
+        # the lead's agent start goes on, but visibly (exit 1 shows the reason) and logged: what the guard should have
+        # checked or noted for it was not
+        log_guard(payload, "guard-failed", f"the guard failed: {exc}", subagent)
+        print(f"[agent-guard] the guard failed ({exc}); the lead's agent start goes on unchecked, and a reviewer's "
+              "start is not noted for the merge gate", file=sys.stderr)
+        return 1
+    if lead_starts_agent:
+        log_guard(payload, "allow" if allowed else "deny", reason or "the lead starts an agent", subagent)
     if allowed:
         return 0
     if payload.get("tool_name") != "Agent" or payload.get("agent_type"):
@@ -491,16 +523,18 @@ def judge_report(payload: dict, message: str) -> str | None:
 
 def reviewer_handback(payload: dict) -> int:
     """PreToolUse on the reviewer's SubagentHandback: the report is checked while the reviewer still runs, so a refusal
-    (exit 2, the reason on stderr) keeps it working. A report reaches the lead unrecorded only after the refusals are used up or when the
-    guard itself fails; the merge gate counts only recorded runs, so it then refuses the merge unless an earlier
-    recorded run of the lens on that commit passed (the lead does not count an unrecorded run either)."""
+    (exit 2, the reason on stderr) keeps it working. A report reaches the lead unrecorded only after the refusals are
+    used up or when the guard itself fails (exit 1, the reason shown); the run's start was noted
+    (`note_reviewer_start`), so the merge gate then refuses the commit even where an earlier run of the lens passed,
+    until the lens runs again."""
     message = str((payload.get("tool_input") or {}).get("message") or "")
     try:
         reason = judge_report(payload, message)
     except Exception as exc:  # noqa: BLE001 - a broken guard must not trap the reviewer; the merge gate finds no record
         log_guard(payload, "verdict-not-recorded", f"the guard failed: {exc}", str(payload.get("agent_id") or ""))
+        # exit 1, as at the reviewer's stop: the report goes on, and the reason is shown, not only logged
         print(f"[agent-guard] the verdict was not recorded (the guard failed: {exc}); tell the lead.", file=sys.stderr)
-        return 0
+        return 1
     if reason is None:
         return 0
     print(reason, file=sys.stderr)

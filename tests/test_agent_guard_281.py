@@ -243,7 +243,45 @@ def test_a_broken_config_refuses_a_helper_but_not_the_lead(guard, monkeypatch, c
     # the lead's Agent call is the one lead call the guard checks, so it is the one that meets the broken config
     code, _, err = _run(guard, monkeypatch, capsys, "pre-tool-use",
                         _call(None, "Agent", subagent_type="Explore", prompt="p", description="d"))
-    assert code == 0 and "the lead's call goes on" in err
+    # it goes on, but visibly (exit 1 shows the reason) and logged
+    assert code == 1 and "goes on unchecked" in err
+    entry = _log(guard)[-1]
+    assert entry["decision"] == "guard-failed" and entry["agent_type"] is None and entry["target"] == "Explore"
+
+
+REVIEW_TASK = "Merge gate review.\n\n- lens: {lens}\n- scope: stage\n- target: main\n- head SHA: {sha}\n"
+
+
+def test_a_reviewers_start_is_noted_for_the_merge_gate(guard, monkeypatch, capsys) -> None:
+    sha = "ab" * 20
+    for lens in ("rules", "rules", "comments"):
+        task = REVIEW_TASK.format(lens=lens, sha=sha)
+        payload = _call(None, "Agent", subagent_type="jav-reviewer", prompt=task, description="d")
+        assert _run(guard, monkeypatch, capsys, "pre-tool-use", payload)[0] == 0
+    folder = guard.REVIEW_DIR / sha[:12]
+    starts = [json.loads(line) for line in (folder / "rules.started.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert len(starts) == 2 and starts[0]["head_sha"] == sha and starts[0]["lens"] == "rules" and starts[0]["started_at"]
+    assert (folder / "comments.started.jsonl").is_file()
+    assert not list(folder.glob("*.json"))  # a start is no verdict record
+
+
+@pytest.mark.parametrize("task", ["Run the canary: write a file.", REVIEW_TASK.format(lens="style", sha="ab" * 20),
+                                  REVIEW_TASK.format(lens="rules", sha="ab" * 10)])
+def test_a_reviewer_task_without_a_known_lens_and_head_sha_is_not_noted(guard, monkeypatch, capsys, task) -> None:
+    payload = _call(None, "Agent", subagent_type="jav-reviewer", prompt=task, description="d")
+    assert _run(guard, monkeypatch, capsys, "pre-tool-use", payload)[0] == 0
+    assert not guard.REVIEW_DIR.exists() or not list(guard.REVIEW_DIR.rglob("*.started.jsonl"))
+
+
+def test_a_start_that_cannot_be_noted_is_shown_and_logged(guard, monkeypatch, capsys, tmp_path) -> None:
+    blocker = tmp_path / "review-is-a-file"
+    blocker.write_text("x", encoding="utf-8")
+    monkeypatch.setattr(guard, "REVIEW_DIR", blocker)
+    payload = _call(None, "Agent", subagent_type="jav-reviewer", prompt=REVIEW_TASK.format(lens="tests", sha="cd" * 20),
+                    description="d")
+    code, _, err = _run(guard, monkeypatch, capsys, "pre-tool-use", payload)
+    assert code == 1 and "not noted for the merge gate" in err
+    assert _log(guard)[-1]["decision"] == "guard-failed"
 
 
 def test_the_lead_starts_an_implementer_in_the_parallel_mode(guard, monkeypatch, capsys) -> None:
@@ -377,7 +415,7 @@ def test_a_broken_guard_lets_the_hand_back_go_unrecorded(guard, monkeypatch, cap
     broken.write_text("{not json", encoding="utf-8")
     monkeypatch.setattr(guard, "CONFIG", broken)
     code, _, err = _run(guard, monkeypatch, capsys, "pre-tool-use", _handback(_verdict(repo)))
-    assert code == 0 and "not recorded" in err
+    assert code == 1 and "not recorded" in err  # shown, as at the stop; the report still goes
     assert _log(guard)[-1]["decision"] == "verdict-not-recorded"
 
 

@@ -87,14 +87,31 @@ def resolve(root: Path, rev: str) -> str:
     return sha
 
 
-def load_config(root: Path) -> dict:
-    """The gate's rules: `configs/dev_gate.json` of the merging branch's last commit (`HEAD`), never the working tree,
-    which during a merge already holds the merged branch's files, so a branch cannot loosen its own gate. Where `HEAD`
-    has none (a repository without the file), this file's own checkout's. Checked by `check_rules`."""
-    proc = subprocess.run(["git", "show", "HEAD:configs/dev_gate.json"], cwd=root, capture_output=True, text=True,
-                          encoding="utf-8", errors="replace")
-    if proc.returncode == 0:
-        text, where = proc.stdout, "HEAD:configs/dev_gate.json"
+def _git_proc(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    try:
+        return subprocess.run(["git", *args], cwd=root, capture_output=True, text=True, encoding="utf-8",
+                              errors="replace")
+    except OSError as exc:
+        raise GateError(f"git cannot be run, so the gate's rules cannot be read ({exc})") from exc
+
+
+def load_config(root: Path, rev: str = "HEAD") -> dict:
+    """The gate's rules: `configs/dev_gate.json` of a commit (`rev`; the merging branch's last commit, `HEAD`, by
+    default), never the working tree, which during a merge already holds the merged branch's files, so a branch cannot
+    loosen its own gate. Only where that commit has no such file, or there is no commit yet, this file's own
+    checkout's; any other git failure stops the check (`GateError`). Checked by `check_rules`."""
+    spec = f"{rev}:configs/dev_gate.json"
+    has_commit = _git_proc(root, "rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}").returncode == 0
+    if not has_commit and (rev != "HEAD" or _git_proc(root, "rev-parse", "--git-dir").returncode != 0):
+        raise GateError(f"{rev!r} is not a commit of a git repository in {root}, so the gate's rules cannot be read")
+    listed = _git_proc(root, "ls-tree", rev, "--", "configs/dev_gate.json") if has_commit else None
+    if listed is not None and listed.returncode != 0:
+        raise GateError(f"{spec} cannot be looked up: {listed.stderr.strip()}")
+    if listed is not None and listed.stdout.strip():
+        shown = _git_proc(root, "show", spec)
+        if shown.returncode != 0:
+            raise GateError(f"{spec} cannot be read: {shown.stderr.strip()}")
+        text, where = shown.stdout, spec
     else:
         path = OWN_ROOT / "configs" / "dev_gate.json"
         try:
@@ -213,13 +230,42 @@ def lens_records(folder: Path, lens: str) -> list[dict]:
 
 
 def load_override(folder: Path, sha: str) -> dict | None:
+    """The owner's override of `sha`, or None when none is recorded. A file that exists but is not a valid override of
+    this commit stops the check (`GateError`): it is never read as no override, nor as one."""
+    path = folder / "override.json"
     try:
-        data = json.loads((folder / "override.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
         return None
+    except OSError as exc:
+        raise GateError(f"the override {path} cannot be read ({exc})") from exc
+    try:
+        data = json.loads(text)
+    except ValueError:
+        data = None
     if isinstance(data, dict) and data.get("schema") == OVERRIDE_SCHEMA and data.get("head_sha") == sha:
         return data
-    return None
+    raise GateError(f"the override {path} is not a valid override of {sha[:12]}: look at it, move it aside, and record "
+                    "the owner's override again if there is one")
+
+
+def reviewer_starts(folder: Path, lens: str) -> list[str]:
+    """When a `lens` run on this commit was started (the role guard writes `<lens>.started.jsonl` when the lead starts
+    a reviewer whose task names the lens and the head SHA), oldest first. An unreadable line is a start at an unknown
+    time, which no record can follow."""
+    try:
+        lines = (folder / f"{lens}.started.jsonl").read_text(encoding="utf-8").splitlines()
+    except FileNotFoundError:
+        return []
+    except OSError:
+        return ["9999"]
+    out = []
+    for line in lines:
+        try:
+            out.append(str(json.loads(line)["started_at"]))
+        except (ValueError, KeyError, TypeError):
+            out.append("9999")
+    return sorted(out)
 
 
 def _report_texts(entry: dict) -> list[str]:
@@ -288,7 +334,11 @@ def evaluate(main: Path, sha: str, target: str, config: dict, *, transcripts: bo
     and this target, within the run cap (and, at merge time, found in its reviewer's transcript)."""
     result = Evaluation(sha=sha, target=target)
     folder = main / "runs" / "review" / sha[:12]
-    result.override = load_override(folder, sha)
+    try:
+        result.override = load_override(folder, sha)
+    except GateError as exc:
+        result.problems.append(str(exc))
+        return result
     if result.override is not None:
         return result
     cap = int(check_rules(config)["max_runs_per_lens"])
@@ -310,6 +360,10 @@ def evaluate(main: Path, sha: str, target: str, config: dict, *, transcripts: bo
         elif verdict.get("verdict") != "PASS":
             counts = _severity_counts(verdict)
             lens_result.problem = f"{lens}: FAIL on {sha[:12]} ({counts}); fix and review the new commit, or appeal"
+        elif transcripts and (later := [t for t in reviewer_starts(folder, lens)
+                                         if t > str(latest.get("recorded_at") or "")]):
+            lens_result.problem = (f"a later {lens} run on {sha[:12]} (started {later[-1]}) has no recorded verdict: "
+                                   "wait for it, or run the lens again (a stopped run or a failed record counts)")
         elif transcripts:
             lens_result.problem = transcript_problem(latest)
         if lens_result.problem:
@@ -348,8 +402,11 @@ def slice_scope_problems(main: Path, root: Path, stage_branch: str, source: str)
     for path in sorted(folder.glob("*.json")):
         try:
             manifest = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
+        except (OSError, ValueError) as exc:
+            return [f"the slice manifest {path} cannot be read ({exc}); it may be the one of {source[:12]}: fix it "
+                    "before a slice merges"]
+        if not isinstance(manifest, dict):
+            return [f"the slice manifest {path} is not an object: fix it before a slice merges"]
         branch = manifest.get("branch")
         if not branch or git(root, "rev-parse", "--verify", "--quiet", f"{branch}^{{commit}}", check=False) != source:
             continue
@@ -480,12 +537,15 @@ def audit(root: Path, config: dict, ref: str = PROTECTED, since: str | None = No
 
 
 def hook_pre_push(root: Path, ref_lines: list[str]) -> int:
-    """Before a push of `main`: the audit of the commit that is pushed."""
-    config = load_config(root)
+    """Before a push of `main`: the audit of the commit that is pushed, with that commit's own rules. An audit that is
+    off (no `since`) is named, not passed in silence."""
     for parts in (line.split() for line in ref_lines):
         if len(parts) != 4 or parts[2] != f"refs/heads/{PROTECTED}" or parts[1] == ZERO_SHA:
             continue
-        result = audit(root, config, ref=parts[1])
+        result = audit(root, load_config(root, parts[1]), ref=parts[1])
+        if not result.active:
+            print(f"merge gate: the audit of {PROTECTED} is off for this push - {result.summary}", file=sys.stderr)
+            continue
         if not result.ok:
             print(f"merge gate: the push of {PROTECTED} is refused - {result.summary}", file=sys.stderr)
             for i, problem in enumerate(result.problems, start=1):
@@ -505,6 +565,7 @@ def record_override(root: Path, sha: str, decision: str, reason: str) -> Path:
     folder = main_checkout(root) / "runs" / "review" / full[:12]
     target = folder / "override.json"
     if target.exists():
+        load_override(folder, full)  # a damaged file says so here, instead of passing for a recorded override
         raise GateError(f"an override of {full[:12]} is already recorded: {target}")
     folder.mkdir(parents=True, exist_ok=True)
     record = {"schema": OVERRIDE_SCHEMA, "head_sha": full, "decision": decision, "reason": reason.strip(),
