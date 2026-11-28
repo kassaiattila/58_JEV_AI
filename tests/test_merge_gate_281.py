@@ -711,7 +711,15 @@ def test_an_override_that_cannot_be_read_is_named(repo, content) -> None:
         (folder / "override.json").write_bytes(content)
     result = merge_gate.evaluate(repo, sha, "main", CONFIG)
     assert not result.ok and "the override" in result.problems[0] and "cannot be read" in result.problems[0]
-    assert merge_gate.audit(repo, dict(CONFIG, since=_sha(repo, "main"))).active  # the audit does not crash on it
+
+
+def test_the_audit_names_a_merged_commits_override_that_cannot_be_read(repo) -> None:
+    since = _sha(repo, "main")
+    merged = _reviewed_merge(repo, "stage-1")
+    assert merge_gate.audit(repo, dict(CONFIG, since=since)).ok
+    (repo / "runs" / "review" / merged[:12] / "override.json").write_bytes(b"\xff\xfe saved in another code page")
+    result = merge_gate.audit(repo, dict(CONFIG, since=since))
+    assert not result.ok and any("the override" in p and "cannot be read" in p for p in result.problems)
 
 
 def test_the_status_names_a_problem_that_belongs_to_no_lens(repo, monkeypatch, capsys) -> None:

@@ -169,7 +169,12 @@ def log_guard(payload: dict, decision: str, reason: str, target: str = "") -> No
     _append(GUARD_LOG, {"time": _now().isoformat(timespec="seconds"), "decision": decision,
                         "agent_type": payload.get("agent_type"), "agent_id": payload.get("agent_id"),
                         "tool": payload.get("tool_name"), "target": target[:300], "reason": reason,
-                        "input_keys": sorted((payload.get("tool_input") or {}).keys())})
+                        "input_keys": _input_keys(payload)})
+
+
+def _input_keys(payload: dict) -> list[str]:
+    tool_input = payload.get("tool_input") or {}
+    return sorted(tool_input.keys()) if isinstance(tool_input, dict) else [f"<{type(tool_input).__name__}>"]
 
 
 # --- paths ---------------------------------------------------------------------------------------------------------
@@ -287,7 +292,7 @@ def decide(payload: dict, config: dict) -> tuple[bool, str, str]:
     """(allowed, reason, target) for one tool call."""
     agent = payload.get("agent_type")
     tool = payload.get("tool_name") or ""
-    tool_input = payload.get("tool_input") or {}
+    tool_input = _tool_input(payload)
     if not agent:  # the lead
         if tool == "Agent" and tool_input.get("subagent_type") == IMPLEMENTER and not parallel_enabled():
             return False, ("a jav-implementer starts only in the parallel mode, with an issued slice "
@@ -320,7 +325,7 @@ def decide(payload: dict, config: dict) -> tuple[bool, str, str]:
 
 # the jav-review-gate skill's task lines `- lens: <lens>` and `- head SHA: <40 characters>`, in any case
 _TASK_LENS = re.compile(r"(?im)^\W*lens\b\W*([a-z]+)")
-_TASK_SHA = re.compile(r"(?i)\bhead[ _-]?sha\b\W*([0-9a-f]{40})\b")
+_TASK_SHA = re.compile(r"(?im)^\W*head[ _-]?sha\b\W*([0-9a-f]{40})\b")  # the task line, not a hash in the prose
 UNNOTED = ("the reviewer's task names no known lens and head SHA (the lines `- lens: <lens>` and `- head SHA: <40 "
            "characters>` of the jav-review-gate skill), so its start is not noted for the merge gate: if its verdict "
            "is not recorded, an earlier PASS of that lens would stand. Stop it and start it with those lines")
@@ -347,12 +352,23 @@ def note_reviewer_start(payload: dict, config: dict) -> Path | None:
     return path
 
 
+def _tool_input(payload: dict) -> dict:
+    """The call's input; one that is not an object is an error, never read as empty."""
+    tool_input = payload.get("tool_input") or {}
+    if not isinstance(tool_input, dict):
+        raise ValueError(f"the tool input is not an object ({type(tool_input).__name__})")
+    return tool_input
+
+
 def pre_tool_use(payload: dict) -> int:
     if not payload.get("agent_type") and payload.get("tool_name") != "Agent":
         # the lead's ordinary call: only a shell command that names a key file is checked, so the hook costs little
         # more than starting Python
-        command = str((payload.get("tool_input") or {}).get("command") or "")
-        reason = key_file_reason(command, helper=False) if payload.get("tool_name") in SHELL_TOOLS else None
+        if payload.get("tool_name") not in SHELL_TOOLS:
+            return 0
+        tool_input = payload.get("tool_input")
+        command = str(tool_input.get("command") or "") if isinstance(tool_input, dict) else ""
+        reason = key_file_reason(command, helper=False)
         if reason is None:
             return 0
         log_guard(payload, "deny", reason, command)
@@ -360,14 +376,15 @@ def pre_tool_use(payload: dict) -> int:
         return 2
     if payload.get("tool_name") == HANDBACK and payload.get("agent_type") == REVIEWER:
         return reviewer_handback(payload)
-    subagent = str((payload.get("tool_input") or {}).get("subagent_type") or "")
+    subagent = ""
     lead_starts_agent = payload.get("tool_name") == "Agent" and not payload.get("agent_type")
     unnoted = False
-    try:
+    try:  # everything read from the input is read in here: an input that cannot be read refuses a helper
+        subagent = str(_tool_input(payload).get("subagent_type") or "")
         config = load_config()
         allowed, reason, target = decide(payload, config)
         if allowed and lead_starts_agent and subagent == REVIEWER:
-            prompt = str((payload.get("tool_input") or {}).get("prompt") or "")
+            prompt = str(_tool_input(payload).get("prompt") or "")
             unnoted = note_reviewer_start(payload, config) is None and not _canary_run(prompt)
     except Exception as exc:  # noqa: BLE001 - an unreadable config or input must not let a helper through
         if payload.get("agent_type"):
@@ -563,8 +580,8 @@ def reviewer_handback(payload: dict) -> int:
     used up or when the guard itself fails (exit 1, the reason shown); the run's start was noted
     (`note_reviewer_start`), so the merge gate then refuses the commit even where an earlier run of the lens passed,
     until the lens runs again."""
-    message = str((payload.get("tool_input") or {}).get("message") or "")
     try:
+        message = str(_tool_input(payload).get("message") or "")
         reason = judge_report(payload, message)
     except Exception as exc:  # noqa: BLE001 - a broken guard must not trap the reviewer; the merge gate finds no record
         log_guard(payload, "verdict-not-recorded", f"the guard failed: {exc}", str(payload.get("agent_id") or ""))

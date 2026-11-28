@@ -32,7 +32,8 @@ def main_checkout(root: Path | None = None, common_dir: str | None = None) -> Pa
     """281: the main checkout, the folder of the shared git directory (`common_dir`, asked from git when not given);
     the checkout itself (`root`, this checkout by default) when git gives no answer. A linked worktree runs the main
     checkout's interpreter (`scripts/hooks/run_hook.sh` finds it the same way), whether or not the internal documents
-    are there."""
+    are there. Not the merge gate's `main_checkout`: a core module does not import the development tools, and the
+    gate's raises where git gives no answer, while the preflight and the documents fall back to this checkout."""
     root = PROJECT_ROOT if root is None else root
     if common_dir is None:
         r = _run(["git", "rev-parse", "--git-common-dir"], timeout=10)

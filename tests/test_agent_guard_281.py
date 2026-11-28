@@ -19,6 +19,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
+HANDBACK_TOOL = "SubagentHandback"
 AT = "@"
 
 
@@ -299,6 +300,38 @@ def test_a_task_in_another_case_or_without_colons_is_noted(guard, monkeypatch, c
     payload = _call(None, "Agent", subagent_type="jav-reviewer", prompt=task, description="d")
     assert _run(guard, monkeypatch, capsys, "pre-tool-use", payload)[0] == 0
     assert (guard.REVIEW_DIR / ("ef" * 6) / f"{lens}.started.jsonl").is_file()
+
+
+def test_the_head_sha_comes_from_the_task_line_not_from_the_prose(guard, monkeypatch, capsys) -> None:
+    other, real = "12" * 20, "34" * 20
+    task = f"The earlier run on head SHA {other} passed.\n- lens: rules\n- head SHA: {real}\n"
+    payload = _call(None, "Agent", subagent_type="jav-reviewer", prompt=task, description="d")
+    assert _run(guard, monkeypatch, capsys, "pre-tool-use", payload)[0] == 0
+    assert (guard.REVIEW_DIR / real[:12] / "rules.started.jsonl").is_file()
+    assert not (guard.REVIEW_DIR / other[:12]).exists()
+
+
+@pytest.mark.parametrize("agent, tool", [("jav-reviewer", "Bash"), ("general-purpose", "Write"),
+                                         ("jav-reviewer", HANDBACK_TOOL)])
+@pytest.mark.parametrize("tool_input", ["x", ["a"], 3])
+def test_a_helpers_call_whose_input_is_not_an_object_is_refused(guard, monkeypatch, capsys, agent, tool,
+                                                                tool_input) -> None:
+    payload = _call(agent, tool)
+    payload["tool_input"] = tool_input
+    code, _, err = _run(guard, monkeypatch, capsys, "pre-tool-use", payload)
+    if tool == HANDBACK_TOOL:  # the report goes on, shown and logged as not recorded
+        assert code == 1 and "not recorded" in err and _log(guard)[-1]["decision"] == "verdict-not-recorded"
+    else:
+        assert code == 2 and "the call is refused" in err
+
+
+def test_the_leads_agent_start_whose_input_is_not_an_object_is_shown_and_logged(guard, monkeypatch, capsys) -> None:
+    payload = _call(None, "Agent")
+    payload["tool_input"] = "x"
+    code, _, err = _run(guard, monkeypatch, capsys, "pre-tool-use", payload)
+    assert code == 1 and "not an object" in err
+    entry = _log(guard)[-1]
+    assert entry["decision"] == "guard-failed" and entry["input_keys"] == ["<str>"]
 
 
 def test_another_agents_start_is_never_noted(guard, monkeypatch, capsys) -> None:
