@@ -5,12 +5,16 @@ Plain-language summary: every record of when something happened is written in UT
 A module keeps its own `_now` name for it (`from jav.core.clock import utc_stamp as _now`), so a test can still stop the
 clock of that one module. Names a person reads beside the machine's own clock (the backup's folders and times, the
 files of a measurement) stay in local time; so does the email receiver's download time, which this step leaves as
-it was.
+it was. 281 (D1): the day a document prints as its date (the offer's, the quote's) is the local calendar day of its
+stored UTC time (`local_day`), so an approval shortly before or after midnight is dated the day it was made.
+
+- `utc_now()`, `utc_stamp()`: the current moment in UTC, and as the stored ISO text;
+- `local_day(stamp=None, tz=None)`: the local day (`YYYY-MM-DD`) of an ISO time stamp, of now when it is omitted.
 """
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timezone, tzinfo
 
 
 def utc_now() -> datetime:
@@ -23,4 +27,14 @@ def utc_stamp() -> str:
     return utc_now().isoformat(timespec="seconds")
 
 
-__all__ = ["utc_now", "utc_stamp"]
+def local_day(stamp: str | None = None, tz: tzinfo | None = None) -> str:
+    """The calendar day (`YYYY-MM-DD`) an ISO time stamp falls on in the machine's local zone (`tz` names another
+    one); the current moment's when `stamp` is None. A stamp without an offset is read as UTC, the form every stored
+    time has; a text that is no ISO time stamp raises `ValueError`."""
+    moment = utc_now() if stamp is None else datetime.fromisoformat(stamp)
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    return moment.astimezone(tz).date().isoformat()
+
+
+__all__ = ["local_day", "utc_now", "utc_stamp"]
