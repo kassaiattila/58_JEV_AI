@@ -96,9 +96,12 @@ Types: `feat` (new capability), `fix` (bug), `refactor` (no behaviour change), `
   project's Python. `scripts/hooks/agent_guard.py` refuses a write by a helper agent inside the repository or its
   worktrees, lets the read-only reviewer (`.claude/agents/jav-reviewer.md`) run only the read-only commands of
   `configs/dev_gate.json`, logs each refusal to `runs/parallel/guard.log` of the main checkout, and records a reviewer's
-  verdict when the reviewer hands back its report, under `runs/review/<sha12>/`. The deny rules of
-  `.claude/settings.json` keep the session from reading `.env`, from writing a verdict, and from starting a helper
-  agent in a worktree of its own (`Agent(isolation:*)`): until the implementer's guard of the parallel mode exists,
+  verdict when the reviewer hands back its report, under `runs/review/<sha12>/`. It also refuses a shell command, the
+  lead's or a helper's, that names the key file (`.env` or `.env.<name>`; `.env.example` holds no key), and a helper's
+  search that could reach it without naming it: a recursive `grep`, `rg` with hidden or ignored files, a pattern that
+  starts with a dot. A brace expansion or a program that opens the file itself is not caught: the guard stops a
+  mistake, not a determined attempt. The deny rules of `.claude/settings.json` keep the file tools from reading
+  `.env`, the session from writing a verdict, and from starting a helper agent in a worktree of its own (`Agent(isolation:*)`): until the implementer's guard of the parallel mode exists,
   no helper gets a worktree to write in. `python scripts/hooks/agent_guard.py doctor` checks the registration, the git
   settings and the interpreter; `--canary` and `--check` prove that a reviewer's shell write is refused and its report
   reaches the guard. The review and merge steps: `.claude/skills/jav-review-gate/SKILL.md`. A helper agent's worktree,

@@ -123,7 +123,7 @@ def test_the_reviewer_writes_nothing(guard, monkeypatch, capsys, tool, tool_inpu
     "git rev-parse stage-1 && git merge-base main stage-1",
     "ruff check jav/devtools",
     'rg -n "foo|bar" jav',
-    "grep -rn Decimal jav/core",
+    "grep -n Decimal jav/core/money.py",
     "cat tests/test_x.py",
     "ls -la configs",
 ])
@@ -153,6 +153,66 @@ def test_the_reviewers_other_commands_are_refused_and_logged(guard, monkeypatch,
     code, _, err = _run(guard, monkeypatch, capsys, "pre-tool-use", _call("jav-reviewer", "Bash", command=command))
     assert code == 2 and err.startswith("[agent-guard] refused:")
     assert _log(guard)[-1]["target"] == command
+
+
+KEY = "." + "env"  # built, so that no line of this file names the key file to a search
+
+
+@pytest.mark.parametrize("tool, command", [
+    ("Bash", f"cat {KEY}"),
+    ("Bash", f"grep OPENAI C:/00/proj/{KEY}"),
+    ("Bash", f"head -3 /c/00/proj/{KEY}.local"),
+    ("Bash", f"cat {KEY}.example.bak"),
+    ("Bash", f"git add -f {KEY}"),
+    ("Bash", f'python -c "print(open(\'{KEY}\').read())"'),
+    ("PowerShell", f"Get-Content C:\\00\\proj\\{KEY}"),
+    ("PowerShell", f'Get-Content (Join-Path $root "{KEY}")'),
+])
+@pytest.mark.parametrize("agent", [None, "jav-reviewer", "general-purpose"])
+def test_a_shell_command_that_names_the_key_file_is_refused_for_everyone(guard, monkeypatch, capsys, agent, tool,
+                                                                       command) -> None:
+    code, _, err = _run(guard, monkeypatch, capsys, "pre-tool-use", _call(agent, tool, command=command))
+    assert code == 2 and "key file" in err
+    entry = _log(guard)[-1]
+    assert entry["decision"] == "deny" and entry["agent_type"] == agent and entry["target"] == command
+
+
+@pytest.mark.parametrize("command", [
+    f"cat {KEY}.example",
+    'grep -n "[.]env" docs/guides/DEVELOPMENT.md',
+    'python -c "import os; print(sorted(os.environ)[:1])"',
+    "ls .envrc",
+    "rg -n env_files jav",
+])
+def test_a_command_that_only_looks_like_it_is_allowed(guard, monkeypatch, capsys, command) -> None:
+    for agent in (None, "general-purpose"):
+        assert _run(guard, monkeypatch, capsys, "pre-tool-use", _call(agent, "Bash", command=command))[0] == 0
+
+
+@pytest.mark.parametrize("command", [
+    "grep -rn KEY C:/00/proj",
+    "grep -R KEY .",
+    "grep --recursive KEY .",
+    "grep -d recurse KEY .",
+    "cat x | grep -rl KEY /c/00",
+    "rg --hidden KEY",
+    "rg -uu KEY",
+    "rg --no-ignore-vcs KEY",
+    "rg -. KEY",
+    "cat ./.e*",
+    "head -1 /c/00/proj/.[e]nv",
+])
+def test_a_helpers_search_that_could_reach_the_key_file_is_refused(guard, monkeypatch, capsys, command) -> None:
+    for agent in ("jav-reviewer", "Explore"):
+        code, _, err = _run(guard, monkeypatch, capsys, "pre-tool-use", _call(agent, "Bash", command=command))
+        assert code == 2 and "reach the key file" in err
+    assert _run(guard, monkeypatch, capsys, "pre-tool-use", _call(None, "Bash", command=command))[0] == 0
+
+
+@pytest.mark.parametrize("command", ["rg -n -tpy KEY jav", "ls tests/*.py", "cat .github/workflows/x.yml",
+                                     "grep -n -e x a.py"])
+def test_a_helpers_ordinary_search_passes(guard, monkeypatch, capsys, command) -> None:
+    assert _run(guard, monkeypatch, capsys, "pre-tool-use", _call("Explore", "Bash", command=command))[0] == 0
 
 
 def test_an_implementer_is_refused_until_its_guard_exists(guard, monkeypatch, capsys) -> None:

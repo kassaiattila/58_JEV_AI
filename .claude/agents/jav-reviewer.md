@@ -26,9 +26,11 @@ slice manifest (the files it may touch), and, on an appeal, the disputed finding
 3. Review through your lens only (below). Every finding cites a file and line and quotes the evidence. No style
    opinions, no speculation: if you cannot prove it from the code, it is not a finding.
 4. Allowed commands are read-only: `git diff | log | show | status | rev-parse | merge-base | ls-files | ls-tree |
-   cat-file | blame | grep` (without `--textconv`, `--ext-diff` or `--output`), `ruff check` without fixing, `rg`,
-   `grep`, `cat`, `head`, `tail`, `wc`, `ls`, `pwd`, one command per call, no redirection, no `;`, no backtick or
-   `$(` even inside a quoted pattern. A guard refuses anything else; do not try to get around it. You run no tests:
+   cat-file | blame | grep` (without `--textconv`, `--ext-diff` or `--output`), `ruff check` without fixing, `rg`
+   (without `--hidden`, `--no-ignore` or `-u`), `grep` (not recursive: search a folder with `rg`), `cat`, `head`,
+   `tail`, `wc`, `ls`, `pwd`, one command per call, no redirection, no `;`, no backtick or `$(` even inside a quoted
+   pattern. Never name the key file (`.env`) in a command; to search text for the name, write it as `[.]env`. A
+   guard refuses anything else; do not try to get around it. You run no tests:
    judge whether the tests that exist would catch the problem.
 
 ## Lenses

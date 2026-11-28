@@ -57,6 +57,31 @@ REVIEWER = "jav-reviewer"
 IMPLEMENTER = "jav-implementer"
 REQUIRED_DENY = ("Read(**/.env)", "Read(//**/.env)", "Edit(**/runs/review/**)", "Edit(//**/runs/review/**)",
                  "Agent(isolation:*)")
+SHELL_TOOLS = ("Bash", "PowerShell")
+# The keys live in `.env` (and `.env.<name>`; `.env.example` holds none). The Read deny rules keep the file tools
+# away from it; these catch a shell command, the lead's or a helper's, that names the file, and a helper's search that
+# would reach it without naming it: a recursive grep, rg told to read hidden or ignored files, or a pattern that starts
+# with a dot. A brace expansion or a program that opens the file itself is not caught: the guard stops a mistake, not
+# a determined attempt (docs/guides/DEVELOPMENT.md §4).
+_KEY_FILE = re.compile(r"(?<![\w.-])\.env(?:\.(?!example(?![\w.-]))[\w.-]+)?(?![\w.-])")
+_KEY_REACH = (
+    re.compile(r"(?:^|[\s|&;(])grep(?:\.exe)?\s(?:[^|&;]*\s)?(?:-[a-zA-Z]*[rR][a-zA-Z]*|--recursive"
+               r"|--dereference-recursive|--directories=recurse|-d\s*recurse)(?=[\s|&;)]|$)"),
+    re.compile(r"(?:^|[\s|&;(])rg(?:\.exe)?\s(?:[^|&;]*\s)?(?:--hidden|--no-ignore[\w-]*|--unrestricted"
+               r"|-[a-zA-Z]*[u.][a-zA-Z.]*)(?=[\s|&;)]|$)"),
+    re.compile(r"(?<![\w.*?\]}-])\.[\w.-]*[*?\[]"),
+)
+
+
+def key_file_reason(command: str, *, helper: bool) -> str | None:
+    """Why a shell command may print a key, or None."""
+    if _KEY_FILE.search(command):
+        return ("the command names a key file (.env); the keys are never read or printed (CLAUDE.md §5). To search "
+                "text for the name, write it as [.]env")
+    if helper and any(rule.search(command) for rule in _KEY_REACH):
+        return ("a recursive grep, rg with hidden or ignored files, or a pattern that starts with a dot can reach the "
+                "key file (.env); use rg without those options or the Grep tool, which skip it")
+    return None
 _SHA = re.compile(r"^[0-9a-f]{40}$")
 _FENCED = re.compile(r"```(?:json)?\s*\n(.*?)\n```", re.DOTALL)
 
@@ -243,6 +268,11 @@ def decide(payload: dict, config: dict) -> tuple[bool, str, str]:
             return False, ("a jav-implementer starts only in the parallel mode, with an issued slice "
                            "(agent_guard.py on; plan R, R5)"), IMPLEMENTER
         return True, "", ""
+    if tool in SHELL_TOOLS:
+        command = str(tool_input.get("command") or "")
+        reason = key_file_reason(command, helper=True)
+        if reason:
+            return False, reason, command
     if agent == config.get("reviewer", {}).get("agent_type", REVIEWER):
         if tool in WRITE_TOOLS or tool in ("PowerShell", "Agent"):
             target = str(tool_input.get("file_path") or tool_input.get("notebook_path") or tool)
@@ -265,7 +295,15 @@ def decide(payload: dict, config: dict) -> tuple[bool, str, str]:
 
 def pre_tool_use(payload: dict) -> int:
     if not payload.get("agent_type") and payload.get("tool_name") != "Agent":
-        return 0  # the lead's ordinary call: nothing to check, so the hook costs no more than starting Python
+        # the lead's ordinary call: only a shell command that names a key file is checked, so the hook costs little
+        # more than starting Python
+        command = str((payload.get("tool_input") or {}).get("command") or "")
+        reason = key_file_reason(command, helper=False) if payload.get("tool_name") in SHELL_TOOLS else None
+        if reason is None:
+            return 0
+        log_guard(payload, "deny", reason, command)
+        print(f"[agent-guard] refused: {reason}", file=sys.stderr)
+        return 2
     if payload.get("tool_name") == HANDBACK and payload.get("agent_type") == REVIEWER:
         return reviewer_handback(payload)
     try:
