@@ -132,8 +132,8 @@ to `jav-implementer` helper agents (`.claude/agents/jav-implementer.md`) that bu
 
 - **A slice is a file list.** Its manifest (`runs/parallel/<stage branch>/slices/<id>.json` of the main checkout)
   names the Python files it may change (`touches`) and its tests. `agent_guard.py plan-check` refuses a slice that
-  reaches the user interface, a document, the changelog, the hooks or the merge gate, and two slices that may run at
-  once but share a file.
+  reaches the user interface, a document, the changelog, the hooks, the merge gate or the data guard, and two slices
+  that may run at once but share a file.
 - **The mode is switched on for one stage branch.** `agent_guard.py on` needs the lead's checkout on that branch with
   nothing uncommitted, a green plan check, a fresh green `doctor`, and no API key in the environment; the state is in
   `.claude/parallel/state.json` of the lead's checkout (git-ignored). The guard refuses it in the bypassPermissions

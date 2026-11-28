@@ -23,7 +23,7 @@ One manifest per slice in the main checkout: `runs/parallel/<stage branch>/slice
 (`stage_branch`, `slice` = the file name, `title`, `touches`, `tests`, `depends_on`, `status: "planned"`).
 
 - `touches`: Python files only, as narrow as the work allows; never `ui/`, `docs/`, `.claude/`, the hooks, the merge
-  gate or `CHANGELOG.md`. Documents, the changelog and the glossary stay with the lead.
+  gate, the data guard or `CHANGELOG.md`. Documents, the changelog and the glossary stay with the lead.
 - `tests`: the slice's own test files, named exactly, inside `touches`. They must not need the OCR language data: an
   implementer's worktree has no `tools/tessdata`.
 - Two slices that may run at once touch disjoint files; a hot spot (a config registry, `jav/cli/__init__.py`) goes to
@@ -73,7 +73,9 @@ G status                 # each slice: status, branch, canary
 ```
 
 The report is saved under `runs/parallel/<stage branch>/reports/<id>.md`. A slice that comes back `returned` names
-its reason in its manifest: change the manifest, or do the work yourself, then `G issue <id>` again.
+its reason in its manifest: change the manifest, or do the work yourself, then `G issue <id>` again. A slice left
+`running` because the guard could not check its implementer's end (`report-not-checked`, `stop-not-checked`): look at
+its report and worktree, then `G issue <id>`; it names the earlier worktree and branch, which you remove by hand.
 
 ## 5. Review and merge into the stage branch
 
@@ -105,5 +107,6 @@ with scope `stage`), and `jav-stage-close`.
 
 - The guard refuses a legitimate implementer's work, or a doctor stays red: stop (CLAUDE.md §2.7).
 - A slice fails its review twice: do it yourself or stop; never a third fixing round.
-- What the guard does not cover: a program written to get around a command list. The hard limits are elsewhere: no
-  key in a worktree or in the environment, the deny rules of the settings file, and the git-level merge gate.
+- What the guard does not cover: a program written to get around a command list, which could read the main
+  checkout's key file (DEVELOPMENT §4.2). The limits: an environment without keys, the command list, the deny rules,
+  the git-level merge gate, and your review of every slice before it merges.

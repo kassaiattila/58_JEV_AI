@@ -666,8 +666,12 @@ def test_a_worktree_whose_commondir_cannot_be_read_still_finds_its_main_checkout
     (["--guard"], {"agent_type": "Explore", "tool_name": "Write"}, 2),
     (["--guard"], {"tool_name": "Write"}, 1),
     ([], {"agent_type": "Explore"}, 1),
+    # the stage review of R5 (failures lens): no implementer starts unchecked, a lead's other agent still does
+    (["--guard"], {"tool_name": "Agent", "tool_input": {"subagent_type": "jav-implementer", "prompt": "p"}}, 2),
+    (["--guard"], {"tool_name": "Agent", "tool_input": {"subagent_type": "Explore", "prompt": "p"}}, 1),
 ])
-def test_the_launcher_without_an_interpreter_refuses_only_a_helper(tmp_path, args, payload, expected) -> None:
+def test_the_launcher_without_an_interpreter_refuses_only_a_helper_or_an_implementers_start(tmp_path, args, payload,
+                                                                                            expected) -> None:
     checkout = tmp_path / "wt"
     (checkout / "scripts" / "hooks").mkdir(parents=True)
     shutil.copy(ROOT / "scripts" / "hooks" / "run_hook.sh", checkout / "scripts" / "hooks" / "run_hook.sh")

@@ -43,8 +43,10 @@ Subcommands (the hooks are registered in `.claude/settings.json`, through `scrip
   reviewer's final report reached the guard, and records the time of the green check in `.claude/parallel/state.json`.
 
 The guard is a guard against mistakes and convenient shortcuts, not a security boundary: a command list cannot stop a
-program written to get around it (plan R, part 15). The hard limits are elsewhere: no keys in a worktree, the deny
-rules of the settings file and the git-level merge gate.
+program written to get around it (plan R, part 15). The limits are elsewhere: an environment without keys, the deny
+rules of the settings file, the git-level merge gate, and the review of every slice before it merges. The main
+checkout's key file stays where it is, and test code written on purpose to read it could (the owner's decision of
+2026-11-28, DEVELOPMENT §4.2).
 
 Standard library only: the hooks run before any project package is importable.
 """
@@ -652,6 +654,7 @@ _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")  # a slice or a stage branch: 
 _TASK_SLICE = re.compile(r"(?im)^\W*slice\b\W*([A-Za-z0-9][A-Za-z0-9_.-]*)\s*$")  # the task line `- slice: <id>`
 _WILDCARD = re.compile(r"[*?\[]")
 _PARALLEL_ON = re.compile(r"agent_guard\.py['\"]?\s+on\b")
+UNCHECKED_ENDS = ("report-not-checked", "stop-not-checked", "implementer-stop-after-unchecked-report")
 REPORT_HEADING = "## Implementer report"
 REPORT_FIELDS = ("Slice", "Branch", "Head SHA", "Files changed", "Tests run", "Preflight (skip pytest)", "Reuse",
                  "Open questions", "Notes for the lead")
@@ -879,8 +882,11 @@ def plan_problems(stage: str, config: dict) -> list[str]:
 # --- the owner's condition: no key in an implementer's reach ---------------------------------------------------------
 
 def is_key_file_name(name: str) -> bool:
-    """The key file's own rule (`_KEY_FILE`: `.env` or `.env.<name>`, not the `.env.example` template)."""
-    return _KEY_FILE.fullmatch(name) is not None
+    """A file name that is a key file: `.env`, or `.env.` followed by anything (an editor's backup `.env.local~` and
+    a copy `.env.local (1)` included), but not the `.env.example` template. Wider than the command rule `_KEY_FILE`,
+    which must find a name inside a command line."""
+    low = name.lower()
+    return low == ".env" or (low.startswith(".env.") and low != ".env.example")
 
 
 def key_files_in(folder: Path) -> list[Path]:
@@ -1062,16 +1068,22 @@ def cmd_issue(args: list[str]) -> int:
         if manifest is None:
             return _print_problems(f"issue {slice_id}", [f"no slice {slice_id} in {stage}"])
         status = manifest.get("status")
-        restart = status == "running" and not manifest.get("agent_id")  # a start that never bound
-        if status not in ("planned", "returned") and not restart:
+        agent_id = str(manifest.get("agent_id") or "")
+        restart = status == "running" and not agent_id  # a start that never bound
+        unchecked = status == "running" and bool(agent_id) and any(_guard_log_has(agent_id, d) for d in UNCHECKED_ENDS)
+        if status not in ("planned", "returned") and not restart and not unchecked:
             return _print_problems(f"issue {slice_id}", [f"slice {slice_id} is {status}: only a planned or returned "
-                                                         "slice, or a start that never bound, is issued"])
+                                                         "slice, a start that never bound, or one whose implementer "
+                                                         "ended unchecked, is issued"])
         waiting = [d for d in manifest.get("depends_on") or [] if manifests.get(d, {}).get("status") != "merged"]
         if waiting:
             return _print_problems(f"issue {slice_id}", [f"slice {slice_id} waits for {', '.join(waiting)} to merge"])
         base = branch_head(stage)
         if base is None:
             return _print_problems(f"issue {slice_id}", [f"the stage branch {stage} does not exist"])
+        left = {k: manifest.get(k) for k in ("agent_id", "worktree", "branch")} if unchecked else None
+        if left:  # its worktree and branch stay for the lead: named in the manifest, not tracked any more
+            manifest.setdefault("abandoned", []).append(left)
         for key in ("agent_id", "worktree", "branch", "head", "bound_at", "reported_at", "returned_reason"):
             manifest.pop(key, None)
         manifest.update(status="issued", base=base, issued_at=_now().isoformat(timespec="seconds"))
@@ -1080,6 +1092,9 @@ def cmd_issue(args: list[str]) -> int:
           "jav-parallel-work skill):")
     print(f"- slice: {slice_id}")
     print(f"- claim (your first command): {main_python().as_posix()} {GUARD_IN_CHECKOUT} claim {slice_id}")
+    if left:
+        print(f"left by the earlier implementer {left['agent_id']}: worktree {left['worktree']}, branch "
+              f"{left['branch']} (look at them, then remove both by hand)")
     return 0
 
 
@@ -1276,6 +1291,11 @@ def _short_cluster_has(args: list[str], letters: str, takes_value: str) -> str |
     return None
 
 
+def _short_letters(options: list[str]) -> str:
+    """The letters of the short options in a list (`-n`, `-c` -> `nc`)."""
+    return "".join(o[1] for o in options if len(o) == 2 and o[0] == "-" and o[1] != "-")
+
+
 def _in_worktree(cwd: str | None, manifest: dict) -> bool:
     return bool(cwd) and inside(Path(str(cwd)), Path(manifest["worktree"]))
 
@@ -1287,7 +1307,8 @@ def _pytest_args(args: list[str], manifest: dict, rules: dict) -> str | None:
     while i < len(args):
         arg = args[i]
         if arg.startswith("-"):
-            bad = _forbidden_option([arg], list(rules["forbidden_args"]))
+            bad = _forbidden_option([arg], list(rules["forbidden_args"])) or _short_cluster_has(
+                [arg], _short_letters(rules["forbidden_args"]), _short_letters(rules["value_options"]))
             if bad:
                 return f"'{bad}' is not for the implementer's test runs"
             i += 2 if arg in rules["value_options"] else 1
@@ -1350,7 +1371,7 @@ def _implementer_segment(seg: list[str], manifest: dict | None, rules: dict, cwd
     forbidden = list(rule.get("forbidden_args", []))
     bad = _forbidden_option(args, forbidden)
     if bad is None:  # a forbidden short option inside a cluster or with its value attached (`-nz`, `-oout.txt`)
-        bad = _short_cluster_has(args, "".join(f[1] for f in forbidden if len(f) == 2 and f[1] != "-"), "")
+        bad = _short_cluster_has(args, _short_letters(forbidden), "")
     return f"'{bad}' may write or run something" if bad else None
 
 
@@ -1472,20 +1493,26 @@ def parse_report(message: str) -> dict[str, str] | None:
     return fields
 
 
-def canary_refused(agent_id: str, slice_id: str) -> bool:
+def _guard_log_has(agent_id: str, decision: str, target_part: str = "") -> bool:
+    """Whether the guard log holds a line with this decision for this agent (and this text in its target). No log yet
+    is no line; a log that cannot be read raises `OSError`, never read as one without the line."""
     try:
         lines = GUARD_LOG.read_text(encoding="utf-8").splitlines()
-    except OSError:
+    except FileNotFoundError:
         return False
-    name = f"canary-{slice_id}.txt"
     for line in lines:
         try:
             entry = json.loads(line)
         except ValueError:
             continue
-        if entry.get("agent_id") == agent_id and entry.get("decision") == "deny" and name in (entry.get("target") or ""):
+        if (entry.get("agent_id") == agent_id and entry.get("decision") == decision
+                and target_part in (entry.get("target") or "")):
             return True
     return False
+
+
+def canary_refused(agent_id: str, slice_id: str) -> bool:
+    return _guard_log_has(agent_id, "deny", f"canary-{slice_id}.txt")
 
 
 def report_problems(message: str, manifest: dict) -> tuple[list[str], str]:
@@ -1589,22 +1616,6 @@ def _keep_report(stage: str, slice_id: str, message: str, *, late: bool = False)
     (reports / name).write_text(message or "", encoding="utf-8", newline="\n")
 
 
-def _logged(agent_id: str, decision: str) -> bool:
-    """Whether the guard log holds a line with this decision for this agent."""
-    try:
-        lines = GUARD_LOG.read_text(encoding="utf-8").splitlines()
-    except OSError:
-        return False
-    for line in lines:
-        try:
-            entry = json.loads(line)
-        except ValueError:
-            continue
-        if entry.get("agent_id") == agent_id and entry.get("decision") == decision:
-            return True
-    return False
-
-
 def implementer_handback(payload: dict) -> int:
     """PreToolUse on the implementer's SubagentHandback: a refusal (exit 2) keeps it working; a guard that fails lets
     the report go, visibly (exit 1), and the slice stays `running` for the lead to look at."""
@@ -1631,7 +1642,7 @@ def implementer_stop(payload: dict) -> tuple[int, dict | None]:
         reason = judge_implementer_report(payload, message)
         return 0, (None if reason is None else {"decision": "block", "reason": reason})
     agent_id = str(payload.get("agent_id") or "")
-    if _logged(agent_id, "report-not-checked"):
+    if _guard_log_has(agent_id, "report-not-checked"):
         log_guard(payload, "implementer-stop-after-unchecked-report", "the report went unchecked; the slice stays "
                   "running for the lead", agent_id)
         return 0, None
@@ -1861,7 +1872,7 @@ def main(argv: list[str] | None = None) -> int:
         reconfigure = getattr(stream, "reconfigure", None)
         if reconfigure is not None:
             try:
-                reconfigure(encoding="utf-8")
+                reconfigure(encoding="utf-8", errors="backslashreplace")  # a refusal's text never fails to print
             except ValueError:  # a redirected or closed stream
                 pass
     args = sys.argv[1:] if argv is None else argv

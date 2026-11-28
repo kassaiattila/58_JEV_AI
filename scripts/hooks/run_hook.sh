@@ -46,6 +46,7 @@ if [ "$guard" = yes ]; then
   input=$(cat)
   case "$input" in
     *'"agent_type"'*) exit 2 ;;
+    *'"subagent_type"'*'jav-implementer'*) exit 2 ;;  # no implementer starts unchecked
   esac
 fi
 exit 1
