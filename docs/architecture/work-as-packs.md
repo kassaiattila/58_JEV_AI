@@ -1,9 +1,10 @@
 # Architecture: Editors, settings pages and every kind of work as a process pack
 
-**Plain-language summary.** The interface's editors share one save behaviour, and every process has a settings page. Step by step, every
-earlier kind of work became a process pack's case: the packages taken over, the email routing, the
-reconciliation, the documents and the bank statements, and the mailbox download. This page describes those
-changes and the one work list of cases they lead to.
+**Plain-language summary.** A shared save behaviour, used by the quote editor, names an editor's state and keeps a
+person's work when a save meets a newer version; every process has a settings page. Step by step, every earlier kind
+of work became a process pack's case: the packages taken over, the email routing, the reconciliation, the documents
+and the bank statements, and the mailbox download. This page describes those changes and the one work list of cases
+they lead to.
 
 This page is one part of the [architecture](../ARCHITECTURE.md); the overview lists all of them.
 

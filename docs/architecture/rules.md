@@ -1,9 +1,10 @@
 # Architecture: Calculation snapshots, the decision trace and the rule files
 
-**Plain-language summary.** Every run records the code and the rules it was computed with, and every machine decision records which rule
-decided, with what, and in which version. This page describes these snapshots and the decision trace, the
-rule files by domain, how a rule is read when it applies, and how a proposed version of a rule file is tried
-on the decisions already made before it is made active.
+**Plain-language summary.** Every run records the code and the rules it was computed with, and every machine decision
+records which rule decided, with what, and in which version. A result can therefore always be traced to the exact
+rules behind it. This page describes these snapshots and the decision trace, the rule files by domain, how a rule is
+read when it applies, and how a proposed version of a rule file is tried on the decisions already made before it is
+made active.
 
 This page is one part of the [architecture](../ARCHITECTURE.md); the overview lists all of them.
 

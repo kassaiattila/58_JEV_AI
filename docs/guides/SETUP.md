@@ -54,6 +54,13 @@ cd ui; npm ci; npm run build; cd ..   # dependencies as pinned in package-lock.j
 
 During development, `npm run dev` serves the user interface at `http://127.0.0.1:5173/` and forwards the `/api` requests to the local service. `npm run lint` runs ESLint on the interface's code (the full `preflight` runs it too, after the type check).
 
+**An environment activated in the terminal.** The project's scripts, git hooks and scheduled backup call
+`.venv\Scripts\python.exe` by its path, but a plain `python` runs whatever the terminal activated. If the
+terminal that starts a session has another checkout's environment active (an old worktree's, say), the
+commands run with other packages, and once that folder is deleted `python` falls back to a Python without the
+project's packages. The start-up check's `python` line names such an environment; deactivate it, or open a new
+terminal, before deleting the folder.
+
 ## 2. Keys
 
 Copy `.env.example` to `.env` and fill in:

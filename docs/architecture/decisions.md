@@ -1,9 +1,10 @@
 # Architecture: Where each decision is made, and the procedure for a change
 
-**Plain-language summary.** Each decision is made by the tool that measurement shows to be suited to it: code for exact calculations and
-matching, JEV for a judgement over a fixed set of options, a GPT model for reading free text. This page names
-who decides what, which measurement follows each kind of change (a description, an instruction, a threshold),
-and where a developer finds the rules and tools of the work.
+**Plain-language summary.** Each decision is made by the tool that measurement shows to be suited to it. Exact
+calculations and the matching of numbers, dates and sources are done in code; JEV and GPT may each be used, separately
+or together, to interpret, extract, classify and verify. This page names who decides what, which measurement follows
+each kind of change (a description, an instruction, a threshold), and where a developer finds the rules and tools of
+the work.
 
 This page is one part of the [architecture](../ARCHITECTURE.md); the overview lists all of them.
 

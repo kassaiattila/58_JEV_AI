@@ -78,12 +78,12 @@ the JEV call-site catalogue and the state snapshot (local, generated from the st
 
 ## The parts
 
-Each part keeps the section numbers of the single page it was split from, so a reference such as "section 10"
-still names one place.
+Each numbered part keeps the section numbers 1–16 of the single page it was split from, so a reference such as
+"section 10" still names one place; section 16, the process core, was divided into 16 and the new 16.2–16.6.
 
 | Part | Sections | What it covers |
 |---|---|---|
-| [The process from an email to a decision, and the five planes](architecture/process.md) | 1–2 | an email from the mailbox to a decision; the flow, decision, data, measurement and administration planes |
+| [The process from an email to a decision, and the five planes](architecture/process.md) | 1–2 | an email from the mailbox to a decision; the golden loop and teaching a new type; the flow, decision, data, measurement and administration planes |
 | [Where each decision is made, and the procedure for a change](architecture/decisions.md) | 3–5 | who decides what (code, JEV, GPT); what follows each kind of change; what a developer needs at hand |
 | [Work packages, runs, the local service and the interface](architecture/execution.md) | 6–8 | work packages, runs and the worker; the local service; the user interface |
 | [Source-grounded review and the unified document types](architecture/review-and-types.md) | 9–10 | source-grounded review; the unified document types and their packs |
@@ -94,3 +94,4 @@ still names one place.
 | [Typed values, products and the insurance quote](architecture/products-and-quotes.md) | 16.4 | typed values; products, condition documents and rules; the insurance application and quote |
 | [Editors, settings pages and every kind of work as a process pack](architecture/work-as-packs.md) | 16.5 | the shared save behaviour; settings pages; the earlier kinds of work as process packs; one work list |
 | [Chains, settings, defaults and operation](architecture/settings-and-operation.md) | 16.6 | chains of cases, start choices, settings and defaults, several workers, the interface's lists |
+| [Where each part of the code is](architecture/code-map.md) | — | a map of the code for developers: modules, graphs, the store's tables |

@@ -342,7 +342,8 @@ def main() -> int:
         remember_session(session)
         state_age = f"{(time.time() - STATE.stat().st_mtime) / 60:.0f} minute(s) old" if STATE.exists() else "MISSING"
         lines = [f"[handoff-guard] Latest handoff: {rel} - the next number: {num + 1:03d}. docs/STATE.md: {state_age}.",
-                 "Session protocol: read AGENTS.md and the shared CLAUDE.md rules, then the latest handoff below, "
+                 "Session protocol (the jav-session-start skill): read AGENTS.md and the shared CLAUDE.md rules, then the "
+                 "latest handoff below, "
                  "docs/BACKLOG.md, docs/DECISIONS.md and docs/GLOSSARY.md. Use `.venv\\Scripts\\python.exe -m jav.cli preflight` "
                  "for the required checks; reuse completed checks when the relevant code and environment are unchanged. "
                  "Summarise the current state and unresolved decisions. Continue already authorised work; "

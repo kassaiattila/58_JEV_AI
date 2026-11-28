@@ -18,7 +18,7 @@ Since 2026-09-30 (the owner's decision) **everything that reaches GitHub is writ
 4. **Numbers only with evidence.** In an internal working document, every measured number comes with the location of its raw run or receipt. A document never promises more than the measurement shows. Codebase documents do not quote measurement results at all (rule 7): they describe what the system does, and the evidence stays in the internal reports.
 5. **Language and form:**
    - Codebase documents use native-level **British English** (recognise, colour, cancelled), consistent with the English UI translation and its en-GB number and date formats. Terms come from the [glossary](../GLOSSARY.md); a new term goes into the glossary before it is used.
-   - Every codebase document starts with a **Plain-language summary** (3–5 sentences). Code identifiers belong in the technical parts, not in the prose. Two kinds are exceptions: the development models' instruction files (`AGENTS.md`, `CLAUDE.md`), which are working rules, and the flow descriptions generated from a flow's contract (`docs/flows/*/FLOW.md`), which say in their first lines that they are generated.
+   - Every codebase document starts with a **Plain-language summary** (3–5 sentences). Code identifiers belong in the technical parts, not in the prose. Two kinds are exceptions: the development models' instruction files (`AGENTS.md`, `CLAUDE.md`) and project skills (`.claude/skills/<name>/SKILL.md`), which are working rules and procedures, and the flow descriptions generated from a flow's contract (`docs/flows/*/FLOW.md`), which say in their first lines that they are generated.
    - UI elements are named by their English UI label, with the Hungarian label in parentheses on first mention, because the UI shows Hungarian by default: **Approve and release** (*Jóváhagyás és kiadás*).
    - Hungarian text printed on documents (for example *számla sorszáma*, invoice number) is document vocabulary: it is quoted in Hungarian with an English gloss.
    - Internal working documents and everything addressed to the owner are in Hungarian and follow CLAUDE.md §8 (plain language, fixed structure).
@@ -46,12 +46,13 @@ Since 2026-09-30 (the owner's decision) **everything that reaches GitHub is writ
 | Backlog | internal | `docs/BACKLOG.md` | The single priority list, with status and plan IDs | Long justifications (those go into the plan) | Every finished task |
 | Decisions log | internal | `docs/DECISIONS.md` | The owner's decisions with dates; append-only | Engineering proposals presented as decisions | Every owner decision |
 | Glossary | codebase | `docs/GLOSSARY.md` | Every technical term in 1–3 sentences with an example, plus its Hungarian equivalent | Piles of synonyms | **Before** a new term is used |
-| Architecture | codebase | `docs/ARCHITECTURE.md` (overview and the list of parts) and its parts in `docs/architecture/` (each keeps the section numbers it had on the single page) | What actually works; planned parts clearly marked | Planned elements shown as finished | A structural change |
+| Architecture | codebase | `docs/ARCHITECTURE.md` (overview and the list of parts) and its parts in `docs/architecture/` (each numbered part keeps its section numbers from the single page; section 16 was divided into 16 and 16.2–16.6) | What actually works; planned parts clearly marked | Planned elements shown as finished | A structural change |
 | Plan | internal | `docs/plans/NNN/PLAN.md` | Goal, stages and done criteria of a development round | Raw run data | When accepted and at each stage change (status line) |
 | Report | internal | `docs/reports/YYYY-MM-DD-<topic>.md` | Conclusions of a measurement, audit or evaluation; release notes | Results corrected after the fact | Once, when closed |
 | Guide | codebase | `docs/guides/<TOPIC>.md` | How to do something (installation, development, using the UI: `USER_GUIDE.md`, the config files: `CONFIGS.md`) | Status and measured numbers | The procedure, the UI or the role of a config file changes; a new config file also updates `CONFIGS.md` (a test checks it) |
 | Security notes | codebase | `docs/SECURITY.md` | What protects the system and the data, where personal data lives, what is still open | Keys, personal data, links to internal evidence | A protection is added or changed |
 | Changelog | codebase | `CHANGELOG.md` | Releases in brief, understandable for the public | Measurement details and figures from real use (those go into the internal release notes) | Every release |
+| Project skill | codebase | `.claude/skills/<name>/SKILL.md` | The steps of one procedure (session start, closing a stage, review and merge, release, paid measurement, a changed screen), pointing back to the rules they follow | The rules themselves, copied | The procedure or its source rule changes |
 | Handoff | internal | `docs/handoffs/NNN-YYYY-MM-DD-handoff.md` | Session close: what was done, decisions, next step, commit | An independent priority list, status numbers copied by hand | End of session and end of a stage |
 
 **Retired type:** the `docs/CONTINUE_PROMPT_NNN.md` files. The last section of the handoff says how to continue. Existing files remain as historical material.
@@ -84,7 +85,7 @@ In a report this is followed by an evidence line (raw run, receipt, commit) and 
 
 1. Did a capability change? → the README's "what it can do now" section.
 2. Was a task finished? → its backlog status.
-3. Did the owner decide something? → decisions log, handoff, memory.
+3. Did the owner decide something? → decisions log, handoff; persistent memory only on the owner's explicit request (`CLAUDE.md` §2.6).
 4. A new technical term? → glossary.
 5. A measurement? → a report under `docs/reports/`, with the location of the raw run.
 6. `python -m jav.cli preflight` is green → commit (codebase files only) → handoff with the commit hash (the handoff stays local and is not committed).

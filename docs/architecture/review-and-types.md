@@ -1,9 +1,10 @@
 # Architecture: Source-grounded review and the unified document types
 
-**Plain-language summary.** When a run reads a document, it also records where each word and each extracted field is on the page, so the
-review shows a box around the selected field, offers the other candidates and lets a person fill a field from
-words on the page image, all in code, without AI calls. Every document type is a complete type pack: detection
-picks the broad category and then the detailed type, and extraction runs with that type's pack.
+**Plain-language summary.** When a run reads a document, it also records where each word and each extracted field is
+on the page. The review therefore shows a box around the selected field, offers the other candidates and lets a person
+fill a field from words on the page image, all in code, without AI calls. Every document type of the legacy project is
+a complete type pack: detection picks the broad category and then the detailed type, and extraction runs with that
+type's pack.
 
 This page is one part of the [architecture](../ARCHITECTURE.md); the overview lists all of them.
 

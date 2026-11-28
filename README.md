@@ -123,7 +123,7 @@ python -m jav.cli calls-uncertain | calls-resolve <id> --note N    # settle a pa
 burr                                                               # Burr tracker: http://localhost:7241
 ```
 
-Full list: `python -m jav.cli --help`, or section 5 of [CLAUDE.md](CLAUDE.md).
+Full list: `python -m jav.cli --help`, or the [commands guide](docs/guides/COMMANDS.md).
 
 **Live email intake:** the recommended route is the UI's Mailbox view. The manual route uses the Outlook bridge in `scripts/outlook_bridge.ps1` (ported from the legacy project; it reads the Inbox, its direct subfolders and, with `-MailFolders 'Sent Items'`, the sent messages; an unknown folder is an error): first start `python -m jav.cli email-ingest-server --port 8931 --run [--token <key>] [--jev-budget-usd <USD>]`, then run the bridge in a separate window with the `-ApiToken <key>` switch. The receiver accepts requests only with a key: without `--token` (or the `JAV_INGEST_TOKEN` environment variable) it prints a one-off key at start-up. It rejects requests that come from a browser.
 
@@ -152,6 +152,7 @@ Documents in the repository:
 - [Design system](docs/guides/DESIGN.md): the workspace's colours, type, components and the check for a changed screen
 - [Architecture](docs/ARCHITECTURE.md) · [Security notes](docs/SECURITY.md) · [Glossary](docs/GLOSSARY.md) · [JEV playbook](docs/JEV_PLAYBOOK.md)
 - [Documentation standard](docs/guides/DOCUMENTATION.md) · [Development workflow](docs/guides/DEVELOPMENT.md) · [Setup](docs/guides/SETUP.md) · [Configuration files](docs/guides/CONFIGS.md)
+- [Commands](docs/guides/COMMANDS.md) · [Pitfalls](docs/guides/PITFALLS.md)
 - [Native document processing](docs/guides/NATIVE_PROCESSING.md) · [Native readers](docs/guides/NATIVE_READERS.md) · [Source contracts](docs/guides/SOURCE_CONTRACT.md)
 - [Changelog](CHANGELOG.md): the releases in brief
 - Generated flow descriptions: [docs/flows/](docs/flows/) (`python -m jav.cli flows`)

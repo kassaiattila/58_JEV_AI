@@ -36,6 +36,10 @@ FORBIDDEN = {
         r"|\((?:1\d\d|2\d\d)(?:-[A-Z])?(?:[);:]|,(?!\d))"
         r"|(?:^|\| |^- |[;.] )(?:1\d\d|2\d\d)(?:-[A-Z])?:"
         r"|(?<=[;,] )(?:1\d\d|2\d\d)(?:-[A-Z])?[);]"),
+    # 281: a round number at the start of a table cell or of a code comment, before the words it labelled ("| 135 their
+    # hits", "# 134 AI proposals"); a count in a cell ("| 250 candidates |", "| 120 |") is not one
+    "round at a cell or comment start": re.compile(
+        r"(?:\| |# )(?:0[2-9]\d|1\d\d|2\d\d)(?:-[A-Z])? (?:the|their|its|a|an|AI|[A-Z][a-z]+)\b"),
     "plan code": re.compile(r"\b(?:[Pp]lan )?[Ss]tage [A-Z]\d?\b|\b(?:[A-D]\d[a-z]\d?|D-[a-z]\d\w*|U-A\d+|D0-[a-z])\b"),
     # 272 (K6): the forms the 265 pass left: a decision's or a review's number, a round heading or list label, a round
     # with its stage code, "before" a round, a plan letter, a numbered rule
@@ -113,6 +117,8 @@ def test_public_doc_has_no_internal_information(doc):
         "approved again (rule 218), as it reopened",
         "the workflows' rule of 146 for a case's step",
         "Code review SEC-03, SEC-04, TOOL-10: push rules",
+        "--evaluate | --golden   # 134 AI proposals for a package's lines",
+        "(free) | 135 their hits against a person's decisions (free) | 158 the incoming kinds",
     ],
 )
 def test_patterns_catch_internal_information(line):
@@ -135,6 +141,7 @@ def test_patterns_catch_internal_information(line):
         "a meter reading of \"882 kWh\", \"(143,00 m3)\"",
         "at most 255 per Choice; above a total of 200 000 000 HUF; within 120 seconds before 100 ms",
         "the review (Settings > Rules), a decision's rule file, plan the release; 15 → 7",
+        "| 250 candidates | 120 | # 300 pages at most",
     ],
 )
 def test_patterns_leave_ordinary_text_alone(line):

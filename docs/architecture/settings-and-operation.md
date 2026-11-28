@@ -1,8 +1,9 @@
 # Architecture: Chains, settings, defaults and operation
 
-**Plain-language summary.** A case may run cases of other processes as its steps, and its start offers the choices its process allows.
-This page describes those chains and choices, each process's settings and the installation's defaults,
-several workers on one store, the store's order, the optional measuring, the interface's domains and its one
+**Plain-language summary.** A case may run cases of other processes as its steps, and its start offers the choices its
+process allows. Each process has its own settings, and the installation keeps defaults that can be tried on the
+decisions already made before they are made active. This page describes those chains and choices, the settings and
+defaults, several workers on one store, the store's order, the optional measuring, the interface's domains and its one
 list, and the modules that were split into parts.
 
 This page is one part of the [architecture](../ARCHITECTURE.md); the overview lists all of them.

@@ -1,8 +1,10 @@
 # Architecture: The process from an email to a decision, and the five planes
 
-**Plain-language summary.** This page follows an email from the mailbox to the stored decision about it, step by step, with the module
-that does each step. It then names the five planes every flow shares: the flow graphs (Burr), the decisions
-(JEV and GPT), the data (SQLite), the measurement and the administration.
+**Plain-language summary.** This page follows an email from the mailbox to the stored decision about it, step by step,
+with the module that does each step. It describes the golden loop every flow is measured by (a golden set, a cached
+run, a report, a general rule, a rerun and a determinism check), the command that measures every golden set at once,
+and how a new document type is taught and activated. It then names the five planes every flow shares: the flow graphs
+(Burr), the decisions (JEV and GPT), the data (SQLite), the measurement and the administration.
 
 This page is one part of the [architecture](../ARCHITECTURE.md); the overview lists all of them.
 

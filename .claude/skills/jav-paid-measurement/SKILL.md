@@ -1,0 +1,47 @@
+---
+name: jav-paid-measurement
+description: A paid measurement, or any live call to OpenAI, JEV or Azure, in 58_JAV_AI (CLAUDE.md §1, §2.7, §4). Use it before and during one - the owner's sub-budget, a clean tree with the commit hash, the budget flags, the golden run and determinism, reading the result, and when to stop.
+---
+
+# Paid measurement
+
+Sources: `CLAUDE.md` §1 (standing constraints: the budgets, the approved samples), §2.7 (the stops) and §4 (choose
+tools by measurement; measure before and after; the JEV checklist); `docs/guides/DEVELOPMENT.md` §3;
+`docs/guides/COMMANDS.md`; `docs/guides/PITFALLS.md` (JEV); `docs/JEV_PLAYBOOK.md`. This skill names the steps; the
+rules live there.
+
+## Before any paid call
+
+1. **A sub-budget.** Allocate one within the owner's OpenAI or JEV budget before each new measurement; the remainder
+   is in the current accounting file, linked from the latest handoff. Never merge old budgets or raise them
+   implicitly. Under the autopilot any paid call or new sub-budget is a stop for the owner.
+2. **Free first.** Measure from earlier answers where that is enough: `measure` (every golden set), the rule preview,
+   the replay (DEVELOPMENT §3); a free estimate of a JEV measurement with `jav/evals/jev_estimate.py`.
+3. **A clean working tree**, with the commit hash recorded: a live, paid measurement never starts on a dirty tree.
+4. **The keys** live in the main folder's `.env`; a worktree has none. Load the main folder's `.env` into the
+   measuring process, never copy it and never print a value. For the legacy golden sets from a worktree, set
+   `JAV_LEGACY_ROOT`.
+
+## Running it
+
+- Every command that can make paid calls needs `--jev-budget-usd` / `--budget-usd` (OpenAI), or the Azure budget, for
+  a live call; without them only earlier answers count.
+- `--engine jev|decisions|gpt` names the judging service; a measurement defaults to jev.
+- Determinism is measurable only with `use_cache=False` and `no_cache_write()`; never mix two registry versions in
+  one determinism measurement.
+- The concrete model version counts, not the alias. A changed Choice criterion makes new cache keys, so every case
+  becomes a live call: budget for it.
+- Every AI call, failed ones too, goes into the ledger; a paid call with an uncertain outcome is settled with
+  `calls-uncertain` and `calls-resolve`.
+
+## Reading the result
+
+- Model agreement is never accuracy, and JEV support is not independent evidence of correctness. Say so when a
+  refinement was measured on its own training examples.
+- Diagnosis order: `runs/*.jsonl` → a `--no-cache` run or `verifier-probe` → only then an instruction or description
+  change, as a general rule, never as a fixture hack.
+
+## Afterwards
+
+- A report under `docs/reports/` with the raw run's location, the commit hash and the spend against the sub-budget;
+  update the accounting file. A finished measurement closes a stage (the `jav-stage-close` skill).
