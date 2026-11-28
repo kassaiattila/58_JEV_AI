@@ -46,7 +46,7 @@ Since 2026-09-30 (the owner's decision) **everything that reaches GitHub is writ
 | Backlog | internal | `docs/BACKLOG.md` | The single priority list, with status and plan IDs | Long justifications (those go into the plan) | Every finished task |
 | Decisions log | internal | `docs/DECISIONS.md` | The owner's decisions with dates; append-only | Engineering proposals presented as decisions | Every owner decision |
 | Glossary | codebase | `docs/GLOSSARY.md` | Every technical term in 1–3 sentences with an example, plus its Hungarian equivalent | Piles of synonyms | **Before** a new term is used |
-| Architecture | codebase | `docs/ARCHITECTURE.md` | What actually works; planned parts clearly marked | Planned elements shown as finished | A structural change |
+| Architecture | codebase | `docs/ARCHITECTURE.md` (overview and the list of parts) and its parts in `docs/architecture/` (each keeps the section numbers it had on the single page) | What actually works; planned parts clearly marked | Planned elements shown as finished | A structural change |
 | Plan | internal | `docs/plans/NNN/PLAN.md` | Goal, stages and done criteria of a development round | Raw run data | When accepted and at each stage change (status line) |
 | Report | internal | `docs/reports/YYYY-MM-DD-<topic>.md` | Conclusions of a measurement, audit or evaluation; release notes | Results corrected after the fact | Once, when closed |
 | Guide | codebase | `docs/guides/<TOPIC>.md` | How to do something (installation, development, using the UI: `USER_GUIDE.md`, the config files: `CONFIGS.md`) | Status and measured numbers | The procedure, the UI or the role of a config file changes; a new config file also updates `CONFIGS.md` (a test checks it) |
