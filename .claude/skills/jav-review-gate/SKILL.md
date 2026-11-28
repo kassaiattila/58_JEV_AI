@@ -32,9 +32,10 @@ reviewer reads the shared refs from the lead's folder.
 
 The advisory lenses (`types`, `comments`) run when the change is large or the calibration says they pay off.
 
-The `SubagentStop` hook records each verdict under `runs/review/<sha12>/<lens>-<n>.json` of the main checkout. Never
-write, edit or copy a verdict file yourself: a deny rule refuses it, and the merge gate compares each record with the
-reviewer's own transcript.
+The role guard records each verdict under `runs/review/<sha12>/<lens>-<n>.json` of the main checkout when the reviewer
+hands back its report (PreToolUse on `SubagentHandback`; `SubagentStop` for a run that ends with a plain final
+message). Never write, edit or copy a verdict file yourself: a deny rule refuses it, and the merge gate compares each
+record with the reviewer's own transcript.
 
 ```sh
 python -m jav.devtools.merge_gate status <branch>     # the recorded verdicts of the head, lens by lens

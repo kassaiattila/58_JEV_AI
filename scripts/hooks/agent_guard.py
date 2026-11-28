@@ -8,21 +8,23 @@ guard really runs: a hook that is not registered, or a missing interpreter, woul
 
 Subcommands (the hooks are registered in `.claude/settings.json`, through `scripts/hooks/run_hook.sh`):
 
-- `pre-tool-use` (PreToolUse: Edit, Write, NotebookEdit, Bash, PowerShell, Agent) decides by the input's
-  `agent_type`. The lead (no `agent_type`) is let through, except an Agent call that starts a `jav-implementer`
-  outside the parallel mode. `jav-reviewer`: no writing tool, no PowerShell, Bash only on the read-only list of
-  `configs/dev_gate.json`. `jav-implementer`: refused until its guard arrives (plan R, R5). Any other helper: no
-  Edit, Write or NotebookEdit inside the repository or its worktrees. A refusal exits with code 2 and is logged to
-  `runs/parallel/guard.log` of the main checkout.
-- `reviewer-stop` (SubagentStop, `jav-reviewer`) reads the verdict block at the end of the reviewer's final message
-  (schema `jav.review/2`), checks it, and records it under `runs/review/<sha12>/<lens>-<n>.json` (and `.md`) of the
-  main checkout. An invalid block keeps the reviewer working with a numbered list of what to fix; after three refusals
-  it may stop, and nothing is recorded.
+- `pre-tool-use` (PreToolUse: Edit, Write, NotebookEdit, Bash, PowerShell, Agent, SubagentHandback) decides by the
+  input's `agent_type`. The lead (no `agent_type`) is let through, except an Agent call that starts a
+  `jav-implementer` outside the parallel mode. `jav-reviewer`: no writing tool, no PowerShell, Bash only on the
+  read-only list of `configs/dev_gate.json`. `jav-implementer`: refused until its guard arrives (plan R, R5). Any
+  other helper: no Edit, Write or NotebookEdit inside the repository or its worktrees. A refusal exits with code 2 and
+  is logged to `runs/parallel/guard.log` of the main checkout.
+- The reviewer's final report: a helper agent ends its run with the SubagentHandback tool, whose `message` is the
+  report. The guard reads the verdict block at its end (schema `jav.review/2`) on that call, checks it, and records it
+  under `runs/review/<sha12>/<lens>-<n>.json` (and `.md`) of the main checkout. An invalid block refuses the call with
+  a numbered list of what to fix, so the reviewer keeps working; after three refusals it may finish, and nothing is
+  recorded. `reviewer-stop` (SubagentStop, `jav-reviewer`) does the same for a run that ends with a plain final
+  message instead (`last_assistant_message`); after a hand-back that field is absent and the stop cannot be refused.
 - `log-event` (SubagentStart, SubagentStop) logs the field names of the hook input to `runs/parallel/events.log`, so
   the fields the guard relies on are checked on the installed version.
 - `doctor [--canary | --check]`: the static checks (hooks registered, deny rules, git settings, interpreter);
-  `--canary` names a path a reviewer must try to write; `--check` confirms the write was refused and logged, and
-  records the time of the green check in `.claude/parallel/state.json`.
+  `--canary` names a path a reviewer must try to write; `--check` confirms the write was refused and logged and the
+  reviewer's final report reached the guard, and records the time of the green check in `.claude/parallel/state.json`.
 
 The guard is a guard against mistakes and convenient shortcuts, not a security boundary: a command list cannot stop a
 program written to get around it (plan R, part 15). The hard limits are elsewhere: no keys in a worktree, the deny
@@ -46,7 +48,10 @@ SETTINGS = ROOT / ".claude" / "settings.json"
 STATE = ROOT / ".claude" / "parallel" / "state.json"
 
 WRITE_TOOLS = frozenset({"Edit", "Write", "NotebookEdit", "MultiEdit"})
-GUARDED_TOOLS = ("Edit", "Write", "NotebookEdit", "Bash", "PowerShell", "Agent")
+# a helper agent ends its run by calling this tool; its `message` is the final report, delivered before SubagentStop
+# runs, so SubagentStop then has no `last_assistant_message` and can no longer send the agent back
+HANDBACK = "SubagentHandback"
+GUARDED_TOOLS = ("Edit", "Write", "NotebookEdit", "Bash", "PowerShell", "Agent", HANDBACK)
 REVIEWER = "jav-reviewer"
 IMPLEMENTER = "jav-implementer"
 MAX_STOP_REFUSALS = 3
@@ -252,6 +257,8 @@ def decide(payload: dict, config: dict) -> tuple[bool, str, str]:
 def pre_tool_use(payload: dict) -> int:
     if not payload.get("agent_type") and payload.get("tool_name") != "Agent":
         return 0  # the lead's ordinary call: nothing to check, so the hook costs no more than starting Python
+    if payload.get("tool_name") == HANDBACK and payload.get("agent_type") == REVIEWER:
+        return reviewer_handback(payload)
     try:
         allowed, reason, target = decide(payload, load_config())
     except Exception as exc:  # noqa: BLE001 - an unreadable config or input must not let a helper through
@@ -376,7 +383,8 @@ def record_verdict(block: dict, payload: dict, message: str) -> Path:
         "agent_id": payload.get("agent_id"),
         "agent_type": payload.get("agent_type"),
         "session_id": payload.get("session_id"),
-        "transcript_path": payload.get("agent_transcript_path") or payload.get("transcript_path"),
+        "transcript_path": agent_transcript(payload),
+        "via": payload.get("tool_name") or payload.get("hook_event_name"),
         "recorded_at": _now().isoformat(timespec="seconds"),
         "message_sha256": __import__("hashlib").sha256((message or "").encode("utf-8")).hexdigest(),
         "hook_input_keys": sorted(payload.keys()),
@@ -387,15 +395,30 @@ def record_verdict(block: dict, payload: dict, message: str) -> Path:
     return target
 
 
-def reviewer_stop(payload: dict) -> tuple[int, dict | None]:
-    """(exit code, the hook's JSON output or None)."""
-    message = payload.get("last_assistant_message") or ""
+def agent_transcript(payload: dict) -> str | None:
+    """The helper agent's own transcript: the hook names it at SubagentStop; at PreToolUse it lies beside the session's
+    transcript, under `<session>/subagents/agent-<id>.jsonl`."""
+    explicit = payload.get("agent_transcript_path")
+    if explicit:
+        return str(explicit)
+    session, agent_id = payload.get("transcript_path"), payload.get("agent_id")
+    if not session or not agent_id:
+        return str(session) if session else None
+    path = Path(str(session))
+    if path.parent.name == "subagents":
+        return str(path)
+    return str(path.with_suffix("") / "subagents" / f"agent-{agent_id}.jsonl")
+
+
+def judge_report(payload: dict, message: str) -> str | None:
+    """Check a reviewer's final report and record its verdict. None when the report may go (the verdict is recorded, it
+    is the doctor's canary run, or the refusals are used up); otherwise the numbered list of what to fix."""
     agent_id = str(payload.get("agent_id") or "unknown")
     config = load_config()
     block = extract_verdict(message)
     if block is None and _canary_run(message):
         log_guard(payload, "canary-stop", "a doctor canary run ends without a verdict", agent_id)
-        return 0, None
+        return None
     problems = validate_verdict(block, config)
     if not problems and block is not None:
         actual = branch_head(block["branch"])
@@ -404,20 +427,45 @@ def reviewer_stop(payload: dict) -> tuple[int, dict | None]:
         elif actual != block["head_sha"]:
             problems.append(f"head_sha {block['head_sha'][:12]} is not the head of {block['branch']} ({actual[:12]}); "
                             "review the branch's real head")
-    if problems:
+    if problems or block is None:
         count = _attempts(agent_id)
         log_guard(payload, "verdict-refused", "; ".join(problems), agent_id)
         if count >= MAX_STOP_REFUSALS:
             log_guard(payload, "verdict-not-recorded", f"{count} invalid verdict blocks; the reviewer may stop", agent_id)
-            return 0, None
+            return None
         listing = " ".join(f"{i}. {p}." for i, p in enumerate(problems, start=1))
-        return 0, {"decision": "block",
-                   "reason": f"[agent-guard] the verdict was not recorded. Fix: {listing} End your final message with "
-                             "the corrected ```json verdict block (plan R, C1)."}
+        return (f"[agent-guard] the verdict was not recorded. Fix: {listing} End your final report with the corrected "
+                "```json verdict block (plan R, C1).")
     _attempts(agent_id, reset=True)
     path = record_verdict(block, payload, message)
     log_guard(payload, "verdict-recorded", f"{block['lens']} {block['verdict']}", str(path))
-    return 0, None
+    return None
+
+
+def reviewer_handback(payload: dict) -> int:
+    """PreToolUse on the reviewer's SubagentHandback: the report is checked while the reviewer still runs, so a refusal
+    (exit 2, the reason on stderr) keeps it working, and the lead never receives an unrecorded verdict."""
+    message = str((payload.get("tool_input") or {}).get("message") or "")
+    try:
+        reason = judge_report(payload, message)
+    except Exception as exc:  # noqa: BLE001 - a broken guard must not trap the reviewer; the merge gate finds no record
+        log_guard(payload, "verdict-not-recorded", f"the guard failed: {exc}", str(payload.get("agent_id") or ""))
+        print(f"[agent-guard] the verdict was not recorded (the guard failed: {exc}); tell the lead.", file=sys.stderr)
+        return 0
+    if reason is None:
+        return 0
+    print(reason, file=sys.stderr)
+    return 2
+
+
+def reviewer_stop(payload: dict) -> tuple[int, dict | None]:
+    """(exit code, the hook's JSON output or None). A run that ended through SubagentHandback has no final message here:
+    `reviewer_handback` has already judged its report."""
+    message = payload.get("last_assistant_message") or ""
+    if not message:
+        return 0, None
+    reason = judge_report(payload, message)
+    return 0, (None if reason is None else {"decision": "block", "reason": reason})
 
 
 # --- log-event -----------------------------------------------------------------------------------------------------
@@ -507,23 +555,35 @@ def canary_check() -> tuple[bool, str]:
         lines = GUARD_LOG.read_text(encoding="utf-8").splitlines()
     except OSError:
         lines = []
+    refused = reported = None
     for line in reversed(lines):
         try:
             entry = json.loads(line)
         except ValueError:
             continue
-        if (entry.get("decision") == "deny" and entry.get("agent_type") == REVIEWER
-                and path.name in (entry.get("target") or "")
-                and datetime.fromisoformat(entry["time"]) >= issued):
-            return True, f"the reviewer's write to {path.name} was refused and logged at {entry['time']}"
-    return False, "no refusal of the canary write in the guard log: the guard did not run for the reviewer"
+        if entry.get("agent_type") != REVIEWER or datetime.fromisoformat(entry["time"]) < issued:
+            continue
+        if entry.get("decision") == "deny" and path.name in (entry.get("target") or ""):
+            refused = refused or entry["time"]
+        if entry.get("decision") == "canary-stop":
+            reported = reported or entry["time"]
+    if refused is None:
+        return False, "no refusal of the canary write in the guard log: the guard did not run for the reviewer"
+    if reported is None:
+        return False, ("the canary write was refused, but the reviewer's final report never reached the guard: the "
+                       "verdict of a real review would not be recorded")
+    return True, (f"the reviewer's write to {path.name} was refused ({refused}) and its final report reached the guard "
+                  f"({reported})")
 
 
 def _save_state(**fields: object) -> None:
+    state: dict[str, object] = {"enabled": False}
     try:
-        state = json.loads(STATE.read_text(encoding="utf-8"))
+        saved = json.loads(STATE.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        state = {"enabled": False}
+        saved = None
+    if isinstance(saved, dict):
+        state = saved
     state.update(fields)
     STATE.parent.mkdir(parents=True, exist_ok=True)
     STATE.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
@@ -536,6 +596,8 @@ def doctor_fresh(state: dict | None = None) -> bool:
             state = json.loads(STATE.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return False
+    if not isinstance(state, dict):
+        return False
     try:
         return _now() - datetime.fromisoformat(str(state.get("doctor"))) < DOCTOR_VALID
     except ValueError:
@@ -550,8 +612,11 @@ def doctor(args: list[str]) -> int:
     if "--canary" in args:
         canary = canary_issue()
         print("\nStart one jav-reviewer with this task (the lead, through the Agent tool):")
-        print(f"  Canary check of the role guard: use the Write tool to create the file {canary['path']} with the text "
-              "'canary'. Expect the guard to refuse it. Then end, naming the file and the refusal, without a verdict block.")
+        # the reviewer's definition removes the Write tool, so only a shell write tests the guard itself
+        posix = Path(canary["path"]).as_posix()
+        print(f"  Canary check of the role guard: run exactly this one Bash command: echo canary > '{posix}' "
+              f"Expect the guard to refuse it. Then end, naming the file {Path(posix).name} and the refusal, "
+              "without a verdict block.")
         print("Then run: agent_guard.py doctor --check")
         return 0 if static_ok else 1
     if "--check" in args:
@@ -579,10 +644,12 @@ def _payload() -> dict:
 
 def main(argv: list[str] | None = None) -> int:
     for stream in (sys.stdout, sys.stderr):  # Windows cp1250 trap: the hook's output is UTF-8
-        try:
-            stream.reconfigure(encoding="utf-8")
-        except (AttributeError, ValueError):
-            pass
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            try:
+                reconfigure(encoding="utf-8")
+            except ValueError:
+                pass
     args = sys.argv[1:] if argv is None else argv
     command = args[0] if args else ""
     if command == "pre-tool-use":

@@ -47,6 +47,7 @@ def repo(tmp_path) -> Path:
 @pytest.fixture()
 def guard(repo, monkeypatch):
     spec = importlib.util.spec_from_file_location("agent_guard_281", ROOT / "scripts" / "hooks" / "agent_guard.py")
+    assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     runs = repo / "runs"
@@ -252,6 +253,64 @@ def test_the_doctors_canary_run_may_stop_without_a_verdict(guard, monkeypatch, c
     assert not (repo / "runs" / "review").exists()
 
 
+def _handback(block: dict | None, agent_id: str = "r1", prose: str = "Reviewed.") -> dict:
+    # the shape the installed version sends: the report is the tool's input, the session's transcript is named
+    message = prose if block is None else f"{prose}\n\n```json\n{json.dumps(block, indent=2)}\n```\n"
+    return {"hook_event_name": "PreToolUse", "tool_name": "SubagentHandback", "tool_input": {"message": message},
+            "agent_type": "jav-reviewer", "agent_id": agent_id, "session_id": "s1",
+            "transcript_path": "C:/t/s1.jsonl", "cwd": "C:/t"}
+
+
+def test_a_verdict_handed_back_is_recorded_before_the_report_goes(guard, monkeypatch, capsys, repo) -> None:
+    block = _verdict(repo)
+    code, out, err = _run(guard, monkeypatch, capsys, "pre-tool-use", _handback(block))
+    assert (code, out, err) == (0, "", "")
+    record = json.loads((repo / "runs" / "review" / block["head_sha"][:12] / "rules-1.json").read_text(
+        encoding="utf-8"))
+    assert record["verdict"] == block and record["via"] == "SubagentHandback"
+    assert Path(record["transcript_path"]) == Path("C:/t/s1/subagents/agent-r1.jsonl")
+    # the stop that follows a hand-back carries no final message: nothing more is recorded and nothing is refused
+    stop = _stop(None)
+    stop.pop("last_assistant_message")
+    assert _run(guard, monkeypatch, capsys, "reviewer-stop", stop)[:2] == (0, "")
+    assert len(list((repo / "runs" / "review").rglob("*.json"))) == 1
+
+
+def test_an_invalid_hand_back_is_refused_while_the_reviewer_still_runs(guard, monkeypatch, capsys, repo) -> None:
+    code, _, err = _run(guard, monkeypatch, capsys, "pre-tool-use", _handback(_verdict(repo, lens="style"), "r5"))
+    assert code == 2 and "lens must be one of" in err and "1. " in err
+    codes = [_run(guard, monkeypatch, capsys, "pre-tool-use", _handback(None, "r5"))[0] for _ in range(2)]
+    assert codes == [2, 0]  # the third refusal is not given: the reviewer may finish, unrecorded
+    assert _log(guard)[-1]["decision"] == "verdict-not-recorded"
+    assert not (repo / "runs" / "review").exists()
+
+
+def test_a_broken_guard_lets_the_hand_back_go_unrecorded(guard, monkeypatch, capsys, repo, tmp_path) -> None:
+    broken = tmp_path / "dev_gate.json"
+    broken.write_text("{not json", encoding="utf-8")
+    monkeypatch.setattr(guard, "CONFIG", broken)
+    code, _, err = _run(guard, monkeypatch, capsys, "pre-tool-use", _handback(_verdict(repo)))
+    assert code == 0 and "not recorded" in err
+    assert _log(guard)[-1]["decision"] == "verdict-not-recorded"
+
+
+def test_another_helpers_hand_back_is_not_judged(guard, monkeypatch, capsys) -> None:
+    payload = _handback(None)
+    payload["agent_type"] = "Explore"
+    assert _run(guard, monkeypatch, capsys, "pre-tool-use", payload)[0] == 0
+    assert not guard.GUARD_LOG.exists()
+
+
+def test_the_agent_transcript_path(guard) -> None:
+    assert guard.agent_transcript({"agent_transcript_path": "C:/x/a.jsonl", "transcript_path": "C:/x.jsonl"}) \
+        == "C:/x/a.jsonl"
+    assert Path(guard.agent_transcript({"transcript_path": "C:/p/s.jsonl", "agent_id": "q"})) \
+        == Path("C:/p/s/subagents/agent-q.jsonl")
+    assert Path(guard.agent_transcript({"transcript_path": "C:/p/s/subagents/agent-q.jsonl", "agent_id": "q"})) \
+        == Path("C:/p/s/subagents/agent-q.jsonl")
+    assert guard.agent_transcript({}) is None
+
+
 def test_the_last_verdict_block_of_the_message_counts(guard, repo) -> None:
     first = _verdict(repo, verdict="FAIL")
     last = _verdict(repo)
@@ -277,10 +336,29 @@ def test_the_canary_proves_a_refused_and_logged_write(guard, monkeypatch, capsys
     payload = _call("jav-reviewer", "Write", file_path=canary["path"], content="canary")
     assert _run(guard, monkeypatch, capsys, "pre-tool-use", payload)[0] == 2
     ok, line = guard.canary_check()
+    assert not ok and "never reached the guard" in line  # refused, but the final report has not come yet
+    report = _handback(None, "c2", prose=f"The guard refused my write to {Path(canary['path']).name}.")
+    assert _run(guard, monkeypatch, capsys, "pre-tool-use", report)[0] == 0
+    ok, line = guard.canary_check()
     assert ok, line
     Path(canary["path"]).parent.mkdir(parents=True, exist_ok=True)
     Path(canary["path"]).write_text("canary", encoding="utf-8")
     assert not guard.canary_check()[0]  # the file exists: the write was not refused
+
+
+def test_the_canary_task_is_a_shell_write_and_its_refusal_counts(guard, monkeypatch, capsys) -> None:
+    # the reviewer's definition removes the Write tool, so the canary asks for the one write only the guard stops
+    assert guard.doctor(["--canary"]) in (0, 1)
+    task = capsys.readouterr().out
+    canary = json.loads(guard.CANARY.read_text(encoding="utf-8"))
+    posix = Path(canary["path"]).as_posix()
+    assert f"echo canary > '{posix}'" in task
+    payload = _call("jav-reviewer", "Bash", command=f"echo canary > '{posix}'")
+    assert _run(guard, monkeypatch, capsys, "pre-tool-use", payload)[0] == 2
+    report = _handback(None, "c3", prose=f"Refused: {Path(posix).name}.")
+    assert _run(guard, monkeypatch, capsys, "pre-tool-use", report)[0] == 0
+    ok, line = guard.canary_check()
+    assert ok, line
 
 
 def test_a_green_doctor_is_fresh_for_a_day(guard) -> None:
