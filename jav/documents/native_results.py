@@ -73,7 +73,10 @@ def _path(relative: str) -> Path:
             or not path.parts or path.parts[0] != "native"
             or any(part in {"", ".", ".."} for part in relative.split("/"))):
         raise NativeIntegrityError("Invalid native artifact path")
-    base = store.current_path().parent.absolute()
+    # The store folder is taken in its resolved form, so a store reached through a Windows short (8.3) name or a
+    # directory link is the same folder and passes; a link below it that leads elsewhere still changes the resolved
+    # artifact path and is refused (281, D2).
+    base = store.current_path().parent.resolve()
     proposed = base.joinpath(*path.parts)
     if proposed.resolve() != proposed or not proposed.is_relative_to(base):
         raise NativeIntegrityError("Redirected native artifact path")
