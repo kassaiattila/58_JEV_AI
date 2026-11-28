@@ -41,7 +41,7 @@ def test_a_skill_s_name_is_its_folder_and_it_says_when_to_use_it(path: Path) -> 
     assert len(path.read_text(encoding="utf-8").splitlines()) <= 150  # after compaction only a skill's start remains
 
 
-SKILL_NAMED = re.compile(r"`(jav-[\w-]+)`(?: and `jav-[\w-]+`)? (?:project )?skill")
+SKILL_NAMED = re.compile(r"`(jav-[\w-]+)`(?: and `(jav-[\w-]+)`)? (?:project )?skills?\b")
 
 
 def _tracked_texts() -> dict[str, str]:
@@ -62,9 +62,14 @@ def test_every_skill_file_named_in_a_tracked_document_exists() -> None:
     assert not missing
 
 
+def test_both_names_of_a_pair_are_read() -> None:
+    found = [n for pair in SKILL_NAMED.findall("the `jav-release` and `jav-missing` skills") for n in pair if n]
+    assert found == ["jav-release", "jav-missing"]
+
+
 def test_every_skill_named_in_a_tracked_document_exists() -> None:
     texts = _tracked_texts()
-    named = {(source, n) for source, text in texts.items() for n in SKILL_NAMED.findall(text)}
+    named = {(source, n) for source, text in texts.items() for pair in SKILL_NAMED.findall(text) for n in pair if n}
     assert {s for s, _ in named} >= {"CLAUDE.md", "docs/guides/DESIGN.md"}
     assert not [(s, n) for s, n in named if not (SKILLS / n / "SKILL.md").is_file()]
     claude = {n for n in NAMED.findall(texts["CLAUDE.md"]) if not n.startswith(("jav-reviewer", "jav-implementer"))}

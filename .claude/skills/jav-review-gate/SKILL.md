@@ -26,9 +26,19 @@ git diff --stat <target>...<branch>
 ## 2. Run the required lenses
 
 Start one `jav-reviewer` per required lens (`rules`, `tests`, `failures`; `configs/dev_gate.json` `lenses.required`),
-in parallel. Each task states: lens, scope (`slice` or `stage`), target branch, reviewed branch, head SHA (40
-characters), for a slice its manifest path. Do not pass the `isolation` parameter (a deny rule refuses it); the
-reviewer reads the shared refs from the lead's folder.
+in parallel. Each task states, one per line:
+
+```text
+- lens: <lens>
+- scope: stage            (or slice, with the manifest path)
+- target: main
+- branch: <the reviewed branch>
+- head SHA: <40 characters>
+```
+
+The role guard notes the start from the `lens` and `head SHA` lines; a reviewer task without them is shown and
+logged as not noted. Do not pass the `isolation` parameter (a deny rule refuses it); the reviewer reads the shared
+refs from the lead's folder.
 
 The advisory lenses (`types`, `comments`) run when the change is large or the calibration says they pay off.
 

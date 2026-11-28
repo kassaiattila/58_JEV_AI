@@ -28,10 +28,12 @@ def _run(cmd: list[str], timeout: float = 60) -> subprocess.CompletedProcess | N
         return None
 
 
-def main_checkout(root: Path = PROJECT_ROOT, common_dir: str | None = None) -> Path:
+def main_checkout(root: Path | None = None, common_dir: str | None = None) -> Path:
     """281: the main checkout, the folder of the shared git directory (`common_dir`, asked from git when not given);
-    the checkout itself when git gives no answer. A linked worktree runs the main checkout's interpreter
-    (`scripts/hooks/run_hook.sh` finds it the same way), whether or not the internal documents are there."""
+    the checkout itself (`root`, this checkout by default) when git gives no answer. A linked worktree runs the main
+    checkout's interpreter (`scripts/hooks/run_hook.sh` finds it the same way), whether or not the internal documents
+    are there."""
+    root = PROJECT_ROOT if root is None else root
     if common_dir is None:
         r = _run(["git", "rev-parse", "--git-common-dir"], timeout=10)
         common_dir = r.stdout.strip() if r is not None and r.returncode == 0 else None

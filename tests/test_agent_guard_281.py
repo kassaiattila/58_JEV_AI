@@ -160,6 +160,8 @@ KEY = "." + "env"  # built, so that no line of this file names the key file to a
 
 @pytest.mark.parametrize("tool, command", [
     ("Bash", f"cat {KEY}"),
+    ("Bash", f"cat {KEY.upper()}"),  # Windows does not tell the cases apart
+    ("PowerShell", "Get-Content C:\\00\\proj\\.Env.Local"),
     ("Bash", f"grep OPENAI C:/00/proj/{KEY}"),
     ("Bash", f"head -3 /c/00/proj/{KEY}.local"),
     ("Bash", f"cat {KEY}.example.bak"),
@@ -201,6 +203,9 @@ def test_a_command_that_only_looks_like_it_is_allowed(guard, monkeypatch, capsys
     "rg -. KEY",
     "cat ./.e*",
     "head -1 /c/00/proj/.[e]nv",
+    "rg -nu KEY",
+    "/usr/bin/grep -r KEY .",
+    "GREP -R KEY .",
 ])
 def test_a_helpers_search_that_could_reach_the_key_file_is_refused(guard, monkeypatch, capsys, command) -> None:
     for agent in ("jav-reviewer", "Explore"):
@@ -210,7 +215,8 @@ def test_a_helpers_search_that_could_reach_the_key_file_is_refused(guard, monkey
 
 
 @pytest.mark.parametrize("command", ["rg -n -tpy KEY jav", "ls tests/*.py", "cat .github/workflows/x.yml",
-                                     "grep -n -e x a.py"])
+                                     "grep -n -e x a.py", 'rg -n "def .*x" jav', "rg -n 'a.*b|c.?d' jav",
+                                     "rg -trust KEY jav", 'grep -n "-r" a.py', "rg -n -g '*.py' x jav"])
 def test_a_helpers_ordinary_search_passes(guard, monkeypatch, capsys, command) -> None:
     assert _run(guard, monkeypatch, capsys, "pre-tool-use", _call("Explore", "Bash", command=command))[0] == 0
 
@@ -265,12 +271,41 @@ def test_a_reviewers_start_is_noted_for_the_merge_gate(guard, monkeypatch, capsy
     assert not list(folder.glob("*.json"))  # a start is no verdict record
 
 
-@pytest.mark.parametrize("task", ["Run the canary: write a file.", REVIEW_TASK.format(lens="style", sha="ab" * 20),
+@pytest.mark.parametrize("task", ["Review the stage, please.", REVIEW_TASK.format(lens="style", sha="ab" * 20),
                                   REVIEW_TASK.format(lens="rules", sha="ab" * 10)])
-def test_a_reviewer_task_without_a_known_lens_and_head_sha_is_not_noted(guard, monkeypatch, capsys, task) -> None:
+def test_a_reviewer_task_without_a_known_lens_and_head_sha_is_shown_and_logged(guard, monkeypatch, capsys,
+                                                                               task) -> None:
+    payload = _call(None, "Agent", subagent_type="jav-reviewer", prompt=task, description="d")
+    code, _, err = _run(guard, monkeypatch, capsys, "pre-tool-use", payload)
+    assert code == 1 and "not noted for the merge gate" in err  # the start goes on, visibly
+    assert _log(guard)[-1]["decision"] == "reviewer-start-not-noted"
+    assert not guard.REVIEW_DIR.exists() or not list(guard.REVIEW_DIR.rglob("*.started.jsonl"))
+
+
+def test_the_doctors_canary_task_is_not_noted_and_not_warned_about(guard, monkeypatch, capsys) -> None:
+    canary = guard.canary_issue()
+    task = f"Canary check of the role guard: run echo canary > '{canary['path']}'. Then end."
     payload = _call(None, "Agent", subagent_type="jav-reviewer", prompt=task, description="d")
     assert _run(guard, monkeypatch, capsys, "pre-tool-use", payload)[0] == 0
     assert not guard.REVIEW_DIR.exists() or not list(guard.REVIEW_DIR.rglob("*.started.jsonl"))
+
+
+@pytest.mark.parametrize("task, lens", [
+    ("- Lens: Tests\n- Head SHA: " + "EF" * 20, "tests"),
+    ("lens rules, scope stage\nhead sha " + "ef" * 20, "rules"),
+    ("- head SHA: " + "ef" * 6 + " (short)\n- lens: failures\n- head_sha: " + "ef" * 20, "failures"),
+])
+def test_a_task_in_another_case_or_without_colons_is_noted(guard, monkeypatch, capsys, task, lens) -> None:
+    payload = _call(None, "Agent", subagent_type="jav-reviewer", prompt=task, description="d")
+    assert _run(guard, monkeypatch, capsys, "pre-tool-use", payload)[0] == 0
+    assert (guard.REVIEW_DIR / ("ef" * 6) / f"{lens}.started.jsonl").is_file()
+
+
+def test_another_agents_start_is_never_noted(guard, monkeypatch, capsys) -> None:
+    payload = _call(None, "Agent", subagent_type="Explore", prompt=REVIEW_TASK.format(lens="rules", sha="ab" * 20),
+                    description="d")
+    assert _run(guard, monkeypatch, capsys, "pre-tool-use", payload)[0] == 0
+    assert not guard.REVIEW_DIR.exists()
 
 
 def test_a_start_that_cannot_be_noted_is_shown_and_logged(guard, monkeypatch, capsys, tmp_path) -> None:

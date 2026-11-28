@@ -71,6 +71,11 @@ def test_a_fresh_clones_worktree_accepts_the_main_checkouts_environment(tmp_path
     ok, msg = preflight.python_env_status({"VIRTUAL_ENV": str(main / ".venv")}, main=found)
     assert ok and "own environment" in msg
     assert devstate.main_checkout(worktree, "") == worktree  # no git answer: the checkout itself
+    # the default the preflight itself uses: git is asked from this checkout (the worktree)
+    monkeypatch.setattr(devstate, "PROJECT_ROOT", worktree)
+    assert devstate.main_checkout() == main.resolve()
+    ok, msg = preflight.python_env_status({"VIRTUAL_ENV": str(main / ".venv")})
+    assert ok and "own environment" in msg
 
 
 @pytest.mark.parametrize("green", [True, False])

@@ -680,13 +680,73 @@ def test_a_later_run_without_a_record_leaves_no_earlier_pass_standing(repo) -> N
     assert merge_gate.evaluate(repo, sha, "main", CONFIG).ok  # the run again: its record is later than its start
 
 
-def test_an_unreadable_start_line_counts_as_a_run_without_a_record(repo) -> None:
+@pytest.mark.parametrize("content, expected", [
+    (b"{not json\n", "line 1 of the failures start file"),
+    (b'{"lens": "failures"}\n', "line 1 of the failures start file"),
+    (b"\xff\xfe broken\n", "the failures start file"),
+    (None, "the failures start file"),  # a folder where the file should be: it cannot be read
+])
+def test_a_start_file_that_cannot_be_read_is_named(repo, content, expected) -> None:
     sha = _sha(repo, "stage-1")
     _pass_all(repo, sha)
     path = repo / "runs" / "review" / sha[:12] / "failures.started.jsonl"
-    path.write_text("{not json\n", encoding="utf-8")
+    if content is None:
+        path.mkdir()
+    else:
+        path.write_bytes(content)
     result = merge_gate.evaluate(repo, sha, "main", CONFIG)
-    assert not result.ok and "a later failures run" in result.problems[0]
+    assert not result.ok and len(result.problems) == 1
+    assert expected in result.problems[0] and str(path) in result.problems[0] and "cannot be read" in result.problems[0]
+    assert "a later" not in result.problems[0]  # no advice that a rerun could never follow
+
+
+@pytest.mark.parametrize("content", [b"\xff\xfe a reason saved in another code page", None])
+def test_an_override_that_cannot_be_read_is_named(repo, content) -> None:
+    sha = _sha(repo, "stage-1")
+    folder = repo / "runs" / "review" / sha[:12]
+    folder.mkdir(parents=True)
+    if content is None:
+        (folder / "override.json").mkdir()
+    else:
+        (folder / "override.json").write_bytes(content)
+    result = merge_gate.evaluate(repo, sha, "main", CONFIG)
+    assert not result.ok and "the override" in result.problems[0] and "cannot be read" in result.problems[0]
+    assert merge_gate.audit(repo, dict(CONFIG, since=_sha(repo, "main"))).active  # the audit does not crash on it
+
+
+def test_the_status_names_a_problem_that_belongs_to_no_lens(repo, monkeypatch, capsys) -> None:
+    sha = _sha(repo, "stage-1")
+    folder = repo / "runs" / "review" / sha[:12]
+    folder.mkdir(parents=True)
+    (folder / "override.json").write_text("{not json", encoding="utf-8")
+    monkeypatch.chdir(repo)
+    assert merge_gate.main(["status", "stage-1"]) == 1
+    out = capsys.readouterr().out
+    assert "FAIL: 1 problem(s)" in out and "is not a valid override" in out
+
+
+def _failing_git(fail: str, real=merge_gate.git_run):
+    def run(root, *args):
+        if fail in args:
+            return subprocess.CompletedProcess(["git", *args], 128, "", f"fatal: {fail} broke")
+        return real(root, *args)
+    return run
+
+
+@pytest.mark.parametrize("fail, expected", [("ls-tree", "cannot be looked up"), ("show", "cannot be read")])
+def test_a_git_failure_reading_the_rules_stops_the_check(repo, monkeypatch, fail, expected) -> None:
+    _commit_rules(repo, dict(CONFIG, max_runs_per_lens=1))
+    monkeypatch.setattr(merge_gate, "git_run", _failing_git(fail))
+    with pytest.raises(merge_gate.GateError, match=expected):
+        merge_gate.load_config(repo)
+
+
+def test_git_that_cannot_be_run_stops_the_check(repo, monkeypatch) -> None:
+    def no_git(*_args, **_kwargs):
+        raise FileNotFoundError("git")
+    monkeypatch.setattr(merge_gate.subprocess, "run", no_git)
+    with pytest.raises(merge_gate.GateError, match="git cannot be run"):
+        merge_gate.load_config(repo)
 
 
 @pytest.mark.parametrize("content", ["{not json", json.dumps({"schema": "jav.review-override/1", "head_sha": "0" * 40}),
