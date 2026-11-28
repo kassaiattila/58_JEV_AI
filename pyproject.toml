@@ -20,6 +20,18 @@ target-version = "py312"
 line-length = 120
 extend-exclude = ["runs", "store", "inbox", "tools", ".venv"]
 
+[tool.pyright]
+# 281 (plan R, I3): the language server behind Claude Code's code intelligence (the pyright-lsp plugin, installed per
+# machine) and `pyright` on the command line. Basic checking of the project's own Python; the environment is the
+# checkout's `.venv` (a linked worktree links the main checkout's, docs/guides/DEVELOPMENT.md 4). Not a gate: the
+# preflight does not run it.
+include = ["jav", "tests", "scripts", "smoke_test.py"]
+exclude = ["runs", "store", "inbox", "tools", ".venv", "ui", "unused", ".claude", "**/__pycache__", "**/node_modules"]
+venvPath = "."
+venv = ".venv"
+pythonVersion = "3.12"
+typeCheckingMode = "basic"
+
 [tool.ruff.lint]
 # The rule set: syntax, imports, undefined names, compound statements; 265 (code review TOOL-09): a blind
 # `except Exception` (BLE001) and a swallowed exception (S110) need a stated reason, and an unused or inert `noqa` goes

@@ -1,0 +1,51 @@
+#!/bin/sh
+# Runs a Claude Code hook script of this folder with the project's own Python (281, plan R).
+#
+# Before 281 the hooks called the bare `python` of the PATH, which on the development machine was the virtual
+# environment of a folder git no longer knew; had it been removed, every hook would have exited with an error that
+# Claude Code does not treat as a refusal, and the role guard would have stopped refusing anything, silently.
+#
+# The interpreter is looked up in this checkout's `.venv`, then in the main checkout's (a linked worktree has none of
+# its own: the main checkout is read from the `.git` file, without running git). When none is found:
+#   --guard   the role guard: exit 2 (a refusal) for a call made by a helper agent (the input names an
+#             `agent_type`), so a missing interpreter never lets a helper through; exit 1 (a warning) for the lead,
+#             so the lead can still repair the installation;
+#   otherwise exit 1, which Claude Code shows as a non-blocking hook error.
+#
+# Usage: sh "$CLAUDE_PROJECT_DIR/scripts/hooks/run_hook.sh" [--guard] <script.py> [arguments...]
+# shell builtins only: every external program costs tens of milliseconds on Windows, on every tool call
+case "$0" in
+  */*) dir=${0%/*} ;;
+  *) dir=. ;;
+esac
+root=${dir%/*/*}
+[ "$root" = "$dir" ] && root=$dir/../..
+guard=no
+if [ "$1" = "--guard" ]; then
+  guard=yes
+  shift
+fi
+script="$1"
+shift
+main="$root"
+if [ -f "$root/.git" ]; then
+  IFS= read -r gitdir < "$root/.git"
+  gitdir=${gitdir#gitdir:}
+  gitdir=${gitdir# }
+  case "$gitdir" in
+    */.git/worktrees/*) main="${gitdir%/.git/worktrees/*}" ;;
+  esac
+fi
+for py in "$root/.venv/Scripts/python.exe" "$root/.venv/bin/python" "$main/.venv/Scripts/python.exe" "$main/.venv/bin/python"; do
+  if [ -x "$py" ]; then
+    exec "$py" -X utf8 -S "$dir/$script" "$@"
+  fi
+done
+echo "[hooks] no project Python in $root/.venv or $main/.venv: the hook $script did not run" >&2
+if [ "$guard" = yes ]; then
+  input=$(cat)
+  case "$input" in
+    *'"agent_type"'*) exit 2 ;;
+  esac
+fi
+exit 1

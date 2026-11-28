@@ -1,0 +1,11 @@
+#!/bin/sh
+# 281 merge gate (plan R, C6): a guarded merge's message carries the `Review-Verdict` line of the merged commit
+# (python -m jav.devtools.merge_gate verdict-line <branch>). git runs this hook for merges with and without conflicts.
+# Ordinary commits pass at once. Description: docs/guides/DEVELOPMENT.md 1.
+[ -f "$(git rev-parse --git-path MERGE_HEAD)" ] || exit 0
+case "$0" in
+  */*) hooks=${0%/*} ;;
+  *) hooks=. ;;
+esac
+. "$hooks/hook-python.sh"
+exec "$py" -X utf8 "$hooks/../../jav/devtools/merge_gate.py" commit-msg "$1"

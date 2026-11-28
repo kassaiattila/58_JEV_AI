@@ -274,6 +274,30 @@ def test_install_hooks_sets_hooks_path(repo):
     data_guard.install_hooks(repo)
     assert data_guard.hooks_installed(repo)
     assert _git(repo, "config", "--get", "core.hooksPath").strip() == data_guard.HOOKS_DIR
+    # 281: no fast-forward merge, during which no hook (and so no merge gate) runs
+    assert _git(repo, "config", "--get", "merge.ff").strip() == "false"
+
+
+def test_an_absolute_hooks_path_to_the_checkouts_own_hooks_counts(repo, tmp_path):
+    """281: Claude Code may store the main checkout's absolute hooks folder; another folder does not count."""
+    _git(repo, "config", "core.hooksPath", str(repo / "scripts" / "githooks"))
+    assert data_guard.hooks_installed(repo)
+    _git(repo, "config", "core.hooksPath", str(tmp_path / "elsewhere" / "githooks"))
+    assert not data_guard.hooks_installed(repo)
+    _git(repo, "config", "core.hooksPath", "other/hooks")
+    assert not data_guard.hooks_installed(repo)
+
+
+def test_a_linked_worktree_counts_the_main_checkouts_absolute_hooks_path(repo):
+    """281: the shared config holds the main checkout's absolute hooks folder; a linked worktree reads the same
+    config, and there that path counts as installed too."""
+    (repo / "a.txt").write_text("a\n", encoding="utf-8")
+    _git(repo, "add", "a.txt")
+    _git(repo, "commit", "-q", "-m", "init")
+    worktree = repo / "wt"
+    _git(repo, "worktree", "add", "-q", "-b", "side", str(worktree))
+    _git(repo, "config", "core.hooksPath", str(repo / "scripts" / "githooks"))
+    assert data_guard.hooks_installed(worktree)
 
 
 def test_report_gives_only_the_matching_advice():
