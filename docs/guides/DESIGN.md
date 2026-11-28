@@ -98,3 +98,19 @@ Every text pair above reaches at least 4.5:1 contrast in both themes (the lowest
 ## 6. Checking a screen
 
 Before a changed screen is accepted: screenshots before and after in light and dark at 1366 × 768 and 1440 × 900; no sideways scrolling of the page or of a default table; no cell taller than four lines on default columns; no text below 12 px, no colour outside the tokens, no side stripe; the UI tests, the typecheck and the translation check pass.
+
+## 7. The owner's rules
+
+Decided with the owner during the redesign of 2026-10-15 and later rounds; they apply to every change under `ui/`,
+and the confirmed brief and these rules win over any skill's defaults. The steps for a changed screen are in the
+`jav-ui-proof` skill.
+
+- **One direction: a refined version of the current workspace.** Keep the structure (a light canvas with the main parts in the header — the dark side rail went on the owner's decision of 2026-10-30 —, one burgundy accent) and make it distinctive through craft: typography, number setting, consistent states, and information density in the spirit of Linear and Bloomberg terminals. Desktop and laptop only (1366–1920 px); no phone layouts.
+- **One way to build a page (the owner's decisions of 2026-10-30).** The main action at the right end of the title row; a list is the one list (search, grouping, filters, sort); a thing opens on its own page with previous and next, never below its list; a table of contents lives in the left panel (pinned, hidden, its width dragged); a case's work is on its one page, its parts left to right on its process track, a sub-case's and a batch's work under their step. DESIGN §4 names the parts.
+- **Colour.** Every colour is a token in `ui/src/styles.css`, defined for light and dark. Burgundy marks the primary action and the brand, nothing else. Errors use their own red; error, warning, to-do, done and running each look different and never share the action colour. Every button that starts a run (trial, live, rerun) shows the run's cost cap, because a trial spends from the same budget as a live run; the live run, whose result can be released, carries more weight than the trial. Not every link is burgundy and underlined.
+- **Type.** At most six font sizes, none below 12 px, from one ratio-based scale; hierarchy comes from weight and colour as much as from size. Amounts, dates and counts use tabular figures. The typeface is IBM Plex Sans for text and IBM Plex Mono for codes (owner's choice of 2026-10-15 from rendered samples), self-hosted; monospace is not used for amounts.
+- **Space and shape.** One spacing scale on a 4 px base; at most four corner radii; one depth strategy (borders or shadows, not both ad hoc).
+- **Banned.** Inter, Roboto, Arial/Helvetica, Open Sans, Poppins, Montserrat, Space Grotesk and system-font defaults; purple or blue gradients and any decorative gradient; glassmorphism and backdrop blur; side-tab accent borders (a coloured left stripe or inset shadow marking the selected or current item); gradient text; glows and blobs; emoji as icons; cards nested in cards; uppercase micro-labels; monospace for labels; scroll-reveal or ambient motion; remote images, CDN fonts and CDN scripts.
+- **Dependencies.** React and plain CSS stay. A small headless library or icon set only with the owner's approval, self-hosted.
+- **Skills.** The design engine for this repository is `interface-design`; audits use `web-design-guidelines` (pinned rule list) and `interface-design:design-review`. Do not use `frontend-design`, the Taste skills or UI/UX Pro Max here. No image generation, and no screenshot of real documents leaves the machine.
+- **Proof.** Every changed screen gets before/after screenshots in light and dark at 1366×768 and 1440×900 (kept in the git-ignored `.playwright-mcp/`), and the UI tests stay green.

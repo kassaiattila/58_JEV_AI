@@ -1,0 +1,46 @@
+---
+name: jav-release
+description: A release of 58_JAV_AI (CLAUDE.md §2.3 and §2.7, DEVELOPMENT §1). Use it when a merged state is to become a vX.Y.Z version - the checks, the version bump, the merge and the tag, the backup and the restart, and what may be pushed.
+---
+
+# Release
+
+Sources: `CLAUDE.md` §2.3 and §2.7; `docs/guides/DEVELOPMENT.md` §1 (branches and tags, release version, remote) and §3
+(before/after); the `jav-review-gate` skill. This skill names the steps; the rules live there.
+
+## Before
+
+- Under the autopilot a release **without** a visible change may go ahead. A release **with** one, any paid call, or
+  anything that contradicts `docs/DECISIONS.md` is a stop for the owner.
+- A clean working tree on the stage branch; the full test run green (`python -m jav.cli test-worktree`, or the full
+  `preflight`); the before/after comparison where the stage changed the processing (DEVELOPMENT §3).
+
+## 1. The release commit (on the stage branch)
+
+- Bump the single version source, `pyproject.toml` `version`, and with it `ui/package.json`, `ui/package-lock.json`
+  and the README's current-stable-version line (`tests/test_version_071.py` checks them).
+- A short public entry in `CHANGELOG.md`; the release notes are an internal report under `docs/reports/`.
+- `preflight --skip-pytest` and the affected tests, then commit.
+
+## 2. Review and merge
+
+- The merge gate through the `jav-review-gate` skill: every required lens PASS on the head, then, in the main
+  checkout, `git merge --no-ff -F <message file> <branch>` with the `Review-Verdict` line.
+- Tag only after the merge commit exists: `git tag -a vX.Y.Z -m "..."` on that commit.
+
+## 3. Back up and restart
+
+- `python -m jav.cli backup --with-docs` before the restart.
+- `.\scripts\dev.ps1 stop`, then `start`: the service and the worker freeze their code and configs at start-up, so
+  new code takes effect only after a restart. Check `/api/health`: the version, the commit and `config_drift`.
+
+## 4. Push (only what §2.3 allows)
+
+- `git push origin main` and `git push origin vX.Y.Z`, each by name. Never `--all`, `--tags` or `--mirror`; never a
+  local archive branch, an older stage branch or an old tag.
+- The `pre-push` hook checks the refs (the data guard, and the merge gate's audit of `main`). A refusal is fixed,
+  never bypassed: `--no-verify` is forbidden.
+
+## After
+
+- The handoff (the `jav-stage-close` skill) names the version, the merge commit and the tag.

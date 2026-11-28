@@ -21,4 +21,20 @@ Read [CLAUDE.md](CLAUDE.md) for the shared project rules, architecture, commands
 - Use the clarification tool available in the current host instead of assuming `AskUserQuestion` exists. Update persistent memory only when the owner explicitly requests it; the local decisions log and handoff remain the project record.
 - Git data-guard hooks are independent of assistant hooks and remain mandatory. Do not bypass them with `--no-verify`.
 
+## Procedures (project skills)
+
+Codex does not load the Claude Code skills; when a procedure applies, read its skill file:
+
+| procedure | read |
+|---|---|
+| the start of a session | `.claude/skills/jav-session-start/SKILL.md` |
+| a stage or a session closes | `.claude/skills/jav-stage-close/SKILL.md` |
+| a merge into `main` | `.claude/skills/jav-review-gate/SKILL.md` |
+| a release | `.claude/skills/jav-release/SKILL.md` |
+| a paid measurement or call | `.claude/skills/jav-paid-measurement/SKILL.md` |
+| a change under `ui/` | `.claude/skills/jav-ui-proof/SKILL.md` |
+
+A merge into `main` needs the verdicts that the Claude Code role guard records from its read-only reviewer. Codex
+cannot produce them, so a Codex session leaves that merge to a Claude Code session or to an owner's override.
+
 Shared development and documentation rules: [DEVELOPMENT.md](docs/guides/DEVELOPMENT.md) and [DOCUMENTATION.md](docs/guides/DOCUMENTATION.md).

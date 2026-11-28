@@ -125,6 +125,15 @@ def test_the_session_start_names_the_session_for_its_own_commands(guard, tmp_pat
     assert env_file.read_text(encoding="utf-8").count("\n") == 1
 
 
+def test_the_session_start_names_its_skill(guard, tmp_path, monkeypatch, capsys) -> None:
+    # 281 (plan R, R4): the session start's procedure is a project skill; the hook names it, so starting it does not
+    # rest on Claude Code recognising the task by itself
+    monkeypatch.setenv("CLAUDE_ENV_FILE", str(tmp_path / "session.env"))
+    out = _main(guard, monkeypatch, capsys, "session-start", "--host", "claude", payload={"session_id": "s-skill"})
+    assert "the jav-session-start skill" in out
+    assert (ROOT / ".claude" / "skills" / "jav-session-start" / "SKILL.md").is_file()
+
+
 def test_a_linked_worktree_reads_the_internal_documents_from_the_main_checkout(tmp_path, guard) -> None:
     main, worktree = tmp_path / "main", tmp_path / "main_worktrees" / "par"
     (main / ".git").mkdir(parents=True)
