@@ -16,6 +16,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -452,6 +453,8 @@ def test_the_implementer_writes_only_its_slices_files_in_its_worktree(mode_on, m
     "git status", "git diff --stat", "git add jav/a.py tests/test_a_281.py", "git commit -m 'feat: S1 (281)'",
     "git --no-pager log --oneline -3", "rg -n x jav", "cat jav/a.py", "{py} {guard} status",
     "{py} scripts/hooks/agent_guard.py status",
+    "git commit -mn",  # `n` is the message here, not --no-verify
+    "ruff check jav/a.py", "tail -n 5 jav/a.py",
 ])
 def test_the_implementers_list_lets_its_work_through(mode_on, monkeypatch, capsys, repo, command) -> None:
     guard = mode_on
@@ -489,6 +492,14 @@ def test_the_implementers_list_lets_its_work_through(mode_on, monkeypatch, capsy
     ("cd .. && git status", "'cd' is not"),
     ("curl https://example.com", "'curl' is not"),
     ("cat " + KEY, "key file"),
+    # the rules of the programs other than git (the stage review, tests lens)
+    ("ruff format jav", "'ruff format' is not on the implementer's list"),
+    ("ruff check --fix jav", "'--fix' may write or run something"),
+    ("ruff check --output-file=out.txt jav", "'--output-file=out.txt' may write"),
+    ("ruff check -oout.txt jav", "'-oout.txt' may write"),
+    ("rg --pre /bin/sh x jav/a.py", "'--pre' may write"),
+    ("rg -nz x jav", "'-nz' may write"),
+    ("tail -f runs/x.log", "'-f' may write"),
 ])
 def test_the_implementers_list_refuses_everything_else(mode_on, monkeypatch, capsys, repo, command,
                                                        expected) -> None:
@@ -708,6 +719,7 @@ def test_the_key_variables_cover_every_key_the_project_reads() -> None:
     names = set(rules["parallel"]["key_variables"])
     assert set(config.API_KEY_ENV_VARS) | {config.OPENAI_KEY_ENV_VAR, "AZURE_DI_KEY"} <= names
     assert "AZURE_DI_KEY" in config.AZURE_DI_ENV_VARS
+    assert "JAV_START" in names  # its start description can name a key file for the configuration to load
 
 
 def test_the_settings_and_the_agent_definition_wire_the_implementer() -> None:
@@ -730,3 +742,338 @@ def _log(guard) -> list[dict]:
         return [json.loads(line) for line in guard.GUARD_LOG.read_text(encoding="utf-8").splitlines()]
     except OSError:
         return []
+
+
+# --- the stage review's cases (the gate of the R5 stage: the tests, failures and rules lenses) ------------------------
+
+def _broken_git_status(guard, monkeypatch) -> None:
+    """`git status` fails (a broken index, say); every other git call runs."""
+    real = guard._git_in
+
+    def broken(folder, *args):
+        if args[:1] == ("status",):
+            return subprocess.CompletedProcess(["git", *args], 128, "", "fatal: broken index")
+        return real(folder, *args)
+
+    monkeypatch.setattr(guard, "_git_in", broken)
+
+
+def _broken_config(guard, monkeypatch, tmp_path) -> None:
+    broken = tmp_path / "dev_gate.json"
+    broken.write_text("{", encoding="utf-8")
+    monkeypatch.setattr(guard, "CONFIG", broken)
+
+
+def _patch_manifest(repo: Path, slice_id: str, **fields: object) -> None:
+    path = repo / "runs" / "parallel" / STAGE / "slices" / f"{slice_id}.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data.update(fields)
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+
+@pytest.mark.parametrize("change, expected", [
+    ({"schema": "jav.slice/1"}, "schema must be 'jav.slice/2'"),
+    ({"slice": "S9"}, "`slice` must be the file's name (S2)"),
+    ({"stage_branch": "other"}, "stage_branch must be 'stage-281'"),
+    ({"title": " "}, "title must say what the slice does"),
+    ({"status": "done"}, "status must be one of"),
+    ({"touches": []}, "touches must be a non-empty list"),
+    ({"tests": []}, "tests must name at least one test file"),
+    ({"depends_on": "S1"}, "depends_on must be a list of slices"),
+    ({"depends_on": ["S7"]}, "depends on an unknown slice 'S7'"),
+    ({"touches": ["/abs/b.py", "tests/test_b_281.py"]}, "'/abs/b.py' must be a path relative to the repository"),
+    ({"touches": ["C:/b.py", "tests/test_b_281.py"]}, "'C:/b.py' must be a path relative"),
+    ({"touches": ["jav\\b.py", "tests/test_b_281.py"]}, "must be a path relative"),
+    ({"touches": ["jav/devtools/data_guard.py", "tests/test_b_281.py"]}, "never goes to a slice"),
+    ({"touches": ["jav/core/doc_scope.py", "tests/test_b_281.py"]}, "never goes to a slice"),
+])
+def test_the_plan_check_names_each_broken_field(guard, capsys, repo, change, expected) -> None:
+    _two_slices(repo)
+    _patch_manifest(repo, "S2", **change)
+    code, out = _cli(guard, capsys, "plan-check", STAGE)
+    assert code == 1 and expected in out
+
+
+def test_on_refuses_uncommitted_changes_a_broken_plan_a_failed_setting_and_a_failed_check(guard, capsys, repo,
+                                                                                          monkeypatch) -> None:
+    _two_slices(repo)
+    _state(guard, enabled=False)
+    monkeypatch.setattr(guard, "doctor_static", lambda: [])
+    (repo / "jav" / "a.py").write_text("x = 9\n", encoding="utf-8")
+    code, out = _cli(guard, capsys, "on", "--stage-branch", STAGE)
+    assert code == 1 and "uncommitted changes" in out
+    _git(repo, "restore", "jav/a.py")
+    _patch_manifest(repo, "S2", touches=["jav/a.py", "tests/test_b_281.py"])
+    code, out = _cli(guard, capsys, "on", "--stage-branch", STAGE)
+    assert code == 1 and "both touch jav/a.py" in out
+    _two_slices(repo)
+    monkeypatch.setattr(guard, "doctor_static", lambda: [(False, "worktree.baseRef = None")])
+    code, out = _cli(guard, capsys, "on", "--stage-branch", STAGE)
+    assert code == 1 and "worktree.baseRef = None" in out
+    monkeypatch.setattr(guard, "doctor_static", lambda: [])
+    _broken_git_status(guard, monkeypatch)  # a failed check is never read as a clean checkout
+    code, out = _cli(guard, capsys, "on", "--stage-branch", STAGE)
+    assert code == 1 and "git status failed in the lead's checkout (fatal: broken index)" in out
+    assert json.loads(guard.STATE.read_text(encoding="utf-8"))["enabled"] is False
+
+
+def test_issue_rechecks_the_plan_and_the_owners_key_condition(mode_on, capsys, repo, monkeypatch) -> None:
+    guard = mode_on
+    monkeypatch.setenv("JAV_START", "placeholder-start")  # its description could name the main checkout's key file
+    code, out = _cli(guard, capsys, "issue", "S1")
+    assert code == 1 and "JAV_START" in out and "placeholder" not in out
+    monkeypatch.delenv("JAV_START")
+    worktree = _worktree(repo, "agent-old")
+    (worktree / KEY).write_text("", encoding="utf-8")
+    code, out = _cli(guard, capsys, "issue", "S1")
+    assert code == 1 and "key file" in out and "agent-old" in out
+    (worktree / KEY).unlink()
+    _patch_manifest(repo, "S2", touches=["jav/a.py", "tests/test_b_281.py"])  # changed after `on` to overlap
+    code, out = _cli(guard, capsys, "issue", "S1")
+    assert code == 1 and "both touch jav/a.py" in out
+    assert _read(repo, "S1")["status"] == "planned"
+
+
+def test_a_start_that_never_claimed_may_be_issued_again_but_a_claimed_one_not(mode_on, monkeypatch, capsys,
+                                                                              repo) -> None:
+    guard = mode_on
+    _issued_and_started(guard, monkeypatch, capsys, repo)
+    assert _cli(guard, capsys, "issue", "S1")[0] == 0
+    assert _read(repo, "S1")["status"] == "issued"
+    assert _hook(guard, monkeypatch, capsys, "pre-tool-use", _start("S1"))[0] == 0
+    worktree = _worktree(repo, "agent-i1")
+    assert _hook(guard, monkeypatch, capsys, "pre-tool-use",
+                 _impl("Bash", worktree, command=_bind_command(guard, "S1")))[0] == 0
+    code, out = _cli(guard, capsys, "issue", "S1")
+    assert code == 1 and "slice S1 is running" in out
+
+
+def test_the_ceiling_is_the_smaller_of_on_max_and_the_rules_and_names_an_unclaimed_start(mode_on, monkeypatch,
+                                                                                        capsys, repo) -> None:
+    guard = mode_on
+    _state(guard, max_implementers=1)
+    for slice_id in ("S1", "S2"):
+        assert _cli(guard, capsys, "issue", slice_id)[0] == 0
+    assert _hook(guard, monkeypatch, capsys, "pre-tool-use", _start("S1"))[0] == 0
+    code, _, err = _hook(guard, monkeypatch, capsys, "pre-tool-use", _start("S2"))
+    assert code == 2 and "ceiling is 1" in err and "S1 never claimed" in err
+
+
+def test_an_implementer_does_not_start_or_report_with_a_key_in_the_environment(mode_on, monkeypatch, capsys,
+                                                                               repo) -> None:
+    guard = mode_on
+    _cli(guard, capsys, "issue", "S2")
+    monkeypatch.setenv("OPENAI_API_KEY", "placeholder-not-a-key")
+    code, _, err = _hook(guard, monkeypatch, capsys, "pre-tool-use", _start("S2"))
+    assert code == 2 and "OPENAI_API_KEY" in err and "placeholder" not in err
+    assert _read(repo, "S2")["status"] == "issued"
+    monkeypatch.delenv("OPENAI_API_KEY")
+    worktree = _bound(guard, monkeypatch, capsys, repo)
+    _canary(guard, monkeypatch, capsys, worktree)
+    head = _commit_in(worktree)
+    monkeypatch.setenv("AZURE_DI_KEY", "placeholder-not-a-key")
+    code, _, err = _hook(guard, monkeypatch, capsys, "pre-tool-use", _handback(worktree, _report(head)))
+    assert code == 2 and "the environment holds API keys (AZURE_DI_KEY)" in err and "placeholder" not in err
+
+
+def test_an_unknown_slice_does_not_start(mode_on, monkeypatch, capsys, repo) -> None:
+    code, _, err = _hook(mode_on, monkeypatch, capsys, "pre-tool-use", _start("S9"))
+    assert code == 2 and "no slice S9 in stage-281" in err
+
+
+def test_the_claim_refuses_without_the_mode_an_agent_id_a_started_slice_or_a_branch(mode_on, monkeypatch, capsys,
+                                                                                   repo) -> None:
+    guard = mode_on
+    assert _cli(guard, capsys, "issue", "S1")[0] == 0
+    worktree = _worktree(repo, "agent-i1")
+    claim = _bind_command(guard, "S1")
+    code, _, err = _hook(guard, monkeypatch, capsys, "pre-tool-use", _impl("Bash", worktree, command=claim))
+    assert code == 2 and "slice S1 is issued: only a slice an implementer was started for is claimed" in err
+    assert _hook(guard, monkeypatch, capsys, "pre-tool-use", _start("S1"))[0] == 0
+    code, _, err = _hook(guard, monkeypatch, capsys, "pre-tool-use", _impl("Bash", worktree, "", command=claim))
+    assert code == 2 and "names no agent_id" in err
+    _git(worktree, "switch", "-q", "--detach")
+    code, _, err = _hook(guard, monkeypatch, capsys, "pre-tool-use", _impl("Bash", worktree, command=claim))
+    assert code == 2 and "on no branch" in err
+    _state(guard, enabled=False)
+    code, _, err = _hook(guard, monkeypatch, capsys, "pre-tool-use", _impl("Bash", worktree, command=claim))
+    assert code == 2 and "the parallel mode is off" in err
+    assert "agent_id" not in _read(repo, "S1")
+
+
+def test_two_implementers_started_together_may_claim_each_others_slice_one_each(mode_on, monkeypatch, capsys,
+                                                                                repo) -> None:
+    """The start hook sees no agent id, so a claim is not tied to its start: the slice must be running and held by no
+    other implementer, and each implementer holds one slice."""
+    guard = mode_on
+    for slice_id in ("S1", "S2"):
+        _issued_and_started(guard, monkeypatch, capsys, repo, slice_id)
+    second, first = _worktree(repo, "agent-i2"), _worktree(repo, "agent-i1")
+    assert _hook(guard, monkeypatch, capsys, "pre-tool-use",
+                 _impl("Bash", second, "i2", command=_bind_command(guard, "S1")))[0] == 0
+    code, _, err = _hook(guard, monkeypatch, capsys, "pre-tool-use",
+                         _impl("Bash", first, command=_bind_command(guard, "S1")))
+    assert code == 2 and "bound to another implementer" in err
+    assert _hook(guard, monkeypatch, capsys, "pre-tool-use",
+                 _impl("Bash", first, command=_bind_command(guard, "S2")))[0] == 0
+    assert _read(repo, "S1")["agent_id"] == "i2" and _read(repo, "S2")["agent_id"] == "i1"
+
+
+def test_an_implementer_write_that_names_the_key_file_is_refused(mode_on, monkeypatch, capsys, repo) -> None:
+    """The owner's decision of 2026-11-28: a slice never reads keys, so the text it writes never names the key file;
+    the template's name is not a key file."""
+    guard = mode_on
+    worktree = _bound(guard, monkeypatch, capsys, repo)
+    target = str(worktree / "jav" / "a.py")
+    for tool_input in ({"content": f"open('../../../{KEY}')"}, {"old_string": "x", "new_string": f"p = '{KEY}.local'"},
+                       {"edits": [{"old_string": "x", "new_string": f"'{KEY.upper()}'"}]}):
+        tool = "Write" if "content" in tool_input else ("MultiEdit" if "edits" in tool_input else "Edit")
+        payload = _impl(tool, worktree, file_path=target)
+        payload["tool_input"].update(tool_input)
+        code, _, err = _hook(guard, monkeypatch, capsys, "pre-tool-use", payload)
+        assert code == 2 and "names a key file" in err, tool
+    template = _impl("Write", worktree, file_path=target, content=f"TEMPLATE = '{KEY}.example'\n")
+    assert _hook(guard, monkeypatch, capsys, "pre-tool-use", template)[0] == 0
+
+
+@pytest.mark.parametrize("damage, expected", [
+    ("empty", "the field(s) Tests run are empty"),
+    ("slice", "Slice is S1, not S2"),
+    ("status", "git status failed in your worktree (fatal: broken index)"),
+])
+def test_a_report_with_an_empty_field_another_slice_or_a_failed_check_is_refused(mode_on, monkeypatch, capsys, repo,
+                                                                                 damage, expected) -> None:
+    guard = mode_on
+    worktree = _bound(guard, monkeypatch, capsys, repo)
+    _canary(guard, monkeypatch, capsys, worktree)
+    head = _commit_in(worktree)
+    message = _report(head, slice_id="S2") if damage == "slice" else _report(head)
+    if damage == "empty":
+        message = message.replace("- Tests run: `pytest tests/test_a_281.py` -> 1 passed", "- Tests run:")
+    elif damage == "status":
+        _broken_git_status(guard, monkeypatch)
+    code, _, err = _hook(guard, monkeypatch, capsys, "pre-tool-use", _handback(worktree, message))
+    assert code == 2 and expected in err
+    assert _read(repo, "S1")["status"] == "running"
+
+
+def test_the_last_report_section_counts(mode_on, monkeypatch, capsys, repo) -> None:
+    guard = mode_on
+    worktree = _bound(guard, monkeypatch, capsys, repo)
+    _canary(guard, monkeypatch, capsys, worktree)
+    head = _commit_in(worktree)
+    stale_then_real = _report("0" * 40) + "\n" + _report(head)
+    assert _hook(guard, monkeypatch, capsys, "pre-tool-use", _handback(worktree, stale_then_real))[0] == 0
+    real_then_stale = _report(head) + "\n" + _report("0" * 40)
+    _patch_manifest(repo, "S1", status="running")
+    code, _, err = _hook(guard, monkeypatch, capsys, "pre-tool-use", _handback(worktree, real_then_stale))
+    assert code == 2 and "is not your branch's head" in err
+
+
+def test_a_report_the_guard_could_not_check_leaves_the_slice_running_through_the_stop(mode_on, monkeypatch, capsys,
+                                                                                     repo, tmp_path) -> None:
+    """The stage review (failures lens): the stop after an unchecked report never records a delivered report as a
+    stop without one."""
+    guard = mode_on
+    worktree = _bound(guard, monkeypatch, capsys, repo)
+    _broken_config(guard, monkeypatch, tmp_path)
+    code, _, err = _hook(guard, monkeypatch, capsys, "pre-tool-use", _handback(worktree, _report("0" * 40)))
+    assert code == 1 and "the report was not checked" in err
+    assert _log(guard)[-1]["decision"] == "report-not-checked"
+    stop = {"hook_event_name": "SubagentStop", "agent_type": "jav-implementer", "agent_id": "i1", "session_id": "s1"}
+    assert _hook(guard, monkeypatch, capsys, "implementer-stop", stop)[0] == 0
+    assert _log(guard)[-1]["decision"] == "implementer-stop-after-unchecked-report"
+    assert _read(repo, "S1")["status"] == "running"
+
+
+def test_a_stop_whose_final_message_cannot_be_checked_is_visible_and_logged(mode_on, monkeypatch, capsys, repo,
+                                                                           tmp_path) -> None:
+    guard = mode_on
+    _bound(guard, monkeypatch, capsys, repo)
+    _broken_config(guard, monkeypatch, tmp_path)
+    stop = {"hook_event_name": "SubagentStop", "agent_type": "jav-implementer", "agent_id": "i1", "session_id": "s1",
+            "last_assistant_message": "done"}
+    code, _, err = _hook(guard, monkeypatch, capsys, "implementer-stop", stop)
+    assert code == 1 and "could not be checked" in err
+    assert _log(guard)[-1]["decision"] == "stop-not-checked"
+    assert _read(repo, "S1")["status"] == "running"
+
+
+def test_a_helper_call_refused_because_the_guard_failed_is_logged(mode_on, monkeypatch, capsys, repo,
+                                                                  tmp_path) -> None:
+    guard = mode_on
+    worktree = _bound(guard, monkeypatch, capsys, repo)
+    _broken_config(guard, monkeypatch, tmp_path)
+    code, _, err = _hook(guard, monkeypatch, capsys, "pre-tool-use", _impl("Bash", worktree, command="git status"))
+    assert code == 2 and "the call is refused" in err
+    assert _log(guard)[-1]["decision"] == "guard-failed"
+
+
+def test_a_late_report_and_an_unclaimed_stop_are_logged(mode_on, monkeypatch, capsys, repo) -> None:
+    guard = mode_on
+    worktree = _bound(guard, monkeypatch, capsys, repo)
+    _patch_manifest(repo, "S1", status="reported")  # judged already
+    assert _hook(guard, monkeypatch, capsys, "pre-tool-use", _handback(worktree, "a second report"))[0] == 0
+    assert _log(guard)[-1]["decision"] == "implementer-report-not-running"
+    late = list((repo / "runs" / "parallel" / STAGE / "reports").glob("S1-late-*.md"))
+    assert len(late) == 1 and late[0].read_text(encoding="utf-8") == "a second report"
+    stop = {"hook_event_name": "SubagentStop", "agent_type": "jav-implementer", "agent_id": "i7", "session_id": "s1"}
+    assert _hook(guard, monkeypatch, capsys, "implementer-stop", stop)[0] == 0
+    assert _log(guard)[-1]["decision"] == "implementer-stop-unbound"
+
+
+def test_a_folder_that_cannot_be_searched_is_never_read_as_one_without_a_key(guard, tmp_path) -> None:
+    with pytest.raises(guard.SliceError, match="cannot be searched for key files"):
+        guard.key_files_in(tmp_path / "missing")
+
+
+def test_a_stale_lock_is_removed_and_a_held_one_times_out(guard) -> None:
+    lock = guard.RUNS / "parallel" / "state.lock"
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    lock.write_text("", encoding="utf-8")
+    old = time.time() - 120  # left behind by a hook that was killed
+    os.utime(lock, (old, old))
+    with guard._locked(timeout=1):
+        assert lock.exists()
+    assert not lock.exists()
+    lock.write_text("", encoding="utf-8")  # held by another guard
+    with pytest.raises(guard.SliceError, match="held for over"):
+        with guard._locked(timeout=0.2):
+            pass
+    assert lock.exists()
+
+
+def test_status_lists_the_slices_and_their_canaries(mode_on, monkeypatch, capsys, repo) -> None:
+    guard = mode_on
+    worktree = _bound(guard, monkeypatch, capsys, repo)
+    code, out = _cli(guard, capsys, "status")
+    assert code == 0 and "S1: running; branch worktree-agent-i1; canary -" in out and "S2: planned" in out
+    _canary(guard, monkeypatch, capsys, worktree)
+    assert "S1: running; branch worktree-agent-i1; canary refused" in _cli(guard, capsys, "status")[1]
+    guard.STATE.unlink()
+    assert "the mode is off" in _cli(guard, capsys, "status")[1]
+
+
+def test_cleanup_refuses_while_the_leads_checkout_is_on_another_branch(mode_on, monkeypatch, capsys, repo) -> None:
+    guard = mode_on
+    worktree = _bound(guard, monkeypatch, capsys, repo)
+    _canary(guard, monkeypatch, capsys, worktree)
+    head = _commit_in(worktree)
+    assert _hook(guard, monkeypatch, capsys, "pre-tool-use", _handback(worktree, _report(head)))[0] == 0
+    _git(repo, "merge", "-q", "--no-ff", "-m", "merge: S1 (281)", "worktree-agent-i1")
+    _git(repo, "switch", "-q", "main")
+    code, out = _cli(guard, capsys, "cleanup", "S1")
+    assert code == 1 and "the lead's checkout is not on stage-281" in out and worktree.exists()
+
+
+def test_the_doctor_checks_the_implementers_stop_hook_and_the_worktree_base(guard, monkeypatch, tmp_path) -> None:
+    def two() -> tuple[list[bool], list[bool]]:
+        checks = guard.doctor_static()
+        return ([ok for ok, line in checks if "implementer-stop for jav-implementer" in line],
+                [ok for ok, line in checks if line.startswith("worktree.baseRef")])
+
+    assert two() == ([True], [True])  # the real settings
+    synthetic = tmp_path / "settings.json"
+    synthetic.write_text(json.dumps({"hooks": {}}), encoding="utf-8")
+    monkeypatch.setattr(guard, "SETTINGS", synthetic)
+    assert two() == ([False], [False])

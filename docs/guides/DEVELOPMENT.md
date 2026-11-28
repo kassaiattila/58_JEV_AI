@@ -156,12 +156,16 @@ to `jav-implementer` helper agents (`.claude/agents/jav-implementer.md`) that bu
 - **The lead merges.** Each slice is reviewed through the gate with scope `slice` and merged into the stage branch;
   while the mode is on, the gate also refuses a slice whose changes leave its `touches` (§1). `cleanup` removes a
   merged slice's worktree and branch, never an unmerged one. Only the lead writes the documents, the changelog and the
-  internal documents, and merges the stage into `main`.
+  internal documents, and merges the stage into `main`. A slice's documents, changelog lines and config
+  acceptances follow in the lead's own commit right after the slice's merge, before the stage merges into `main`.
 
 **The owner's condition (2026-11-28):** the key file guard stops a mistake, not a determined attempt. So no
-implementer's worktree holds a key file, and no API key is in the environment it inherits; the guard checks both at
-`on`, at `issue`, when the implementer binds and when it reports. With the command list and the merge gate these are
-the real limits; a program written to get around a command list is not caught by the list alone.
+implementer's worktree holds a key file, and no API key is in the environment it inherits (`JAV_START` counts, as
+its start description can name a key file); the guard checks both at `on`, at `issue`, when an implementer starts,
+when it claims its slice and when it reports, and refuses an implementer's write whose text names the key file.
+What remains, said plainly (the owner's decision of the same day): the worktrees lie inside the main checkout, where
+its key file stays, so test code written on purpose to read it could. The limits are the environment without keys,
+the command list, and the look the lead and the three reviewers take at every slice before it merges.
 
 To switch the pilot off for good: `agent_guard.py off`, then remove the implementer's definition and
 `worktree.baseRef`, and this section with the CLAUDE.md §2.7 exception.

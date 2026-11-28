@@ -26,8 +26,10 @@ Subcommands (the hooks are registered in `.claude/settings.json`, through `scrip
   `status`, `issue <slice>`, `cleanup <slice>`; the implementer's `claim <slice>` (its first command; the hook binds it,
   the command prints the slice) and `status`. Slice manifests: `runs/parallel/<stage branch>/slices/<slice>.json` of
   the main checkout (contract C2); the state: `.claude/parallel/state.json` of the lead's checkout (contract C9). The
-  owner's condition (DECISIONS 281): no key file in an implementer's worktree and no API key in the environment,
-  checked at `on`, at `issue`, at the implementer's start and at its report.
+  owner's condition (DECISIONS 281): no key file in an implementer's worktree and no API key in the environment
+  (`JAV_START` included), checked at `on`, at `issue`, at the implementer's start, at its claim and at its report;
+  and no implementer write whose text names the key file. The main checkout's own key file stays where it is: a
+  program written on purpose could read it, which the lead's and the reviewers' look at every slice covers.
 - The reviewer's final report: a helper agent ends its run with the SubagentHandback tool, whose `message` is the
   report. The guard reads the verdict block at its end (schema `jav.review/2`) on that call, checks it, and records it
   under `runs/review/<sha12>/<lens>-<n>.json` (and `.md`) of the main checkout. An invalid block refuses the call with
@@ -419,6 +421,7 @@ def pre_tool_use(payload: dict) -> int:
             unnoted = note_reviewer_start(payload, config) is None and not _canary_run(prompt)
     except Exception as exc:  # noqa: BLE001 - an unreadable config or input must not let a helper through
         if payload.get("agent_type"):
+            log_guard(payload, "guard-failed", f"the guard failed: {exc}; the helper's call is refused", subagent)
             print(f"[agent-guard] the guard failed ({exc}); the call is refused. Report this to the lead.", file=sys.stderr)
             return 2
         if subagent == IMPLEMENTER:  # an implementer starts only through a guard that checked its slice
@@ -465,10 +468,7 @@ def extract_verdict(message: str) -> dict | None:
 
 
 def _git(*args: str):
-    import subprocess
-
-    return subprocess.run(["git", "-C", str(MAIN), *args], capture_output=True, text=True, encoding="utf-8",
-                          errors="replace")
+    return _git_in(MAIN, *args)
 
 
 def branch_head(branch: str) -> str | None:
@@ -682,8 +682,8 @@ def _locked(timeout: float = 15.0) -> Generator[None]:
                 if time.time() - path.stat().st_mtime > 60:  # left behind by a hook that was killed
                     path.unlink(missing_ok=True)
                     continue
-            except OSError:
-                pass
+            except FileNotFoundError:  # released between the two calls: try again at once
+                continue
             if time.monotonic() > deadline:
                 raise SliceError(f"the lock {path} is held for over {timeout:.0f} s; if no guard runs, delete it") from None
             time.sleep(0.05)
@@ -879,17 +879,28 @@ def plan_problems(stage: str, config: dict) -> list[str]:
 # --- the owner's condition: no key in an implementer's reach ---------------------------------------------------------
 
 def is_key_file_name(name: str) -> bool:
-    low = name.lower()
-    return low == ".env" or (low.startswith(".env.") and low != ".env.example")
+    """The key file's own rule (`_KEY_FILE`: `.env` or `.env.<name>`, not the `.env.example` template)."""
+    return _KEY_FILE.fullmatch(name) is not None
 
 
 def key_files_in(folder: Path) -> list[Path]:
-    """The key files under a worktree (`.git`, `.venv`, `node_modules` and caches are not searched)."""
+    """The key files under a worktree (`.git`, `.venv`, `node_modules` and caches are not searched). A folder that
+    cannot be listed raises `SliceError`: an unsearched folder is never read as one without a key."""
     found: list[Path] = []
-    for dirpath, dirnames, filenames in os.walk(folder):
+    failed: list[OSError] = []
+    for dirpath, dirnames, filenames in os.walk(folder, onerror=failed.append):
         dirnames[:] = [d for d in dirnames if d not in (".git", ".venv", "node_modules", "__pycache__")]
         found += [Path(dirpath) / name for name in filenames if is_key_file_name(name)]
+    if failed:
+        raise SliceError(f"{failed[0].filename} cannot be searched for key files ({failed[0].strerror})")
     return found
+
+
+def env_keys(config: dict, env: dict | os._Environ | None = None) -> list[str]:
+    """The names of the key variables set in the environment (never their values): the API keys, and `JAV_START`,
+    whose start description can name a key file for the project's configuration to load."""
+    environment = os.environ if env is None else env
+    return [n for n in config["parallel"]["key_variables"] if environment.get(n)]
 
 
 def agent_worktrees() -> list[Path]:
@@ -899,10 +910,10 @@ def agent_worktrees() -> list[Path]:
 
 def key_problems(config: dict, env: dict | None = None) -> list[str]:
     """The owner's condition (DECISIONS 281): no API key in the environment an implementer inherits, and no key file in
-    any implementer worktree. Names only: a value is never read into a message."""
-    environment = os.environ if env is None else env
+    any implementer worktree. Names only: a value is never read into a message. (The main checkout's own key file
+    stays where it is; a program written on purpose could read it, which the lead's review of every slice covers.)"""
     problems = []
-    names = [n for n in config["parallel"]["key_variables"] if environment.get(n)]
+    names = env_keys(config, env)
     if names:
         problems.append(f"the environment holds API keys ({', '.join(names)}): the parallel mode needs a session "
                         "started without them")
@@ -986,8 +997,10 @@ def cmd_on(args: list[str]) -> int:
     if current != stage:
         problems.append(f"the lead's checkout is on {current or 'no branch'}, not on {stage}: the implementers branch "
                         "from the lead's head (worktree.baseRef)")
-    dirty = _git_in(ROOT, "status", "--porcelain", "--untracked-files=no").stdout.strip()
-    if dirty:
+    status = _git_in(ROOT, "status", "--porcelain", "--untracked-files=no")
+    if status.returncode != 0:  # a failed check is never read as a clean checkout
+        problems.append(f"git status failed in the lead's checkout ({status.stderr.strip()})")
+    elif status.stdout.strip():
         problems.append("the lead's checkout has uncommitted changes: commit them first")
     problems += plan_problems(stage, config)
     if not doctor_fresh():
@@ -1115,10 +1128,15 @@ def cmd_cleanup(args: list[str]) -> int:
 
 def start_implementer(payload: dict, tool_input: dict, config: dict) -> tuple[bool, str, str]:
     """The lead's Agent call for a jav-implementer: the parallel mode is on, a green doctor is fresh, the task names
-    one issued slice, the ceiling is not reached, the session is not in the bypassPermissions mode. The slice becomes
-    `running`, which keeps its place under the ceiling until the implementer reports or stops."""
+    one issued slice, the ceiling is not reached, the session is not in the bypassPermissions mode, and the environment
+    the implementer inherits holds no API key. The slice becomes `running`, which keeps its place under the ceiling
+    until the implementer reports or stops."""
     if payload.get("permission_mode") == "bypassPermissions":
         return False, "no implementer starts in the bypassPermissions mode: switch the session's mode first", IMPLEMENTER
+    names = env_keys(config)
+    if names:
+        return False, (f"the environment holds API keys ({', '.join(names)}): no implementer starts in it (the owner's "
+                       "condition)"), IMPLEMENTER
     state = read_state()
     if not state.get("enabled") or not state.get("stage_branch"):
         return False, ("a jav-implementer starts only in the parallel mode, with an issued slice "
@@ -1141,8 +1159,11 @@ def start_implementer(payload: dict, tool_input: dict, config: dict) -> tuple[bo
             return False, f"slice {slice_id} is {manifest.get('status')}, not issued (agent_guard.py issue)", slice_id
         running = sorted(n for n, m in manifests.items() if m.get("status") == "running")
         if len(running) >= cap:
+            unclaimed = [n for n in running if not manifests[n].get("agent_id")]
+            hint = (f"; {', '.join(unclaimed)} never claimed: if its implementer stopped, issue it again"
+                    if unclaimed else "")
             return False, (f"{len(running)} implementer(s) already run ({', '.join(running)}); the ceiling is {cap}: "
-                           "wait for a report"), slice_id
+                           f"wait for a report{hint}"), slice_id
         manifest.update(status="running", started_at=_now().isoformat(timespec="seconds"),
                         start_tool_use_id=payload.get("tool_use_id"))
         save_manifest(stage, manifest)
@@ -1173,9 +1194,11 @@ def bind_request(command: str) -> tuple[str, str, str] | None:
 
 
 def bind_implementer(payload: dict, request: tuple[str, str, str]) -> str | None:
-    """None when the implementer is bound to the slice its task was started for; else why not. Its worktree is the git
-    top level of its working folder, a Claude Code worktree under the main checkout, holding no key file, started from
-    the stage branch's head at issue."""
+    """None when the implementer is bound to the slice it claims; else why not. The slice must be `running` (an
+    implementer was started for it) and held by no other implementer; which start it was is not linked (the start
+    hook sees no agent id), so two implementers started together may claim each other's slice, each one slice only.
+    Its worktree is the git top level of its working folder, a Claude Code worktree under the main checkout, holding
+    no key file, started from the stage branch's head at issue."""
     exe, script, slice_id = request
     if not _same_file(exe, main_python()):
         return f"claim with the main checkout's interpreter: {main_python().as_posix()}"
@@ -1200,8 +1223,7 @@ def bind_implementer(payload: dict, request: tuple[str, str, str]) -> str | None
     keys = key_files_in(worktree)
     if keys:
         return f"a key file is in your worktree ({keys[0].name}): stop at once, never read it, and report to the lead"
-    config = load_config()
-    names = [n for n in config["parallel"]["key_variables"] if os.environ.get(n)]
+    names = env_keys(load_config())
     if names:  # the environment Claude Code runs in, which the implementer's shell inherits
         return f"the environment holds API keys ({', '.join(names)}): stop at once and report to the lead"
     with _locked():
@@ -1213,7 +1235,7 @@ def bind_implementer(payload: dict, request: tuple[str, str, str]) -> str | None
         if other:
             return f"you are bound to slice {other[0]} already: one implementer, one slice"
         if manifest.get("status") != "running":
-            return f"slice {slice_id} is {manifest.get('status')}: only the slice your task was started for is bound"
+            return f"slice {slice_id} is {manifest.get('status')}: only a slice an implementer was started for is claimed"
         if manifest.get("agent_id") and manifest["agent_id"] != agent_id:
             return f"slice {slice_id} is bound to another implementer"
         head = _git_in(worktree, "rev-parse", "HEAD").stdout.strip()
@@ -1325,7 +1347,10 @@ def _implementer_segment(seg: list[str], manifest: dict | None, rules: dict, cwd
     subcommands = rule.get("subcommands")
     if subcommands is not None and (not args or args[0] not in subcommands):
         return f"'{prog} {args[0] if args else ''}' is not on the implementer's list"
-    bad = _forbidden_option(args, list(rule.get("forbidden_args", [])))
+    forbidden = list(rule.get("forbidden_args", []))
+    bad = _forbidden_option(args, forbidden)
+    if bad is None:  # a forbidden short option inside a cluster or with its value attached (`-nz`, `-oout.txt`)
+        bad = _short_cluster_has(args, "".join(f[1] for f in forbidden if len(f) == 2 and f[1] != "-"), "")
     return f"'{bad}' may write or run something" if bad else None
 
 
@@ -1348,6 +1373,16 @@ def check_implementer_command(command: str, manifest: dict | None, cwd: str | No
     return None
 
 
+def _written_text(tool_input: dict) -> str:
+    """Everything a write tool would put into the file: Write's content, Edit's new text, MultiEdit's new texts, a
+    notebook cell's source."""
+    parts = [tool_input.get("content"), tool_input.get("new_string"), tool_input.get("new_source")]
+    edits = tool_input.get("edits")
+    if isinstance(edits, list):
+        parts += [e.get("new_string") for e in edits if isinstance(e, dict)]
+    return "\n".join(str(p) for p in parts if p)
+
+
 def decide_implementer(payload: dict, tool: str, tool_input: dict, config: dict) -> tuple[bool, str, str]:
     found = bound_slice(str(payload.get("agent_id") or ""))
     manifest = found[1] if found and found[1].get("status") == "running" else None
@@ -1366,6 +1401,11 @@ def decide_implementer(payload: dict, tool: str, tool_input: dict, config: dict)
         if not in_touches(rel, list(manifest.get("touches") or [])):
             return False, (f"{rel} is not within slice {manifest['slice']}'s touches "
                            f"({', '.join(manifest.get('touches') or [])}): report it under Open questions"), raw
+        # the owner's decision of 2026-11-28: a slice never reads keys, so its text never names the key file (a
+        # program written on purpose could still build the name; the lead's review covers that)
+        if _KEY_FILE.search(_written_text(tool_input)):
+            return False, (f"the text written to {rel} names a key file: a slice never reads keys; report what you "
+                           "need to the lead"), raw
         return True, "", raw
     command = str(tool_input.get("command") or "")
     request = bind_request(command)
@@ -1392,7 +1432,7 @@ def cmd_claim(args: list[str]) -> int:
         if found is not None and _norm(Path(str(found.get("worktree") or ""))) == _norm(Path(top)):
             stage, manifest = folder.parent.name, found
     bound = manifest is not None and manifest.get("status") == "running"
-    names = [n for n in config["parallel"]["key_variables"] if os.environ.get(n)]
+    names = env_keys(config)
     if names and bound and stage and manifest is not None:
         with _locked():
             manifest = load_manifests(stage)[slice_id]
@@ -1470,18 +1510,27 @@ def report_problems(message: str, manifest: dict) -> tuple[list[str], str]:
     if fields.get("Head SHA") and fields["Head SHA"].lower() != head:
         problems.append(f"Head SHA {fields['Head SHA'][:12]} is not your branch's head ({head[:12]}): commit, then "
                         "report the real head")
-    dirty = _git_in(worktree, "status", "--porcelain", "--untracked-files=all").stdout.splitlines()
-    if dirty:
+    status = _git_in(worktree, "status", "--porcelain", "--untracked-files=all")
+    dirty = status.stdout.splitlines()
+    if status.returncode != 0:  # a failed check is never read as a clean worktree
+        problems.append(f"git status failed in your worktree ({status.stderr.strip()}): report this to the lead")
+    elif dirty:
         problems.append(f"your worktree has uncommitted changes ({', '.join(d[3:] for d in dirty[:5])}): commit them "
                         "(within touches) or restore them")
     base = str(manifest.get("base") or "")
-    changed = _git_in(worktree, "diff", "--name-only", f"{base}...HEAD").stdout.splitlines()
-    outside = [n for n in changed if n and not in_touches(n, list(manifest.get("touches") or []))]
-    if outside:
+    diff = _git_in(worktree, "diff", "--name-only", f"{base}...HEAD")
+    outside = [n for n in diff.stdout.splitlines() if n and not in_touches(n, list(manifest.get("touches") or []))]
+    if diff.returncode != 0:
+        problems.append(f"git diff against the base failed in your worktree ({diff.stderr.strip()}): report this to the "
+                        "lead")
+    elif outside:
         problems.append(f"your commits change files outside the slice's touches: {', '.join(outside)}")
     keys = key_files_in(worktree)
     if keys:
         problems.append(f"a key file is in your worktree ({keys[0].name}): never read it; report it to the lead")
+    names = env_keys(load_config())
+    if names:  # the environment Claude Code runs in, which the implementer's processes inherit
+        problems.append(f"the environment holds API keys ({', '.join(names)}): report this to the lead")
     if not canary_refused(str(manifest.get("agent_id")), manifest["slice"]):
         problems.append(f"no refusal of your canary write is logged: try writing "
                         f"{canary_path(worktree, manifest['slice']).as_posix()} with the Write tool "
@@ -1507,7 +1556,10 @@ def judge_implementer_report(payload: dict, message: str) -> str | None:
             log_guard(payload, "implementer-report-unbound", "the implementer was never bound to a slice", agent_id)
             return None
         stage, manifest = found
-        if manifest.get("status") != "running":
+        if manifest.get("status") != "running":  # judged already, or returned (a key in the environment at the claim)
+            log_guard(payload, "implementer-report-not-running", f"slice {manifest['slice']} is "
+                      f"{manifest.get('status')}; the report goes unchecked and is kept", manifest["slice"])
+            _keep_report(stage, manifest["slice"], message, late=True)
             return None
         problems, outcome = report_problems(message, manifest)
         if problems:
@@ -1520,14 +1572,37 @@ def judge_implementer_report(payload: dict, message: str) -> str | None:
             outcome = "returned"
             manifest["returned_reason"] = f"{count} refused reports: " + "; ".join(problems)
         _attempts(agent_id, reset=True)
-        reports = RUNS / "parallel" / stage / "reports"
-        reports.mkdir(parents=True, exist_ok=True)
-        (reports / f"{manifest['slice']}.md").write_text(message or "", encoding="utf-8", newline="\n")
+        _keep_report(stage, manifest["slice"], message)
         manifest.update(status=outcome, head=_git_in(Path(manifest["worktree"]), "rev-parse", "HEAD").stdout.strip(),
                         reported_at=_now().isoformat(timespec="seconds"))
         save_manifest(stage, manifest)
     log_guard(payload, f"implementer-{outcome}", f"slice {manifest['slice']}", manifest.get("branch") or "")
     return None
+
+
+def _keep_report(stage: str, slice_id: str, message: str, *, late: bool = False) -> None:
+    """The report under `runs/parallel/<stage>/reports/`, for the lead; one that came after the slice was judged is
+    kept beside it, never over it."""
+    reports = RUNS / "parallel" / stage / "reports"
+    reports.mkdir(parents=True, exist_ok=True)
+    name = f"{slice_id}-late-{_now().strftime('%Y%m%dT%H%M%S')}.md" if late else f"{slice_id}.md"
+    (reports / name).write_text(message or "", encoding="utf-8", newline="\n")
+
+
+def _logged(agent_id: str, decision: str) -> bool:
+    """Whether the guard log holds a line with this decision for this agent."""
+    try:
+        lines = GUARD_LOG.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return False
+    for line in lines:
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if entry.get("agent_id") == agent_id and entry.get("decision") == decision:
+            return True
+    return False
 
 
 def implementer_handback(payload: dict) -> int:
@@ -1548,15 +1623,23 @@ def implementer_handback(payload: dict) -> int:
 def implementer_stop(payload: dict) -> tuple[int, dict | None]:
     """SubagentStop for a jav-implementer. After a hand-back there is no final message here, and the report was judged;
     a run that ends with a plain final message has it judged now; one that ends with nothing leaves its slice
-    `returned`, so its place under the ceiling is free."""
+    `returned`, so its place under the ceiling is free. Two exceptions: a hand-back whose check failed
+    (`report-not-checked`) delivered a report, so its slice stays `running` for the lead to look at; and an implementer
+    that never claimed its slice is only logged (the slice cannot be told; the ceiling's refusal names it)."""
     message = payload.get("last_assistant_message") or ""
     if message:
         reason = judge_implementer_report(payload, message)
         return 0, (None if reason is None else {"decision": "block", "reason": reason})
     agent_id = str(payload.get("agent_id") or "")
+    if _logged(agent_id, "report-not-checked"):
+        log_guard(payload, "implementer-stop-after-unchecked-report", "the report went unchecked; the slice stays "
+                  "running for the lead", agent_id)
+        return 0, None
     with _locked():
         found = bound_slice(agent_id)
-        if found and found[1].get("status") == "running":
+        if found is None:
+            log_guard(payload, "implementer-stop-unbound", "stopped without claiming a slice", agent_id)
+        elif found[1].get("status") == "running":
             stage, manifest = found
             manifest.update(status="returned", returned_reason="the implementer stopped without a report")
             save_manifest(stage, manifest)
