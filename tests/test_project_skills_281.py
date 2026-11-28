@@ -8,6 +8,7 @@ dangling without any other test failing.
 from __future__ import annotations
 
 import re
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -40,14 +41,31 @@ def test_a_skill_s_name_is_its_folder_and_it_says_when_to_use_it(path: Path) -> 
     assert len(path.read_text(encoding="utf-8").splitlines()) <= 150  # after compaction only a skill's start remains
 
 
-@pytest.mark.parametrize("source", ["AGENTS.md", ".claude/settings.json", "CLAUDE.md"])
-def test_every_skill_file_named_exists(source: str) -> None:
-    text = (ROOT / source).read_text(encoding="utf-8")
-    for name in PATH.findall(text):
-        assert (SKILLS / name / "SKILL.md").is_file(), (source, name)
+SKILL_NAMED = re.compile(r"`(jav-[\w-]+)`(?: and `jav-[\w-]+`)? (?:project )?skill")
 
 
-def test_every_skill_claude_md_names_exists() -> None:
-    text = (ROOT / "CLAUDE.md").read_text(encoding="utf-8")
-    named = {n for n in NAMED.findall(text) if not n.startswith("jav-reviewer")}
-    assert named and all((SKILLS / n / "SKILL.md").is_file() for n in named), named
+def _tracked_texts() -> dict[str, str]:
+    """Every tracked Markdown file and the hook settings (the internal working documents are not tracked)."""
+    out = subprocess.run(["git", "ls-files", "*.md", ".claude/settings.json"], cwd=ROOT, check=True,
+                         capture_output=True, text=True, encoding="utf-8").stdout.split()
+    return {name: (ROOT / name).read_text(encoding="utf-8") for name in out if (ROOT / name).is_file()}
+
+
+@pytest.mark.parametrize("source", ["AGENTS.md", ".claude/settings.json", "docs/guides/DEVELOPMENT.md"])
+def test_the_places_that_point_to_skill_files_do_so(source: str) -> None:
+    assert PATH.findall((ROOT / source).read_text(encoding="utf-8")), source
+
+
+def test_every_skill_file_named_in_a_tracked_document_exists() -> None:
+    missing = [(source, name) for source, text in _tracked_texts().items() for name in PATH.findall(text)
+               if not (SKILLS / name / "SKILL.md").is_file()]
+    assert not missing
+
+
+def test_every_skill_named_in_a_tracked_document_exists() -> None:
+    texts = _tracked_texts()
+    named = {(source, n) for source, text in texts.items() for n in SKILL_NAMED.findall(text)}
+    assert {s for s, _ in named} >= {"CLAUDE.md", "docs/guides/DESIGN.md"}
+    assert not [(s, n) for s, n in named if not (SKILLS / n / "SKILL.md").is_file()]
+    claude = {n for n in NAMED.findall(texts["CLAUDE.md"]) if not n.startswith(("jav-reviewer", "jav-implementer"))}
+    assert claude and all((SKILLS / n / "SKILL.md").is_file() for n in claude), claude

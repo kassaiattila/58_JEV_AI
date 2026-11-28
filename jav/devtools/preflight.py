@@ -286,7 +286,7 @@ def data_guard_status() -> tuple[bool, str]:
     return installed and not stop, "; ".join(parts)
 
 
-def python_env_status(env: dict[str, str] | None = None) -> tuple[bool, str]:
+def python_env_status(env: dict[str, str] | None = None, main: Path | None = None) -> tuple[bool, str]:
     """281: the Python environment activated in the shell the session started from (`VIRTUAL_ENV`). The project's
     scripts, hooks and scheduled backup call `.venv\\Scripts\\python.exe` by its path, but a plain `python` runs the
     activated environment: another checkout's (an old worktree's, say) gives the commands other packages, and once that
@@ -299,7 +299,8 @@ def python_env_status(env: dict[str, str] | None = None) -> tuple[bool, str]:
     if not path.exists():
         return False, (f"the activated environment {path} no longer exists, so a plain `python` finds another Python "
                        "without the project's packages; start the session from a new terminal")
-    own = {p.resolve() for p in (PROJECT_ROOT / ".venv", devstate.docs_root() / ".venv") if p.exists()}
+    main = devstate.main_checkout() if main is None else main  # a linked worktree runs the main checkout's
+    own = {p.resolve() for p in (PROJECT_ROOT / ".venv", main / ".venv") if p.exists()}
     if path.resolve() in own:
         return True, f"the project's own environment is active ({path})"
     return False, (f"another environment is active: {path} (activated in the terminal this session started from); a "

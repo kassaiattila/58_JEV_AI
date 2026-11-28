@@ -102,8 +102,10 @@ Before building, check whether the legacy project already has it: `scripts/` (e.
 
 The main commands: [docs/guides/COMMANDS.md](docs/guides/COMMANDS.md); every subcommand: `python -m jav.cli --help`. Activated venv:
 `.\.venv\Scripts\Activate.ps1`; without it: `.venv\Scripts\python.exe`. Every command that can make paid calls
-needs `--jev-budget-usd` / `--budget-usd` (OpenAI) for a live call; without them only earlier answers count (the
-`jav-paid-measurement` skill). Keys live in `.env`; never print a value.
+needs `--jev-budget-usd` / `--budget-usd` (OpenAI) for a live call, and Azure DI is paid too: the OCR escalation
+calls it by itself on weak local OCR, only within the run's Azure budget (`--azure-budget-usd`, recipe switch
+`azure_ocr`); without them only earlier answers count (the `jav-paid-measurement` skill). Keys live in `.env`; never
+print a value.
 
 ```powershell
 python -m jav.cli preflight [--skip-pytest]      # session start; before a commit (--skip-pytest) and a merge
