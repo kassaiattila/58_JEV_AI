@@ -286,6 +286,24 @@ def data_guard_status() -> tuple[bool, str]:
     return installed and not stop, "; ".join(parts)
 
 
+def merge_gate_status() -> tuple[bool, str]:
+    """281 (plan R, C6): the audit of `main`'s history since `since` (each commit a reviewed merge) and `merge.ff
+    false`, without which a fast-forward merge would go past the gate's hooks."""
+    from jav.devtools import merge_gate
+
+    try:
+        result = merge_gate.audit(PROJECT_ROOT, merge_gate.load_config(PROJECT_ROOT))
+    except (merge_gate.GateError, OSError, ValueError) as e:
+        return True, f"cannot be checked ({e})"
+    ff = subprocess.run(["git", "config", "--get", "merge.ff"], cwd=PROJECT_ROOT, capture_output=True, text=True)
+    parts = [result.summary] + result.problems[:3]
+    if len(result.problems) > 3:
+        parts.append("all: python -m jav.devtools.merge_gate audit")
+    if ff.stdout.strip() != "false":
+        parts.insert(0, "merge.ff is not false (python -m jav.cli hooks-install)")
+    return result.ok and ff.stdout.strip() == "false", "; ".join(parts)
+
+
 def lang_guard_status() -> tuple[bool, str]:
     """073 language guard: no tracked file has more Hungarian lines than its baseline (configs/lang_guard.json)."""
     from jav.devtools import lang_guard
@@ -384,6 +402,9 @@ def preflight(*, skip_pytest: bool = False) -> int:
 
     ok, msg = data_guard_status()
     results.append(("data guard", ok, msg))
+
+    ok, msg = merge_gate_status()
+    results.append(("merge gate", ok, msg))
 
     ok, msg = lang_guard_status()
     results.append(("language guard", ok, msg))

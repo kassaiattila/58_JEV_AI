@@ -1,9 +1,15 @@
 #!/bin/sh
 # 071 data guard (plan 070 2.1): the new lines of a commit may hold no personal data, key, internal working document
 # or document. The check is jav/devtools/data_guard.py, its exceptions configs/data_guard.json.
+# 281 merge gate (plan R, C6): while a merge with conflicts is committed (MERGE_HEAD exists; git then runs this hook
+# instead of pre-merge-commit), the gate runs first: jav/devtools/merge_gate.py.
 # Installation: python -m jav.cli hooks-install (core.hooksPath). Description: docs/guides/DEVELOPMENT.md 1.
-root=$(git rev-parse --show-toplevel) || exit 1
-py="$root/.venv/Scripts/python.exe"
-[ -x "$py" ] || py="$root/.venv/bin/python"
-[ -x "$py" ] || py=python
+case "$0" in
+  */*) hooks=${0%/*} ;;
+  *) hooks=. ;;
+esac
+. "$hooks/hook-python.sh"
+if [ -f "$(git rev-parse --git-path MERGE_HEAD)" ]; then
+  "$py" -X utf8 "$hooks/../../jav/devtools/merge_gate.py" check || exit 1
+fi
 cd "$root" && exec "$py" -X utf8 -m jav.devtools.data_guard pre-commit

@@ -1,0 +1,11 @@
+#!/bin/sh
+# 281 merge gate (plan R, C6): a merge into main (and, in the parallel mode, into its stage branch) needs each required
+# review lens's PASS verdict on the merged commit, or the owner's override: jav/devtools/merge_gate.py check.
+# git runs this hook for a merge without conflicts; a merge with conflicts is checked by pre-commit.
+# Description: docs/guides/DEVELOPMENT.md 1.
+case "$0" in
+  */*) hooks=${0%/*} ;;
+  *) hooks=. ;;
+esac
+. "$hooks/hook-python.sh"
+exec "$py" -X utf8 "$hooks/../../jav/devtools/merge_gate.py" check

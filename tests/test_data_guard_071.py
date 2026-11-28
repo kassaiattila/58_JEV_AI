@@ -274,6 +274,8 @@ def test_install_hooks_sets_hooks_path(repo):
     data_guard.install_hooks(repo)
     assert data_guard.hooks_installed(repo)
     assert _git(repo, "config", "--get", "core.hooksPath").strip() == data_guard.HOOKS_DIR
+    # 281: no fast-forward merge, during which no hook (and so no merge gate) runs
+    assert _git(repo, "config", "--get", "merge.ff").strip() == "false"
 
 
 def test_an_absolute_hooks_path_to_the_checkouts_own_hooks_counts(repo, tmp_path):

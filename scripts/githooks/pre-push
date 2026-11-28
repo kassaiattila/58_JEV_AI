@@ -4,9 +4,14 @@
 #      built on a history listed under `forbidden_history` there, or not on the repository's current root
 #      commit (`push.root`), is refused;
 #   2. the new lines of the commits not yet pushed pass the same data guard as before a commit.
+# 281 merge gate (plan R, C6): a push of `main` is refused when the audit of its history since `since`
+# (configs/dev_gate.json) finds a commit that is not a reviewed merge.
 # Description: docs/guides/DEVELOPMENT.md §1.
-root=$(git rev-parse --show-toplevel) || exit 1
-py="$root/.venv/Scripts/python.exe"
-[ -x "$py" ] || py="$root/.venv/bin/python"
-[ -x "$py" ] || py=python
-cd "$root" && exec "$py" -X utf8 -m jav.devtools.data_guard pre-push "$@"
+case "$0" in
+  */*) hooks=${0%/*} ;;
+  *) hooks=. ;;
+esac
+. "$hooks/hook-python.sh"
+refs=$(cat)
+printf '%s\n' "$refs" | (cd "$root" && "$py" -X utf8 -m jav.devtools.data_guard pre-push "$@") || exit 1
+printf '%s\n' "$refs" | exec "$py" -X utf8 "$hooks/../../jav/devtools/merge_gate.py" pre-push "$@"

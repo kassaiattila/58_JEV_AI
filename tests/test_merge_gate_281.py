@@ -1,0 +1,424 @@
+"""281 (plan R, C6): the merge gate lets a branch into main only with a recorded PASS verdict on each required lens.
+
+The repositories here are synthetic; the git hooks are the project's own (`scripts/githooks/`, through an absolute
+`core.hooksPath`), run with this test's interpreter (`JAV_HOOK_PYTHON`). The verdict records and the reviewers'
+transcripts are written the way `scripts/hooks/agent_guard.py` and Claude Code write them.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from jav.devtools import merge_gate
+
+ROOT = Path(__file__).resolve().parents[1]
+HOOKS = ROOT / "scripts" / "githooks"
+AT = "@"
+CONFIG = {"lenses": {"required": ["rules", "tests", "failures"], "advisory": ["types", "comments"]},
+          "max_runs_per_lens": 2, "since": None}
+
+
+def _env() -> dict[str, str]:
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env["JAV_HOOK_PYTHON"] = Path(sys.executable).as_posix()
+    env["PYTHONPATH"] = str(ROOT) + os.pathsep + env.get("PYTHONPATH", "")
+    return env
+
+
+def _git(cwd: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
+    proc = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, encoding="utf-8",
+                          errors="replace", env=_env())
+    if check and proc.returncode != 0:
+        raise AssertionError(f"git {' '.join(args)}: {proc.stdout}\n{proc.stderr}")
+    return proc
+
+
+def _sha(cwd: Path, rev: str) -> str:
+    return _git(cwd, "rev-parse", rev).stdout.strip()
+
+
+def _commit(cwd: Path, name: str, text: str, message: str) -> str:
+    (cwd / name).write_text(text, encoding="utf-8")
+    _git(cwd, "add", name)
+    _git(cwd, "commit", "-q", "-m", message)
+    return _sha(cwd, "HEAD")
+
+
+@pytest.fixture()
+def repo(tmp_path) -> Path:
+    """main: a = 1, b = 2; stage-1: a = 2; side: b = 3 (conflicts with main). The gate's hooks are installed last, so
+    building the history runs none of them."""
+    main = tmp_path / "proj"
+    main.mkdir()
+    _git(main, "init", "-q", "-b", "main")
+    _git(main, "config", "user.email", "t" + AT + "example.com")
+    _git(main, "config", "user.name", "Test")
+    _commit(main, "a.py", "a = 1\n", "init")
+    (main / "b.py").write_text("b = 1\n", encoding="utf-8")
+    _git(main, "add", "b.py")
+    _git(main, "commit", "-q", "-m", "chore: b (0)")
+    _git(main, "switch", "-q", "-c", "stage-1")
+    _commit(main, "a.py", "a = 2\n", "feat: a is two (1)")
+    _git(main, "switch", "-q", "-c", "side", "main")
+    _commit(main, "b.py", "b = 3\n", "feat: b is three (2)")
+    _git(main, "switch", "-q", "main")
+    _commit(main, "b.py", "b = 2\n", "feat: b is two (0)")
+    _git(main, "config", "core.hooksPath", HOOKS.as_posix())
+    _git(main, "config", "merge.ff", "false")
+    return main
+
+
+def _record(main: Path, sha: str, lens: str, *, verdict: str = "PASS", target: str = "main", run: int = 1,
+            findings: list | None = None, agent: str = "r1", transcript: bool = True, agent_type: str = "jav-reviewer",
+            other_report: bool = False) -> Path:
+    block = {"schema": "jav.review/2", "lens": lens, "scope": "stage", "target": target, "branch": "stage-1",
+             "head_sha": sha, "verdict": verdict, "findings": findings or []}
+    message = f"Reviewed through the {lens} lens.\n\n```json\n{json.dumps(block, indent=2)}\n```\n"
+    folder = main / "runs" / "review" / sha[:12]
+    folder.mkdir(parents=True, exist_ok=True)
+    transcripts = main.parent / "transcripts"
+    transcripts.mkdir(exist_ok=True)
+    path = transcripts / f"agent-{agent}-{lens}-{run}.jsonl"
+    if transcript:
+        handed = message + ("tampered" if other_report else "")
+        entries = [{"type": "user", "agentId": agent, "message": {"role": "user", "content": "review"}},
+                   {"type": "assistant", "agentId": agent, "message": {"role": "assistant", "content": [
+                       {"type": "tool_use", "name": "SubagentHandback", "input": {"message": handed}}]}}]
+        path.write_text("".join(json.dumps(e) + "\n" for e in entries), encoding="utf-8")
+        path.with_suffix(".meta.json").write_text(json.dumps({"agentType": agent_type}), encoding="utf-8")
+    else:
+        path.unlink(missing_ok=True)
+    record = {"schema": "jav.review-record/1", "lens": lens, "run": run, "head_sha": sha, "base_sha": None,
+              "verdict": block, "agent_id": agent, "agent_type": "jav-reviewer", "session_id": "s1",
+              "transcript_path": str(path), "recorded_at": "2026-11-28T12:00:00+00:00",
+              "message_sha256": hashlib.sha256(message.encode("utf-8")).hexdigest(), "hook_input_keys": []}
+    target_file = folder / f"{lens}-{run}.json"
+    target_file.write_text(json.dumps(record), encoding="utf-8")
+    return target_file
+
+
+def _pass_all(main: Path, sha: str, target: str = "main") -> None:
+    for lens in CONFIG["lenses"]["required"]:
+        _record(main, sha, lens, target=target)
+
+
+def _merge(cwd: Path, branch: str, message: str, *extra: str) -> subprocess.CompletedProcess[str]:
+    msg = cwd.parent / "merge-msg.txt"
+    msg.write_text(message, encoding="utf-8")
+    proc = _git(cwd, "merge", *extra, "-F", str(msg), branch, check=False)
+    return proc
+
+
+def _line(sha: str) -> str:
+    return f"Review-Verdict: PASS {sha[:12]} (rules, tests, failures)"
+
+
+def _abort(cwd: Path) -> None:
+    _git(cwd, "merge", "--abort", check=False)
+
+
+# --- the hooks, end to end ----------------------------------------------------------------------------------------
+
+def test_a_merge_without_verdicts_is_refused_even_as_a_fast_forward_candidate(repo) -> None:
+    head = _sha(repo, "main")
+    proc = _merge(repo, "stage-1", "merge: stage 1 (1)\n")
+    assert proc.returncode != 0
+    assert "merge gate: the merge is refused" in proc.stderr and "no rules verdict" in proc.stderr
+    _abort(repo)
+    assert _sha(repo, "main") == head
+
+
+def test_pass_on_each_required_lens_and_the_line_let_the_merge_through(repo) -> None:
+    sha = _sha(repo, "stage-1")
+    _pass_all(repo, sha)
+    proc = _merge(repo, "stage-1", f"merge: stage 1 (1)\n\n{_line(sha)}\n")
+    assert proc.returncode == 0, proc.stderr
+    parents = _git(repo, "log", "-1", "--format=%P").stdout.split()
+    assert parents[1] == sha and len(parents) == 2
+
+
+def test_pre_merge_commit_names_the_merged_branch_from_the_reflog_action(repo, monkeypatch) -> None:
+    # git writes MERGE_HEAD only after pre-merge-commit: there `git merge` names what it merges in GIT_REFLOG_ACTION
+    monkeypatch.setenv("GIT_REFLOG_ACTION", "merge stage-1")
+    assert merge_gate.merge_heads(repo) == [_sha(repo, "stage-1")]
+    assert merge_gate.hook_check(repo) == 1  # no verdicts: refused before the message step
+    _pass_all(repo, _sha(repo, "stage-1"))
+    assert merge_gate.hook_check(repo) == 0
+    monkeypatch.setenv("GIT_REFLOG_ACTION", "merge no-such-branch")
+    assert merge_gate.merge_heads(repo) == []  # left to commit-msg, which has MERGE_HEAD
+    monkeypatch.setenv("GIT_REFLOG_ACTION", "pull origin main")
+    assert merge_gate.merge_heads(repo) == []
+
+
+def test_a_merge_message_without_the_verdict_line_is_refused(repo) -> None:
+    sha = _sha(repo, "stage-1")
+    _pass_all(repo, sha)
+    proc = _merge(repo, "stage-1", "merge: stage 1 (1)\n")
+    assert proc.returncode != 0 and _line(sha) in proc.stderr
+    _abort(repo)
+
+
+def test_a_verdict_on_an_older_commit_does_not_count(repo) -> None:
+    old = _sha(repo, "stage-1")
+    _pass_all(repo, old)
+    _git(repo, "config", "core.hooksPath", str(repo / "no-hooks"))
+    _git(repo, "switch", "-q", "stage-1")
+    new = _commit(repo, "a.py", "a = 22\n", "fix: a (1)")
+    _git(repo, "switch", "-q", "main")
+    _git(repo, "config", "core.hooksPath", HOOKS.as_posix())
+    proc = _merge(repo, "stage-1", f"merge: stage 1 (1)\n\n{_line(old)}\n")
+    assert proc.returncode != 0 and f"no rules verdict on {new[:12]}" in proc.stderr
+    _abort(repo)
+
+
+def test_a_conflicted_merge_is_checked_when_it_is_committed(repo) -> None:
+    proc = _merge(repo, "side", "merge: side (2)\n")
+    assert proc.returncode != 0 and "CONFLICT" in proc.stdout
+    (repo / "b.py").write_text("b = 23\n", encoding="utf-8")
+    _git(repo, "add", "b.py")
+    refused = _git(repo, "commit", "--no-edit", check=False)
+    assert refused.returncode != 0 and "no rules verdict" in refused.stderr
+    sha = _sha(repo, "side")
+    _pass_all(repo, sha)
+    message = repo.parent / "merge-msg.txt"
+    message.write_text(f"merge: side (2)\n\n{_line(sha)}\n", encoding="utf-8")
+    done = _git(repo, "commit", "-F", str(message), check=False)
+    assert done.returncode == 0, done.stderr
+    assert _git(repo, "log", "-1", "--format=%P").stdout.split()[1] == sha
+
+
+def test_merging_main_into_a_branch_is_not_guarded(repo) -> None:
+    _git(repo, "switch", "-q", "stage-1")
+    proc = _merge(repo, "main", "merge: main into stage 1\n")
+    assert proc.returncode == 0, proc.stderr
+
+
+def test_an_octopus_merge_is_refused(repo) -> None:
+    _git(repo, "config", "core.hooksPath", str(repo / "no-hooks"))
+    _git(repo, "switch", "-q", "-c", "other", "main~1")
+    _commit(repo, "c.py", "c = 1\n", "feat: c (3)")
+    _git(repo, "switch", "-q", "main")
+    _git(repo, "config", "core.hooksPath", HOOKS.as_posix())
+    for branch in ("stage-1", "other"):
+        _pass_all(repo, _sha(repo, branch))
+    proc = _git(repo, "merge", "-m", "merge: two at once", "stage-1", "other", check=False)
+    assert proc.returncode != 0 and "octopus" in proc.stderr
+    _abort(repo)
+
+
+def test_a_merge_from_a_linked_worktree_finds_the_main_checkouts_verdicts(repo, tmp_path) -> None:
+    _git(repo, "switch", "-q", "stage-1")
+    worktree = tmp_path / "wt"
+    _git(repo, "worktree", "add", "-q", str(worktree), "main")
+    sha = _sha(repo, "stage-1")
+    _pass_all(repo, sha)  # the verdicts live in the main checkout's runs/review
+    proc = _merge(worktree, "stage-1", f"merge: stage 1 (1)\n\n{_line(sha)}\n")
+    assert proc.returncode == 0, proc.stderr
+
+
+def test_the_hooks_find_the_main_checkouts_python_from_a_linked_worktree(repo, tmp_path) -> None:
+    _git(repo, "switch", "-q", "stage-1")
+    worktree = tmp_path / "wt2"
+    _git(repo, "worktree", "add", "-q", str(worktree), "main")
+    fake = repo / ".venv" / "bin" / "python"
+    fake.parent.mkdir(parents=True)
+    fake.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    fake.chmod(0o755)
+    env = _env()
+    env.pop("JAV_HOOK_PYTHON")
+    script = f'. "{(HOOKS / "hook-python.sh").as_posix()}"; printf "%s" "$py"'
+    out = subprocess.run(["sh", "-c", script], cwd=worktree, capture_output=True, text=True, env=env)
+    assert Path(out.stdout) == fake, out.stderr
+
+
+# --- the verdicts -------------------------------------------------------------------------------------------------
+
+def test_a_fail_counts_until_an_appeal_passes_within_the_run_cap(repo) -> None:
+    sha = _sha(repo, "stage-1")
+    finding = {"id": "F1", "severity": "blocking", "rule": "r", "where": "a.py:1", "evidence": "e", "fix": "f"}
+    _pass_all(repo, sha)
+    _record(repo, sha, "tests", verdict="FAIL", findings=[finding], run=1)
+    result = merge_gate.evaluate(repo, sha, "main", CONFIG)
+    assert not result.ok and "tests: FAIL" in result.problems[0] and "1 blocking" in result.problems[0]
+    _record(repo, sha, "tests", run=2, agent="r2")  # the appeal: the later run counts
+    assert merge_gate.evaluate(repo, sha, "main", CONFIG).ok
+    _record(repo, sha, "tests", run=3, agent="r3")
+    result = merge_gate.evaluate(repo, sha, "main", CONFIG)
+    assert not result.ok and "ran 3 times" in result.problems[0]
+
+
+def test_an_override_lets_a_capped_commit_through_with_its_own_line(repo) -> None:
+    sha = _sha(repo, "stage-1")
+    with pytest.raises(merge_gate.GateError, match="DECISIONS"):
+        merge_gate.record_override(repo, sha, "the owner said so", "x")
+    with pytest.raises(merge_gate.GateError, match="reason"):
+        merge_gate.record_override(repo, sha, "DECISIONS 281", " ")
+    path = merge_gate.record_override(repo, sha, "DECISIONS 281", "a disputed blocking finding")
+    assert json.loads(path.read_text(encoding="utf-8"))["head_sha"] == sha
+    with pytest.raises(merge_gate.GateError, match="already recorded"):
+        merge_gate.record_override(repo, sha, "DECISIONS 281", "again")
+    result = merge_gate.evaluate(repo, sha, "main", CONFIG)
+    assert result.ok and merge_gate.verdict_line(result, CONFIG) == f"Review-Verdict: OVERRIDE {sha[:12]} (DECISIONS 281)"
+    proc = _merge(repo, "stage-1", f"merge: stage 1 (1)\n\nReview-Verdict: OVERRIDE {sha[:12]} (DECISIONS 281)\n")
+    assert proc.returncode == 0, proc.stderr
+
+
+def test_a_verdict_for_another_target_does_not_count(repo) -> None:
+    sha = _sha(repo, "stage-1")
+    _pass_all(repo, sha, target="gate-281")
+    result = merge_gate.evaluate(repo, sha, "main", CONFIG)
+    assert not result.ok and "for a merge into 'gate-281'" in result.problems[0]
+
+
+@pytest.mark.parametrize("kwargs, expected", [
+    ({"transcript": False}, "transcript is missing"),
+    ({"other_report": True}, "is not in its reviewer's transcript"),
+    ({"agent_type": "general-purpose"}, "is not a jav-reviewer's"),
+])
+def test_a_record_that_does_not_match_its_reviewers_transcript_does_not_count(repo, kwargs, expected) -> None:
+    sha = _sha(repo, "stage-1")
+    _pass_all(repo, sha)
+    _record(repo, sha, "rules", **kwargs)
+    result = merge_gate.evaluate(repo, sha, "main", CONFIG)
+    assert not result.ok and expected in result.problems[0]
+    assert merge_gate.evaluate(repo, sha, "main", CONFIG, transcripts=False).ok
+
+
+def test_the_status_and_the_verdict_line(repo, monkeypatch, capsys) -> None:
+    sha = _sha(repo, "stage-1")
+    monkeypatch.chdir(repo)
+    assert merge_gate.main(["verdict-line", "stage-1"]) == 1
+    assert "no rules verdict" in capsys.readouterr().err
+    _pass_all(repo, sha)
+    _record(repo, sha, "types", verdict="FAIL", findings=[
+        {"id": "T1", "severity": "minor", "rule": "r", "where": "a.py:1", "evidence": "e", "fix": "f"}])
+    assert merge_gate.main(["verdict-line", "stage-1"]) == 0
+    assert capsys.readouterr().out.strip() == _line(sha)
+    assert merge_gate.main(["status", "stage-1"]) == 0
+    out = capsys.readouterr().out
+    assert "rules (required): PASS (run 1 of at most 2; 0 blocking, 0 major, 0 minor)" in out
+    assert "types (advisory): FAIL" in out and "comments (advisory): no verdict" in out
+
+
+# --- the parallel mode's stage branch -------------------------------------------------------------------------------
+
+def _parallel(repo: Path, stage: str = "stage-1") -> None:
+    state = repo / ".claude" / "parallel" / "state.json"
+    state.parent.mkdir(parents=True, exist_ok=True)
+    state.write_text(json.dumps({"enabled": True, "stage_branch": stage}), encoding="utf-8")
+
+
+def test_the_stage_branch_is_guarded_only_in_the_parallel_mode(repo) -> None:
+    side = _sha(repo, "side")
+    assert not merge_gate.gate_applies(repo, "stage-1", side)
+    _parallel(repo)
+    assert merge_gate.gate_applies(repo, "stage-1", side)
+    assert not merge_gate.gate_applies(repo, "stage-1", _sha(repo, "main"))  # main merged in
+    assert merge_gate.gate_applies(repo, "main", side)
+
+
+def test_a_slice_merges_into_the_stage_branch_only_within_its_manifest(repo) -> None:
+    _parallel(repo)
+    side = _sha(repo, "side")
+    assert "no slice manifest" in merge_gate.slice_scope_problems(repo, repo, "stage-1", side)[0]
+    folder = repo / "runs" / "parallel" / "stage-1" / "slices"
+    folder.mkdir(parents=True)
+    manifest = {"schema": "jav.slice/2", "stage_branch": "stage-1", "slice": "S1", "touches": ["a.py"],
+                "branch": "side"}
+    (folder / "S1.json").write_text(json.dumps(manifest), encoding="utf-8")
+    problems = merge_gate.slice_scope_problems(repo, repo, "stage-1", side)
+    assert problems and "outside its manifest's touches: b.py" in problems[0]
+    manifest["touches"] = ["*.py"]
+    (folder / "S1.json").write_text(json.dumps(manifest), encoding="utf-8")
+    assert merge_gate.slice_scope_problems(repo, repo, "stage-1", side) == []
+
+
+# --- the audit ----------------------------------------------------------------------------------------------------
+
+def _reviewed_merge(repo: Path, branch: str) -> str:
+    sha = _sha(repo, branch)
+    _pass_all(repo, sha)
+    proc = _merge(repo, branch, f"merge: {branch}\n\n{_line(sha)}\n")
+    assert proc.returncode == 0, proc.stderr
+    return sha
+
+
+def test_the_audit_is_off_until_since_is_set(repo) -> None:
+    result = merge_gate.audit(repo, CONFIG)
+    assert result.ok and "not active" in result.summary
+
+
+def test_the_audit_passes_reviewed_merges_and_finds_a_direct_commit(repo) -> None:
+    since = _sha(repo, "main")
+    _reviewed_merge(repo, "stage-1")
+    config = dict(CONFIG, since=since)
+    result = merge_gate.audit(repo, config)
+    assert result.ok and "1 merge(s)" in result.summary
+    _commit(repo, "c.py", "c = 1\n", "feat: straight onto main")
+    result = merge_gate.audit(repo, config)
+    assert not result.ok and "without a merge" in result.problems[0]
+
+
+def test_the_audit_finds_a_cherry_pick_and_a_merge_without_its_line(repo) -> None:
+    since = _sha(repo, "main")
+    _git(repo, "cherry-pick", "side", check=False)  # conflicts with main's b = 2
+    _git(repo, "cherry-pick", "--abort", check=False)
+    _git(repo, "config", "core.hooksPath", str(repo / "no-hooks"))
+    _git(repo, "cherry-pick", "stage-1")
+    _git(repo, "merge", "--no-ff", "-m", "merge: side without a review", "side", check=False)
+    (repo / "b.py").write_text("b = 23\n", encoding="utf-8")
+    _git(repo, "add", "b.py")
+    _git(repo, "commit", "-q", "--no-edit")
+    result = merge_gate.audit(repo, dict(CONFIG, since=since))
+    kinds = " | ".join(result.problems)
+    assert not result.ok and "without a merge" in kinds and "no `Review-Verdict` line" in kinds
+
+
+def test_the_audit_checks_the_verdict_files_where_they_exist(repo) -> None:
+    since = _sha(repo, "main")
+    sha = _reviewed_merge(repo, "stage-1")
+    (repo / "runs" / "review" / sha[:12] / "tests-1.json").unlink()
+    result = merge_gate.audit(repo, dict(CONFIG, since=since))
+    assert not result.ok and "no tests verdict" in result.problems[0]
+
+
+def test_on_a_machine_without_verdict_files_the_audit_checks_the_lines_only(repo, tmp_path) -> None:
+    since = _sha(repo, "main")
+    _reviewed_merge(repo, "stage-1")
+    clone = tmp_path / "clone"
+    _git(tmp_path, "clone", "-q", str(repo), str(clone))
+    result = merge_gate.audit(clone, dict(CONFIG, since=since), ref="origin/main")
+    assert result.ok and "only the lines were checked" in result.summary
+
+
+def test_the_audit_finds_a_rewritten_history(repo) -> None:
+    since = _sha(repo, "main")
+    _git(repo, "config", "core.hooksPath", str(repo / "no-hooks"))
+    _git(repo, "reset", "-q", "--hard", "main~1")
+    result = merge_gate.audit(repo, dict(CONFIG, since=since))
+    assert not result.ok and "history was rewritten" in result.problems[0]
+
+
+def test_a_push_of_main_is_refused_when_the_audit_fails(repo, monkeypatch) -> None:
+    since = _sha(repo, "main")
+    _git(repo, "config", "core.hooksPath", str(repo / "no-hooks"))
+    head = _commit(repo, "c.py", "c = 1\n", "feat: straight onto main")
+    monkeypatch.setattr(merge_gate, "load_config", lambda root: dict(CONFIG, since=since))
+    other = f"refs/heads/stage-1 {_sha(repo, 'stage-1')} refs/heads/stage-1 {'0' * 40}"
+    assert merge_gate.hook_pre_push(repo, [other]) == 0
+    line = f"refs/heads/main {head} refs/heads/main {'0' * 40}"
+    assert merge_gate.hook_pre_push(repo, [line, ""]) == 1
+
+
+def test_the_command_line_reads_the_push_refs_from_stdin(repo, monkeypatch) -> None:
+    monkeypatch.chdir(repo)
+    monkeypatch.setattr(sys, "stdin", io.StringIO(""))
+    assert merge_gate.main(["pre-push", "origin", "url"]) == 0

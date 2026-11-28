@@ -569,9 +569,13 @@ def hooks_installed(root: Path = PROJECT_ROOT) -> bool:
 
 
 def install_hooks(root: Path = PROJECT_ROOT) -> str:
-    """Enables the versioned hooks in this working tree (`core.hooksPath`); `.git/hooks` no longer runs after this."""
+    """Enables the versioned hooks in this working tree (`core.hooksPath`); `.git/hooks` no longer runs after this.
+    281 (plan R, C6): `merge.ff false` too, because no hook runs during a fast-forward merge, so the merge gate would
+    not see it."""
     _git(root, "config", "core.hooksPath", HOOKS_DIR)
-    return f"core.hooksPath = {HOOKS_DIR}: the data guard runs before every commit and push"
+    _git(root, "config", "merge.ff", "false")
+    return (f"core.hooksPath = {HOOKS_DIR}: the data guard runs before every commit and push, the merge gate before "
+            "every merge; merge.ff = false: no merge goes past the hooks as a fast-forward")
 
 
 def report(findings: list[Finding], action: str) -> str:
