@@ -207,6 +207,9 @@ def test_a_command_that_only_looks_like_it_is_allowed(guard, monkeypatch, capsys
     "rg -nu KEY",
     "/usr/bin/grep -r KEY .",
     "GREP -R KEY .",
+    "grep --directories recurse KEY .",
+    "git -C C:/00/proj grep --untracked --no-exclude-standard KEY",
+    "git grep --no-index KEY",
 ])
 def test_a_helpers_search_that_could_reach_the_key_file_is_refused(guard, monkeypatch, capsys, command) -> None:
     for agent in ("jav-reviewer", "Explore"):
@@ -302,6 +305,38 @@ def test_a_task_in_another_case_or_without_colons_is_noted(guard, monkeypatch, c
     assert (guard.REVIEW_DIR / ("ef" * 6) / f"{lens}.started.jsonl").is_file()
 
 
+@pytest.mark.parametrize("before", ["head SHA {other} was the earlier run\n", '  "head_sha": "{other}",\n'])
+def test_a_task_naming_two_head_shas_is_not_noted_and_says_so(guard, monkeypatch, capsys, before) -> None:
+    other, real = "56" * 20, "78" * 20
+    task = before.format(other=other) + f"- lens: tests\n- head SHA: {real}\n"
+    payload = _call(None, "Agent", subagent_type="jav-reviewer", prompt=task, description="d")
+    code, _, err = _run(guard, monkeypatch, capsys, "pre-tool-use", payload)
+    assert code == 1 and "exactly one head SHA" in err
+    assert not guard.REVIEW_DIR.exists() or not list(guard.REVIEW_DIR.rglob("*.started.jsonl"))
+    same = f"- head SHA: {real}\n- lens: tests\nhead_sha: {real}\n"  # the same one twice is one
+    payload = _call(None, "Agent", subagent_type="jav-reviewer", prompt=same, description="d")
+    assert _run(guard, monkeypatch, capsys, "pre-tool-use", payload)[0] == 0
+
+
+def test_the_leads_shell_call_whose_input_is_not_an_object_is_shown_and_logged(guard, monkeypatch, capsys) -> None:
+    for tool_input in ("x", []):
+        payload = _call(None, "Bash")
+        payload["tool_input"] = tool_input
+        code, _, err = _run(guard, monkeypatch, capsys, "pre-tool-use", payload)
+        assert code == 1 and "goes on unchecked" in err and _log(guard)[-1]["decision"] == "guard-failed"
+    assert _run(guard, monkeypatch, capsys, "pre-tool-use", {"tool_name": "Bash", "session_id": "s"})[0] == 0
+
+
+def test_a_character_utf8_cannot_hold_is_logged_as_its_escape_and_the_refusal_stands(guard, monkeypatch,
+                                                                                     capsys) -> None:
+    command = f"cat {KEY} \udc80"
+    code, _, err = _run(guard, monkeypatch, capsys, "pre-tool-use", _call(None, "Bash", command=command))
+    assert code == 2 and "key file" in err
+    entry = _log(guard)[-1]
+    assert entry["decision"] == "deny" and entry["target"] == command  # the escape reads back as the same text
+    assert "\\udc80" in guard.GUARD_LOG.read_text(encoding="utf-8")
+
+
 def test_the_head_sha_comes_from_the_task_line_not_from_the_prose(guard, monkeypatch, capsys) -> None:
     other, real = "12" * 20, "34" * 20
     task = f"The earlier run on head SHA {other} passed.\n- lens: rules\n- head SHA: {real}\n"
@@ -313,7 +348,7 @@ def test_the_head_sha_comes_from_the_task_line_not_from_the_prose(guard, monkeyp
 
 @pytest.mark.parametrize("agent, tool", [("jav-reviewer", "Bash"), ("general-purpose", "Write"),
                                          ("jav-reviewer", HANDBACK_TOOL)])
-@pytest.mark.parametrize("tool_input", ["x", ["a"], 3])
+@pytest.mark.parametrize("tool_input", ["x", ["a"], 3, "", [], 0, False])  # an empty one is no object either
 def test_a_helpers_call_whose_input_is_not_an_object_is_refused(guard, monkeypatch, capsys, agent, tool,
                                                                 tool_input) -> None:
     payload = _call(agent, tool)
@@ -552,6 +587,16 @@ def test_the_settings_file_registers_the_guard_and_its_deny_rules(guard) -> None
     assert guard._hook_registered(settings, "SubagentStop", ["jav-reviewer"], "agent_guard.py reviewer-stop")
     assert set(guard.REQUIRED_DENY) <= set(settings["permissions"]["deny"])
     assert not guard._hook_registered(settings, "PreToolUse", ["Read"], "agent_guard.py pre-tool-use")
+
+
+def test_the_project_turns_off_the_plugin_that_would_grow_claude_md_again() -> None:
+    """The owner's decision: CLAUDE.md holds the standing rules only, and this plugin writes session state and the
+    command list back into it. A value that is not a boolean would make Claude Code reject the whole file, hooks
+    included, so each value must be exactly true or false."""
+    settings = json.loads((ROOT / ".claude" / "settings.json").read_text(encoding="utf-8"))
+    plugins = settings["enabledPlugins"]
+    assert plugins["claude-md-management@claude-plugins-official"] is False
+    assert all(isinstance(v, bool) and "@" in k for k, v in plugins.items())
 
 
 def test_the_canary_proves_a_refused_and_logged_write(guard, monkeypatch, capsys) -> None:

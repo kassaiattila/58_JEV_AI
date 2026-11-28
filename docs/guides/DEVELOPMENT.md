@@ -105,7 +105,10 @@ Types: `feat` (new capability), `fix` (bug), `refactor` (no behaviour change), `
   expansion or a program that opens the file itself is not caught: the guard stops a mistake, not a determined
   attempt. The deny rules of `.claude/settings.json` keep the file tools from reading `.env`, the session from writing
   a verdict, and from starting a helper agent in a worktree of its own (`Agent(isolation:*)`): until the implementer's
-  guard of the parallel mode exists, no helper gets a worktree to write in. `python scripts/hooks/agent_guard.py doctor` checks the registration, the git
+  guard of the parallel mode exists, no helper gets a worktree to write in. The same file turns off the
+  claude-md-management plugin for this project (`enabledPlugins`; the owner's decision: CLAUDE.md holds the standing
+  rules only, and that plugin writes session state back into it; `/reload-plugins` applies it in a running session).
+  `python scripts/hooks/agent_guard.py doctor` checks the registration, the git
   settings and the interpreter; `--canary` and `--check` prove that a reviewer's shell write is refused and its report
   reaches the guard. The review and merge steps: `.claude/skills/jav-review-gate/SKILL.md`. A helper agent's worktree,
   once allowed, is made under the main checkout's `.claude/worktrees/` (git-ignored), branched from the remote `main`

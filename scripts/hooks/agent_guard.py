@@ -67,7 +67,9 @@ _KEY_FILE = re.compile(r"(?<![\w.-])\.env(?:\.(?!example(?![\w.-]))[\w.-]+)?(?![
 _QUOTED = re.compile(r"'[^']*'|\"(?:[^\"\\]|\\.)*\"")  # a shell expands no pattern inside quotes
 _PROGRAM_ARGS = re.compile(r"(?:^|[\s|&;(/\\])(grep|rg)(?:\.exe)?\s([^|&;]*)", re.IGNORECASE)
 _LONG_REACH = {
-    "grep": re.compile(r"(?:^|\s)(?:--recursive|--dereference-recursive|--directories=recurse|-d\s*recurse)(?=\s|$)"),
+    # `git grep` reads ignored files with --no-exclude-standard or --no-index
+    "grep": re.compile(r"(?:^|\s)(?:--recursive|--dereference-recursive|--directories[=\s]\s*recurse|-d\s*recurse"
+                       r"|--no-exclude-standard|--no-index)(?=\s|$)"),
     "rg": re.compile(r"(?:^|\s)(?:--hidden|--no-ignore[\w-]*|--unrestricted)(?=\s|$)"),
 }
 # the short options that reach the file, and those that take a value (the rest of a cluster is that value: `-trust`)
@@ -157,11 +159,13 @@ def load_config() -> dict:
 def _append(path: Path, record: dict) -> None:
     """Best effort: a log that cannot be written is named on stderr, and the decision it records still stands (a
     refusal must not turn into an exit code Claude Code does not treat as one)."""
+    # a character UTF-8 cannot hold (a lone surrogate in a command) is written as its escape, not lost or raised
+    line = json.dumps(record, ensure_ascii=False).encode("utf-8", "backslashreplace").decode("utf-8")
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("a", encoding="utf-8", newline="\n") as fh:
-            fh.write(json.dumps(record, ensure_ascii=False) + "\n")
-    except OSError as exc:
+            fh.write(line + "\n")
+    except (OSError, ValueError) as exc:
         print(f"[agent-guard] the log {path} could not be written ({exc}); the decision stands", file=sys.stderr)
 
 
@@ -173,7 +177,9 @@ def log_guard(payload: dict, decision: str, reason: str, target: str = "") -> No
 
 
 def _input_keys(payload: dict) -> list[str]:
-    tool_input = payload.get("tool_input") or {}
+    tool_input = payload.get("tool_input")
+    if tool_input is None:
+        return []
     return sorted(tool_input.keys()) if isinstance(tool_input, dict) else [f"<{type(tool_input).__name__}>"]
 
 
@@ -326,8 +332,9 @@ def decide(payload: dict, config: dict) -> tuple[bool, str, str]:
 # the jav-review-gate skill's task lines `- lens: <lens>` and `- head SHA: <40 characters>`, in any case
 _TASK_LENS = re.compile(r"(?im)^\W*lens\b\W*([a-z]+)")
 _TASK_SHA = re.compile(r"(?im)^\W*head[ _-]?sha\b\W*([0-9a-f]{40})\b")  # the task line, not a hash in the prose
-UNNOTED = ("the reviewer's task names no known lens and head SHA (the lines `- lens: <lens>` and `- head SHA: <40 "
-           "characters>` of the jav-review-gate skill), so its start is not noted for the merge gate: if its verdict "
+UNNOTED = ("the reviewer's task does not name a known lens and exactly one head SHA (the lines `- lens: <lens>` and "
+           "`- head SHA: <40 characters>` of the jav-review-gate skill, a line each), so its start is not noted for the "
+           "merge gate: if its verdict "
            "is not recorded, an earlier PASS of that lens would stand. Stop it and start it with those lines")
 
 
@@ -338,12 +345,13 @@ def note_reviewer_start(payload: dict, config: dict) -> Path | None:
     record failed, never leaves an earlier PASS standing. None when the task names no known lens and head SHA (the
     doctor's canary run). A start that cannot be written raises: the caller names it."""
     prompt = str((payload.get("tool_input") or {}).get("prompt") or "")
-    found_lens, found_sha = _TASK_LENS.search(prompt), _TASK_SHA.search(prompt)
+    found_lens = _TASK_LENS.search(prompt)
+    shas = {m.lower() for m in _TASK_SHA.findall(prompt)}  # two different ones: which was reviewed is not known
     known = set(config.get("lenses", {}).get("required", [])) | set(config.get("lenses", {}).get("advisory", []))
     lens = found_lens.group(1).lower() if found_lens else ""
-    if not found_sha or lens not in known:
+    if len(shas) != 1 or lens not in known:
         return None
-    sha = found_sha.group(1).lower()
+    sha = shas.pop()
     path = REVIEW_DIR / sha[:12] / f"{lens}.started.jsonl"
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8", newline="\n") as fh:
@@ -353,8 +361,11 @@ def note_reviewer_start(payload: dict, config: dict) -> Path | None:
 
 
 def _tool_input(payload: dict) -> dict:
-    """The call's input; one that is not an object is an error, never read as empty."""
-    tool_input = payload.get("tool_input") or {}
+    """The call's input; only a missing one is empty, and one that is not an object (an empty string or list
+    included) is an error, never read as empty."""
+    tool_input = payload.get("tool_input")
+    if tool_input is None:
+        return {}
     if not isinstance(tool_input, dict):
         raise ValueError(f"the tool input is not an object ({type(tool_input).__name__})")
     return tool_input
@@ -366,8 +377,12 @@ def pre_tool_use(payload: dict) -> int:
         # more than starting Python
         if payload.get("tool_name") not in SHELL_TOOLS:
             return 0
-        tool_input = payload.get("tool_input")
-        command = str(tool_input.get("command") or "") if isinstance(tool_input, dict) else ""
+        try:
+            command = str(_tool_input(payload).get("command") or "")
+        except ValueError as exc:  # the command cannot be checked: it goes on, visibly (exit 1) and logged
+            log_guard(payload, "guard-failed", f"the guard failed: {exc}", "")
+            print(f"[agent-guard] the guard failed ({exc}); the lead's command goes on unchecked", file=sys.stderr)
+            return 1
         reason = key_file_reason(command, helper=False)
         if reason is None:
             return 0

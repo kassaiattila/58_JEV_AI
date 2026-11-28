@@ -8,6 +8,9 @@
       "Agent(isolation:*)"
     ]
   },
+  "enabledPlugins": {
+    "claude-md-management@claude-plugins-official": false
+  },
   "hooks": {
     "SessionStart": [
       {
