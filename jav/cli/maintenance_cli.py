@@ -101,6 +101,30 @@ def cmd_test_worktree(args: argparse.Namespace) -> int:
     return 0 if ok else 1
 
 
+def cmd_stage_metrics(args: argparse.Namespace) -> int:
+    """281 (plan R, R0): the stage metrics of `main`'s merges, from git (free, read-only)."""
+    from jav.core.config import PROJECT_ROOT
+    from jav.core.devstate import docs_root
+    from jav.devtools import stage_metrics
+
+    try:
+        stages = [s.strip() for s in args.stages.split(",") if s.strip()] if args.stages else None
+        result = stage_metrics.measure(PROJECT_ROOT, ref=args.ref, stages=stages,
+                                       slices=stage_metrics.parse_slices(args.slices), gap_minutes=args.gap_minutes,
+                                       handoffs_dir=docs_root() / "docs" / "handoffs")
+    except stage_metrics.StageMetricsError as exc:
+        print(f"no stage metrics: {exc}")
+        return 2
+    for line in stage_metrics.table(result):
+        print(line)
+    if args.out:
+        out = Path(args.out)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        print(f"written: {out}")
+    return 0
+
+
 def cmd_data_guard(args: argparse.Namespace) -> int:
     from jav.devtools import data_guard
     from jav.core.config import PROJECT_ROOT
@@ -923,6 +947,16 @@ def register(sub) -> None:
     p = sub.add_parser("test-worktree", help="the full test suite (pytest + UI) in a separate git worktree, with the uncommitted changes, so the main working tree stays free meanwhile")
     p.add_argument("--no-ui", action="store_true", help="pytest only")
     p.set_defaults(fn=cmd_test_worktree)
+    p = sub.add_parser("stage-metrics", help="281: each stage's duration, active time, commits, merge conflicts and "
+                                             "the later fixes on its files, from main's merges (free, read-only)")
+    p.add_argument("--ref", default="main", help="the branch whose first-parent merges are the stages (default main)")
+    p.add_argument("--stages", help="only these stages, comma separated (e.g. 274,277,278,279)")
+    p.add_argument("--slices", action="append", default=[], metavar="STAGE=N",
+                   help="a stage's number of slices (else counted from the commits' slice tags); repeatable")
+    p.add_argument("--gap-minutes", type=float, default=45.0,
+                   help="gaps between commits shorter than this count as active time (default 45)")
+    p.add_argument("--out", help="also write the result as JSON to this file (e.g. runs/r281/baseline.json)")
+    p.set_defaults(fn=cmd_stage_metrics)
     p = sub.add_parser("data-guard", help="data guard: scan the tracked files (personal data, keys, internal material)")
     p.add_argument("--all", action="store_true", help="print where the tolerated known values are too (masked)")
     p.set_defaults(fn=cmd_data_guard)

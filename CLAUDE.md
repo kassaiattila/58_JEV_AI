@@ -95,6 +95,7 @@ python -m jav.cli trace [--points | --point P | --subject KIND:ID | --run R | --
 python -m jav.cli rules-preview <file> --candidate F | --ref REF [--store COPY] [--replay BACKUP --work W --out-dir D]   # 224 a rule file's proposed version tried on the traced decisions (free)
 python -m jav.cli backup [--with-docs] [--with-burr] [--copy-to <dir>] | burr-prune [--no-vacuum]   # store backup (daily: --scheduled) | thin out the Burr state store
 python -m jav.cli hooks-install | data-guard [--all]        # 071 data guard: enable the git hooks (once per clone) | scan the tracked tree
+python -m jav.cli stage-metrics [--stages A,B] [--slices A=N] [--out F]   # 281 each stage's duration, active time, conflicts and later fixes, from main's merges (free)
 python -m jav.cli deps-audit [--show]                       # 075 known vulnerabilities in the pinned packages (weekly with the daily backup)
 python -m jav.devtools.capability_catalog                  # deterministic inventory of types and intents
 ```

@@ -73,6 +73,8 @@ Types: `feat` (new capability), `fix` (bug), `refactor` (no behaviour change), `
   - Each rule runs in a process of its own, once with the rule files in use now and once with a copy of `configs/` holding the candidate; nothing is written and no AI is asked. The candidate must be a rule file some decision point reads; a broken one is refused with its error.
   - The effect on whole items (the steps after a changed decision): `--replay <backup folder> --work <folder> --out-dir <folder>` replays a sample twice, with the rules in use now and with the candidate, under the replay's rules above, and lists the views that differ (exit code 3 if a replay made a live call).
 
+- **Stage metrics** (free, read-only; `jav/devtools/stage_metrics.py`). `python -m jav.cli stage-metrics [--stages 274,277] [--slices 274=7] [--out runs/<name>.json]` reads `main`'s first-parent merges: a stage is the number in the parentheses that end a merge subject. Per stage it gives the wall-clock and the active hours (the gaps between commits shorter than 45 minutes), the commits per slice, the merges whose parents conflict (`git merge-tree`), and the `fix` commits of the next two stages on the stage's code, configuration and test files. These are estimates from git alone: work that left no commit does not show, so compare stages measured the same way and name the slice counts used.
+
 ## 4. How a session runs
 
 1. **Start:** `python -m jav.cli preflight`, the latest handoff, `git status` and `git log --oneline -10`. Then a short summary and agreement with the owner (CLAUDE.md §2).
