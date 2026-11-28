@@ -137,7 +137,7 @@ def project_roots() -> list[Path]:
 
 def resolve_target(raw: str, cwd: str | None) -> Path:
     text = raw.replace("\\", "/")
-    if re.match(r"^/[A-Za-z]/", text):  # a Git Bash path such as /c/00_DEV_LOCAL/...
+    if re.match(r"^/[A-Za-z]/", text):  # a Git Bash path such as /c/work/repo/...
         text = f"{text[1]}:{text[2:]}"
     path = Path(text)
     if not path.is_absolute():
@@ -693,7 +693,7 @@ def main(argv: list[str] | None = None) -> int:
         if reconfigure is not None:
             try:
                 reconfigure(encoding="utf-8")
-            except ValueError:
+            except ValueError:  # a redirected or closed stream
                 pass
     args = sys.argv[1:] if argv is None else argv
     command = args[0] if args else ""

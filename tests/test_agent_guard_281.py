@@ -180,7 +180,26 @@ def test_a_broken_config_refuses_a_helper_but_not_the_lead(guard, monkeypatch, c
     broken.write_text("{not json", encoding="utf-8")
     monkeypatch.setattr(guard, "CONFIG", broken)
     assert _run(guard, monkeypatch, capsys, "pre-tool-use", _call("Explore", "Bash", command="ls"))[0] == 2
-    assert _run(guard, monkeypatch, capsys, "pre-tool-use", _call(None, "Bash", command="ls"))[0] == 0
+    # the lead's Agent call is the one lead call the guard checks, so it is the one that meets the broken config
+    code, _, err = _run(guard, monkeypatch, capsys, "pre-tool-use",
+                        _call(None, "Agent", subagent_type="Explore", prompt="p", description="d"))
+    assert code == 0 and "the lead's call goes on" in err
+
+
+def test_the_lead_starts_an_implementer_in_the_parallel_mode(guard, monkeypatch, capsys) -> None:
+    guard.STATE.parent.mkdir(parents=True, exist_ok=True)
+    guard.STATE.write_text(json.dumps({"enabled": True}), encoding="utf-8")
+    code, _, _ = _run(guard, monkeypatch, capsys, "pre-tool-use",
+                      _call(None, "Agent", subagent_type="jav-implementer", prompt="p", description="d"))
+    assert code == 0 and _log(guard)[-1]["decision"] == "allow"
+
+
+def test_each_helper_start_and_stop_is_logged_with_the_inputs_field_names(guard, monkeypatch, capsys) -> None:
+    payload = {"hook_event_name": "SubagentStart", "agent_type": "jav-reviewer", "agent_id": "r1", "session_id": "s1"}
+    assert _run(guard, monkeypatch, capsys, "log-event", payload) == (0, "", "")
+    entry = json.loads(guard.EVENTS_LOG.read_text(encoding="utf-8").splitlines()[-1])
+    assert (entry["event"], entry["agent_type"], entry["agent_id"]) == ("SubagentStart", "jav-reviewer", "r1")
+    assert entry["keys"] == sorted(payload)
 
 
 # --- reviewer-stop -------------------------------------------------------------------------------------------------
@@ -294,6 +313,16 @@ def test_a_broken_guard_lets_the_hand_back_go_unrecorded(guard, monkeypatch, cap
     assert _log(guard)[-1]["decision"] == "verdict-not-recorded"
 
 
+def test_a_broken_guard_at_the_reviewers_stop_says_the_verdict_was_not_recorded(guard, monkeypatch, capsys, repo,
+                                                                                 tmp_path) -> None:
+    broken = tmp_path / "dev_gate.json"
+    broken.write_text("{not json", encoding="utf-8")
+    monkeypatch.setattr(guard, "CONFIG", broken)
+    code, out, err = _run(guard, monkeypatch, capsys, "reviewer-stop", _stop(_verdict(repo)))
+    assert (code, out) == (1, "") and "could not be recorded" in err
+    assert not (repo / "runs" / "review").exists()
+
+
 def test_another_helpers_hand_back_is_not_judged(guard, monkeypatch, capsys) -> None:
     payload = _handback(None)
     payload["agent_type"] = "Explore"
@@ -374,6 +403,19 @@ def test_a_linked_worktree_finds_its_main_checkout(guard, repo, tmp_path) -> Non
     _git(repo, "worktree", "add", "-q", "-b", "dev-1", str(worktree))
     assert guard.main_checkout(worktree).resolve() == repo.resolve()
     assert guard.main_checkout(repo) == repo
+
+
+def test_a_worktree_whose_commondir_cannot_be_read_still_finds_its_main_checkout(guard, repo, tmp_path,
+                                                                                  capsys) -> None:
+    # the main checkout decides which folders a helper may not write into, so the fallback must not land in .git
+    worktree = tmp_path / "proj_worktrees" / "dev"
+    _git(repo, "worktree", "add", "-q", "-b", "dev-1", str(worktree))
+    commondir = repo / ".git" / "worktrees" / "dev" / "commondir"
+    assert commondir.is_file()
+    commondir.unlink()
+    assert guard.main_checkout(worktree).resolve() == repo.resolve()
+    err = capsys.readouterr().err
+    assert "commondir" in err and "cannot be read" in err
 
 
 @pytest.mark.skipif(shutil.which("sh") is None, reason="needs a POSIX shell")

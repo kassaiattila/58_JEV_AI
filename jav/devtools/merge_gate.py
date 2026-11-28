@@ -551,7 +551,7 @@ def main(argv: list[str] | None = None) -> int:
         if reconfigure is not None:
             try:
                 reconfigure(encoding="utf-8")
-            except ValueError:
+            except ValueError:  # a redirected or closed stream
                 pass
     parser = argparse.ArgumentParser(prog="merge_gate", description="The merge gate (plan R, C6).")
     sub = parser.add_subparsers(dest="command", required=True)

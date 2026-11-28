@@ -407,6 +407,19 @@ def test_on_a_machine_without_verdict_files_the_audit_checks_the_lines_only(repo
     assert result.ok and "only the lines were checked" in result.summary
 
 
+def test_the_audit_names_an_unknown_since_and_an_octopus_merge(repo) -> None:
+    result = merge_gate.audit(repo, dict(CONFIG, since="no-such-commit"))
+    assert not result.ok and "is not a commit" in result.problems[0]
+    since = _sha(repo, "main")
+    _git(repo, "config", "core.hooksPath", str(repo / "no-hooks"))
+    _git(repo, "switch", "-q", "-c", "other", "main~1")
+    _commit(repo, "c.py", "c = 1\n", "feat: c (3)")
+    _git(repo, "switch", "-q", "main")
+    _git(repo, "merge", "-q", "-m", "merge: two at once", "stage-1", "other")
+    result = merge_gate.audit(repo, dict(CONFIG, since=since))
+    assert not result.ok and "an octopus merge" in result.problems[0]
+
+
 def test_the_audit_finds_a_rewritten_history(repo) -> None:
     since = _sha(repo, "main")
     _git(repo, "config", "core.hooksPath", str(repo / "no-hooks"))
