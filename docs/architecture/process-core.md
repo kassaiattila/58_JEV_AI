@@ -1,9 +1,11 @@
 # Architecture: The process core: cases, steps and human tasks
 
-**Plain-language summary.** The process core follows a business matter, a case, from start to finish, possibly over days: its steps, its
-history, the events it receives, the handovers it sends, its timers, and the human tasks that wait for a
-person. This page describes the core, how the workflows run as cases, and the list of what waits for a person.
-The five pages after it describe the rest of the core (16.2–16.6).
+**Plain-language summary.** The process core follows a business matter, a case, from start to finish, possibly over
+days: its steps, its history, the events it receives, the handovers it sends, its timers, and the human tasks that
+wait for a person. This page describes the core, how the workflows run as cases, and the list of what waits for a
+person. The five pages after it (16.2–16.6) describe what was built with and on the core: the rules and the decision
+trace, the process packs, the products and the insurance quote, the earlier kinds of work as packs, and the settings
+and operation.
 
 This page is one part of the [architecture](../ARCHITECTURE.md); the overview lists all of them.
 

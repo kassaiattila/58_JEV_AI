@@ -1,9 +1,10 @@
 # Architecture: Capabilities and process packs
 
-**Plain-language summary.** A process is built only from general capabilities, described as data in a process pack. This page describes
-the capability registry and the process packs, how a case is started and shown, the sending and the waiting
-for a reply, the partner register, a process's own values and rule values, and why a case keeps the versions
-it started with.
+**Plain-language summary.** A process is built only from general capabilities, described as data in a process pack. A
+pack is a versioned file that names the capabilities of its steps, the resources and values its cases use, and the
+partners they deal with. This page describes the capability registry and the process packs, how a case is started and
+shown, the sending and the waiting for a reply, the partner register, a process's own values and rule values, and why
+a case keeps the versions it started with.
 
 This page is one part of the [architecture](../ARCHITECTURE.md); the overview lists all of them.
 
