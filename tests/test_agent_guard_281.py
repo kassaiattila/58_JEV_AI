@@ -225,9 +225,10 @@ def test_a_helpers_ordinary_search_passes(guard, monkeypatch, capsys, command) -
     assert _run(guard, monkeypatch, capsys, "pre-tool-use", _call("Explore", "Bash", command=command))[0] == 0
 
 
-def test_an_implementer_is_refused_until_its_guard_exists(guard, monkeypatch, capsys) -> None:
-    code, _, err = _run(guard, monkeypatch, capsys, "pre-tool-use", _call("jav-implementer", "Bash", command="ls"))
-    assert code == 2 and "R5" in err
+def test_an_implementer_that_is_not_bound_writes_nothing(guard, monkeypatch, capsys) -> None:
+    payload = _call("jav-implementer", "Write", file_path=str(ROOT / "jav" / "x.py"), content="x")
+    code, _, err = _run(guard, monkeypatch, capsys, "pre-tool-use", payload)
+    assert code == 2 and "before your slice is bound" in err  # the whole mode: tests/test_parallel_mode_281.py
 
 
 def test_another_helper_writes_nowhere_in_the_repository_or_its_worktrees(guard, monkeypatch, capsys, repo,
@@ -387,12 +388,13 @@ def test_a_start_that_cannot_be_noted_is_shown_and_logged(guard, monkeypatch, ca
     assert _log(guard)[-1]["decision"] == "guard-failed"
 
 
-def test_the_lead_starts_an_implementer_in_the_parallel_mode(guard, monkeypatch, capsys) -> None:
+def test_in_the_parallel_mode_an_implementer_still_needs_its_slice(guard, monkeypatch, capsys) -> None:
     guard.STATE.parent.mkdir(parents=True, exist_ok=True)
-    guard.STATE.write_text(json.dumps({"enabled": True}), encoding="utf-8")
-    code, _, _ = _run(guard, monkeypatch, capsys, "pre-tool-use",
-                      _call(None, "Agent", subagent_type="jav-implementer", prompt="p", description="d"))
-    assert code == 0 and _log(guard)[-1]["decision"] == "allow"
+    guard.STATE.write_text(json.dumps({"enabled": True, "stage_branch": "stage-1", "max_implementers": 2,
+                                       "doctor": guard._now().isoformat()}), encoding="utf-8")
+    code, _, err = _run(guard, monkeypatch, capsys, "pre-tool-use",
+                        _call(None, "Agent", subagent_type="jav-implementer", prompt="p", description="d"))
+    assert code == 2 and "exactly one slice" in err and _log(guard)[-1]["decision"] == "deny"
 
 
 def test_each_helper_start_and_stop_is_logged_with_the_inputs_field_names(guard, monkeypatch, capsys) -> None:

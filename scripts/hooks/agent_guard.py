@@ -9,12 +9,25 @@ guard really runs: a hook that is not registered, or a missing interpreter, woul
 Subcommands (the hooks are registered in `.claude/settings.json`, through `scripts/hooks/run_hook.sh`):
 
 - `pre-tool-use` (PreToolUse: Edit, Write, NotebookEdit, Bash, PowerShell, Agent, SubagentHandback) decides by the
-  input's `agent_type`. The lead (no `agent_type`) is let through, except an Agent call that starts a
-  `jav-implementer` outside the parallel mode. `jav-reviewer`: no writing tool, no PowerShell, no Agent, Bash only on
-  the read-only list of `configs/dev_gate.json`. `jav-implementer`: refused until its guard arrives (plan R, R5). Any
-  other helper: no Edit, Write or NotebookEdit inside the repository or its worktrees. A refusal exits with code 2 and
-  is logged to `runs/parallel/guard.log` of the main checkout (best effort: a log that cannot be written does not undo
-  a refusal). An input that is not a JSON object is refused for a helper agent and warned about for the lead.
+  input's `agent_type`. The lead (no `agent_type`) is let through, except a shell command that names a key file, and
+  an Agent call that starts a `jav-implementer` (only in the parallel mode, for an issued slice, under the ceiling).
+  `jav-reviewer`: no writing tool, no PowerShell, no Agent, Bash only on the read-only list of `configs/dev_gate.json`.
+  `jav-implementer`: writes only inside its own worktree and its slice's `touches`, after its first command bound it
+  to the slice; Bash only on the implementer's list; what the guard lets through it also approves, so a background
+  implementer never waits on a permission prompt. Any other helper: no Edit, Write or NotebookEdit inside the
+  repository or its worktrees. A refusal exits with code 2 and is logged to `runs/parallel/guard.log` of the main
+  checkout (best effort: a log that cannot be written does not undo a refusal). An input that is not a JSON object is
+  refused for a helper agent and warned about for the lead.
+- The implementer's final report (SubagentHandback, and `implementer-stop` on SubagentStop for a plain final message)
+  must follow plan R's contract C3 and match its worktree: the real head, nothing uncommitted, no change outside the
+  slice's `touches`, no key file, the canary write refused. Otherwise the report is refused with a numbered list,
+  `implementer.report_refusals` times; then it goes, and the slice is `returned`.
+- The parallel mode (the lead's commands): `plan-check <stage branch>`, `on --stage-branch <branch> [--max N]`, `off`,
+  `status`, `issue <slice>`, `cleanup <slice>`; the implementer's `bind <slice>` (its first command; the hook binds it,
+  the command prints the slice) and `status`. Slice manifests: `runs/parallel/<stage branch>/slices/<slice>.json` of
+  the main checkout (contract C2); the state: `.claude/parallel/state.json` of the lead's checkout (contract C9). The
+  owner's condition (DECISIONS 281): no key file in an implementer's worktree and no API key in the environment,
+  checked at `on`, at `issue`, at the implementer's start and at its report.
 - The reviewer's final report: a helper agent ends its run with the SubagentHandback tool, whose `message` is the
   report. The guard reads the verdict block at its end (schema `jav.review/2`) on that call, checks it, and records it
   under `runs/review/<sha12>/<lens>-<n>.json` (and `.md`) of the main checkout. An invalid block refuses the call with
@@ -36,10 +49,14 @@ Standard library only: the hooks run before any project package is importable.
 
 from __future__ import annotations
 
+import contextlib
+import fnmatch
 import json
 import os
 import re
 import sys
+import time
+from collections.abc import Generator
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -191,8 +208,8 @@ def _norm(path: Path) -> str:
 
 def project_roots() -> list[Path]:
     """The folders no helper may write into: the main checkout (its own `.claude/worktrees/` included) and the sibling
-    folder of the linked worktrees (`<main>_worktrees`). A bound implementer's own worktree becomes the exception with
-    its guard (plan R, R5); until then every implementer call is refused."""
+    folder of the linked worktrees (`<main>_worktrees`). A bound implementer has its own rule (`decide_implementer`):
+    its worktree and its slice's `touches` only."""
     return [MAIN, MAIN.parent / f"{MAIN.name}_worktrees"]
 
 
@@ -218,6 +235,7 @@ def inside_project(path: Path) -> bool:
 # --- the reviewer's command list -----------------------------------------------------------------------------------
 
 _SPLIT = {"|", "&&", "||"}
+_ENV_ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 
 
 def split_command(command: str) -> list[list[str]] | None:
@@ -241,7 +259,8 @@ def split_command(command: str) -> list[list[str]] | None:
         if token and all(ch in "();<>|&" for ch in token):
             return None
         segments[-1].append(token)
-    if any(not seg for seg in segments) or any("=" in seg[0] and "/" not in seg[0] for seg in segments):
+    # an environment assignment (`NAME=value cmd`, a path value included) would change what the program does
+    if any(not seg for seg in segments) or any(_ENV_ASSIGNMENT.match(seg[0]) for seg in segments):
         return None
     return segments
 
@@ -287,22 +306,14 @@ def check_readonly(command: str, rules: dict) -> str | None:
 
 # --- pre-tool-use --------------------------------------------------------------------------------------------------
 
-def parallel_enabled() -> bool:
-    try:
-        return bool(json.loads(STATE.read_text(encoding="utf-8")).get("enabled"))
-    except (OSError, ValueError):
-        return False
-
-
 def decide(payload: dict, config: dict) -> tuple[bool, str, str]:
     """(allowed, reason, target) for one tool call."""
     agent = payload.get("agent_type")
     tool = payload.get("tool_name") or ""
     tool_input = _tool_input(payload)
     if not agent:  # the lead
-        if tool == "Agent" and tool_input.get("subagent_type") == IMPLEMENTER and not parallel_enabled():
-            return False, ("a jav-implementer starts only in the parallel mode, with an issued slice "
-                           "(agent_guard.py on; plan R, R5)"), IMPLEMENTER
+        if tool == "Agent" and tool_input.get("subagent_type") == IMPLEMENTER:
+            return start_implementer(payload, tool_input, config)
         return True, "", ""
     if tool in SHELL_TOOLS:
         command = str(tool_input.get("command") or "")
@@ -319,7 +330,7 @@ def decide(payload: dict, config: dict) -> tuple[bool, str, str]:
             return reason is None, reason or "", command
         return True, "", ""
     if agent == IMPLEMENTER:
-        return False, ("the jav-implementer's guard is not built yet (plan R, R5); stop and report to the lead"), tool
+        return decide_implementer(payload, tool, tool_input, config)
     if tool in WRITE_TOOLS:
         raw = str(tool_input.get("file_path") or tool_input.get("notebook_path") or "")
         target = resolve_target(raw, payload.get("cwd")) if raw else None
@@ -384,6 +395,9 @@ def pre_tool_use(payload: dict) -> int:
             print(f"[agent-guard] the guard failed ({exc}); the lead's command goes on unchecked", file=sys.stderr)
             return 1
         reason = key_file_reason(command, helper=False)
+        if reason is None and payload.get("permission_mode") == "bypassPermissions" and _PARALLEL_ON.search(command):
+            reason = ("the parallel mode does not start in the bypassPermissions mode (plan R, R5): every implementer "
+                      "would run without any permission check; switch the session's mode first")
         if reason is None:
             return 0
         log_guard(payload, "deny", reason, command)
@@ -391,6 +405,8 @@ def pre_tool_use(payload: dict) -> int:
         return 2
     if payload.get("tool_name") == HANDBACK and payload.get("agent_type") == REVIEWER:
         return reviewer_handback(payload)
+    if payload.get("tool_name") == HANDBACK and payload.get("agent_type") == IMPLEMENTER:
+        return implementer_handback(payload)
     subagent = ""
     lead_starts_agent = payload.get("tool_name") == "Agent" and not payload.get("agent_type")
     unnoted = False
@@ -405,6 +421,10 @@ def pre_tool_use(payload: dict) -> int:
         if payload.get("agent_type"):
             print(f"[agent-guard] the guard failed ({exc}); the call is refused. Report this to the lead.", file=sys.stderr)
             return 2
+        if subagent == IMPLEMENTER:  # an implementer starts only through a guard that checked its slice
+            log_guard(payload, "deny", f"the guard failed: {exc}", subagent)
+            print(f"[agent-guard] the guard failed ({exc}); no implementer starts unchecked.", file=sys.stderr)
+            return 2
         # the lead's agent start goes on, but visibly (exit 1 shows the reason) and logged: what the guard should have
         # checked or noted for it was not
         log_guard(payload, "guard-failed", f"the guard failed: {exc}", subagent)
@@ -418,6 +438,11 @@ def pre_tool_use(payload: dict) -> int:
         print(f"[agent-guard] {UNNOTED}", file=sys.stderr)
         return 1
     if allowed:
+        if payload.get("agent_type") == IMPLEMENTER and payload.get("tool_name") in (*WRITE_TOOLS, "Bash"):
+            # what the guard checked it also approves: a background implementer would otherwise wait on a prompt
+            print(json.dumps({"hookSpecificOutput": {
+                "hookEventName": "PreToolUse", "permissionDecision": "allow",
+                "permissionDecisionReason": "the role guard checked it against the slice (plan R, C5)"}}))
         return 0
     if payload.get("tool_name") != "Agent" or payload.get("agent_type"):
         log_guard(payload, "deny", reason, target)
@@ -619,6 +644,896 @@ def reviewer_stop(payload: dict) -> tuple[int, dict | None]:
     return 0, (None if reason is None else {"decision": "block", "reason": reason})
 
 
+# --- the parallel mode: slices, the implementer, the state (plan R, contracts C2-C5 and C9) --------------------------
+
+SLICE_SCHEMA = "jav.slice/2"
+SLICE_STATUSES = ("planned", "issued", "running", "reported", "reviewed", "merged", "returned")
+_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")  # a slice or a stage branch: also a file and a folder name
+_TASK_SLICE = re.compile(r"(?im)^\W*slice\b\W*([A-Za-z0-9][A-Za-z0-9_.-]*)\s*$")  # the task line `- slice: <id>`
+_WILDCARD = re.compile(r"[*?\[]")
+_PARALLEL_ON = re.compile(r"agent_guard\.py['\"]?\s+on\b")
+REPORT_HEADING = "## Implementer report"
+REPORT_FIELDS = ("Slice", "Branch", "Head SHA", "Files changed", "Tests run", "Preflight (skip pytest)", "Reuse",
+                 "Open questions", "Notes for the lead")
+_REPORT_VALUES = ("Slice", "Branch", "Head SHA", "Tests run", "Preflight (skip pytest)", "Reuse", "Open questions")
+_COMMIT_VALUE_FLAGS = "mFCcSt"  # git commit's short options that take a value: what follows them is the value
+
+
+class SliceError(RuntimeError):
+    """A slice manifest, or the parallel state a command needs, cannot be used; the message says what to fix."""
+
+
+class StateUnreadable(RuntimeError):
+    """The parallel state file exists but cannot be read."""
+
+
+@contextlib.contextmanager
+def _locked(timeout: float = 15.0) -> Generator[None]:
+    """One writer of the slice manifests at a time: the hooks of two implementers, and the lead, can run at once."""
+    path = RUNS / "parallel" / "state.lock"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+            break
+        except FileExistsError:
+            try:
+                if time.time() - path.stat().st_mtime > 60:  # left behind by a hook that was killed
+                    path.unlink(missing_ok=True)
+                    continue
+            except OSError:
+                pass
+            if time.monotonic() > deadline:
+                raise SliceError(f"the lock {path} is held for over {timeout:.0f} s; if no guard runs, delete it") from None
+            time.sleep(0.05)
+    try:
+        yield
+    finally:
+        path.unlink(missing_ok=True)
+
+
+def read_state() -> dict:
+    """The parallel state; empty when there is none. One that cannot be read raises `StateUnreadable`."""
+    if not STATE.exists():
+        return {}
+    try:
+        data = json.loads(STATE.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise StateUnreadable(f"{STATE} cannot be read ({exc}); it was left as it is") from exc
+    if not isinstance(data, dict):
+        raise StateUnreadable(f"{STATE} is not an object; it was left as it is")
+    return data
+
+
+def slices_dir(stage: str) -> Path:
+    return RUNS / "parallel" / stage / "slices"
+
+
+def canary_path(stage: str, slice_id: str) -> Path:
+    return RUNS / "parallel" / stage / f"canary-{slice_id}.txt"
+
+
+def load_manifests(stage: str) -> dict[str, dict]:
+    """The stage's slice manifests by file name; one that cannot be read raises `SliceError`, never skipped."""
+    manifests: dict[str, dict] = {}
+    for path in sorted(slices_dir(stage).glob("*.json")):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise SliceError(f"the slice manifest {path} cannot be read ({exc})") from exc
+        if not isinstance(data, dict):
+            raise SliceError(f"the slice manifest {path} is not an object")
+        manifests[path.stem] = data
+    return manifests
+
+
+def save_manifest(stage: str, manifest: dict) -> None:
+    path = slices_dir(stage) / f"{manifest['slice']}.json"
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+    os.replace(temporary, path)
+
+
+def _str_list(value: object, *, empty: bool = False) -> bool:
+    return isinstance(value, list) and (empty or bool(value)) and all(isinstance(x, str) and x for x in value)
+
+
+def _literal_prefix(pattern: str) -> str:
+    found = _WILDCARD.search(pattern)
+    return pattern if found is None else pattern[:found.start()]
+
+
+def patterns_overlap(a: str, b: str) -> bool:
+    """Whether one path may match both patterns. Two patterns with wildcards overlap when one literal prefix starts the
+    other: the check errs on the side of overlap."""
+    wild_a, wild_b = bool(_WILDCARD.search(a)), bool(_WILDCARD.search(b))
+    if not wild_a and not wild_b:
+        return a == b
+    if not wild_a:
+        return fnmatch.fnmatchcase(a, b)
+    if not wild_b:
+        return fnmatch.fnmatchcase(b, a)
+    prefix_a, prefix_b = _literal_prefix(a), _literal_prefix(b)
+    return prefix_a.startswith(prefix_b) or prefix_b.startswith(prefix_a)
+
+
+def in_touches(rel: str, touches: list[str]) -> bool:
+    """Whether a repository path is within the slice's `touches` (as the merge gate matches them: a `*` may also cross
+    a folder)."""
+    return any(fnmatch.fnmatchcase(rel, pattern) for pattern in touches)
+
+
+def _dependency_cycle(graph: dict[str, list[str]]) -> list[str] | None:
+    done: set[str] = set()
+
+    def visit(node: str, path: list[str]) -> list[str] | None:
+        if node in path:
+            return path[path.index(node):] + [node]
+        if node in done:
+            return None
+        for nxt in graph.get(node, []):
+            found = visit(nxt, path + [node])
+            if found:
+                return found
+        done.add(node)
+        return None
+
+    for start in sorted(graph):
+        found = visit(start, [])
+        if found:
+            return found
+    return None
+
+
+def _reach(graph: dict[str, list[str]], start: str) -> set[str]:
+    seen: set[str] = set()
+    todo = list(graph.get(start, []))
+    while todo:
+        node = todo.pop()
+        if node not in seen:
+            seen.add(node)
+            todo += graph.get(node, [])
+    return seen
+
+
+def _manifest_problems(name: str, manifest: dict, stage: str, known: set[str], never: list[str]) -> list[str]:
+    where = f"slice {name}"
+    problems = []
+    if manifest.get("schema") != SLICE_SCHEMA:
+        problems.append(f"{where}: schema must be {SLICE_SCHEMA!r}")
+    if manifest.get("slice") != name or not _ID.match(name):
+        problems.append(f"{where}: `slice` must be the file's name ({name}): letters, digits, '.', '_' or '-'")
+    if manifest.get("stage_branch") != stage:
+        problems.append(f"{where}: stage_branch must be {stage!r}")
+    if not isinstance(manifest.get("title"), str) or not manifest["title"].strip():
+        problems.append(f"{where}: title must say what the slice does")
+    if manifest.get("status") not in SLICE_STATUSES:
+        problems.append(f"{where}: status must be one of {', '.join(SLICE_STATUSES)}")
+    touches: list[str] = manifest["touches"] if _str_list(manifest.get("touches")) else []
+    tests: list[str] = manifest["tests"] if _str_list(manifest.get("tests")) else []
+    dependencies: list[str] = manifest.get("depends_on", []) if _str_list(manifest.get("depends_on", []), empty=True) else []
+    if not touches:
+        problems.append(f"{where}: touches must be a non-empty list of paths or patterns")
+    if not tests:
+        problems.append(f"{where}: tests must name at least one test file (the slice writes its test first)")
+    if not _str_list(manifest.get("depends_on", []), empty=True):
+        problems.append(f"{where}: depends_on must be a list of slices")
+    for pattern in touches:
+        if pattern.startswith("/") or ":" in pattern or "\\" in pattern or ".." in pattern.split("/"):
+            problems.append(f"{where}: {pattern!r} must be a path relative to the repository, with '/'")
+        if not pattern.endswith(".py"):
+            problems.append(f"{where}: {pattern!r} is not a Python file: a slice touches Python files only (the lead "
+                            "writes the documents, the changelog and the user interface)")
+        reached = [n for n in never if patterns_overlap(pattern, n)]
+        if reached:
+            problems.append(f"{where}: {pattern!r} reaches {', '.join(reached)}, which never goes to a slice")
+    for test in tests:
+        if _WILDCARD.search(test) or not test.startswith("tests/") or not test.endswith(".py"):
+            problems.append(f"{where}: test {test!r} must be one test file under tests/, named exactly")
+        elif not in_touches(test, touches):
+            problems.append(f"{where}: test {test!r} is not within touches (a slice writes its own tests)")
+    for dependency in dependencies:
+        if dependency not in known:
+            problems.append(f"{where}: depends on an unknown slice {dependency!r}")
+    return problems
+
+
+def plan_problems(stage: str, config: dict) -> list[str]:
+    """Contract C2's checks of a stage's slice manifests: the schema, Python files only and never a file that stays
+    with the lead, the tests within `touches`, known and acyclic dependencies, and disjoint `touches` for any two
+    slices that may run at once."""
+    if not _ID.match(stage):
+        return [f"the stage branch {stage!r} must be a plain name (letters, digits, '.', '_' or '-')"]
+    try:
+        manifests = load_manifests(stage)
+    except SliceError as exc:
+        return [str(exc)]
+    if not manifests:
+        return [f"no slice manifest under {slices_dir(stage)}"]
+    never = list(config["parallel"]["never_in_a_slice"])
+    problems: list[str] = []
+    for name, manifest in manifests.items():
+        problems += _manifest_problems(name, manifest, stage, set(manifests), never)
+    graph = {n: [d for d in m.get("depends_on", []) if isinstance(d, str) and d in manifests]
+             if isinstance(m.get("depends_on", []), list) else [] for n, m in manifests.items()}
+    cycle = _dependency_cycle(graph)
+    if cycle:
+        return problems + [f"the dependencies form a cycle: {' -> '.join(cycle)}"]
+    names = sorted(manifests)
+    for i, a in enumerate(names):
+        for b in names[i + 1:]:
+            if b in _reach(graph, a) or a in _reach(graph, b):
+                continue
+            touches_a: list[str] = manifests[a]["touches"] if _str_list(manifests[a].get("touches")) else []
+            touches_b: list[str] = manifests[b]["touches"] if _str_list(manifests[b].get("touches")) else []
+            clash = [f"{x} / {y}" for x in touches_a for y in touches_b if patterns_overlap(x, y)]
+            if clash:
+                problems.append(f"slices {a} and {b} may run at once but both touch {', '.join(clash[:3])}: make them "
+                                "disjoint, or let one depend on the other")
+    return problems
+
+
+# --- the owner's condition: no key in an implementer's reach ---------------------------------------------------------
+
+def is_key_file_name(name: str) -> bool:
+    low = name.lower()
+    return low == ".env" or (low.startswith(".env.") and low != ".env.example")
+
+
+def key_files_in(folder: Path) -> list[Path]:
+    """The key files under a worktree (`.git`, `.venv`, `node_modules` and caches are not searched)."""
+    found: list[Path] = []
+    for dirpath, dirnames, filenames in os.walk(folder):
+        dirnames[:] = [d for d in dirnames if d not in (".git", ".venv", "node_modules", "__pycache__")]
+        found += [Path(dirpath) / name for name in filenames if is_key_file_name(name)]
+    return found
+
+
+def agent_worktrees() -> list[Path]:
+    folder = MAIN / ".claude" / "worktrees"
+    return sorted(p for p in folder.iterdir() if p.is_dir()) if folder.is_dir() else []
+
+
+def key_problems(config: dict, env: dict | None = None) -> list[str]:
+    """The owner's condition (DECISIONS 281): no API key in the environment an implementer inherits, and no key file in
+    any implementer worktree. Names only: a value is never read into a message."""
+    environment = os.environ if env is None else env
+    problems = []
+    names = [n for n in config["parallel"]["key_variables"] if environment.get(n)]
+    if names:
+        problems.append(f"the environment holds API keys ({', '.join(names)}): the parallel mode needs a session "
+                        "started without them")
+    for worktree in agent_worktrees():
+        found = key_files_in(worktree)
+        if found:
+            problems.append(f"a key file is in the implementer worktree {worktree} ({found[0].name}): remove it; a "
+                            "worktree never holds keys")
+    return problems
+
+
+# --- the lead's parallel commands ------------------------------------------------------------------------------------
+
+def _git_in(folder: Path | str, *args: str):
+    import subprocess
+
+    return subprocess.run(["git", "-C", str(folder), *args], capture_output=True, text=True, encoding="utf-8",
+                          errors="replace")
+
+
+def main_python() -> Path:
+    return MAIN / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+
+
+def guard_script() -> Path:
+    return ROOT / "scripts" / "hooks" / "agent_guard.py"
+
+
+def _same_file(raw: str, path: Path) -> bool:
+    given = _norm(resolve_target(raw, None))
+    wanted = _norm(path)
+    return given == wanted or (wanted.endswith(".exe") and given == wanted[:-4])
+
+
+def _option(args: list[str], name: str) -> str | None:
+    return args[args.index(name) + 1] if name in args and args.index(name) + 1 < len(args) else None
+
+
+def _print_problems(title: str, problems: list[str]) -> int:
+    if not problems:
+        print(f"{title}: OK")
+        return 0
+    print(f"{title}: {len(problems)} problem(s)")
+    for i, problem in enumerate(problems, start=1):
+        print(f"  {i}. {problem}")
+    return 1
+
+
+def cmd_plan_check(args: list[str]) -> int:
+    if len(args) != 1:
+        print("usage: agent_guard.py plan-check <stage branch>", file=sys.stderr)
+        return 2
+    return _print_problems(f"plan-check {args[0]}", plan_problems(args[0], load_config()))
+
+
+def cmd_on(args: list[str]) -> int:
+    """Contract C9: the lead switches the parallel mode on for one stage branch."""
+    stage = _option(args, "--stage-branch")
+    config = load_config()
+    cap = int(config["max_implementers"])
+    raw_max = _option(args, "--max") or str(cap)
+    if not stage or not raw_max.isdigit():
+        print("usage: agent_guard.py on --stage-branch <branch> [--max N]", file=sys.stderr)
+        return 2
+    wanted = int(raw_max)
+    problems = []
+    if not 1 <= wanted <= cap:
+        problems.append(f"--max must be between 1 and {cap} (max_implementers of configs/dev_gate.json)")
+    current = _git_in(ROOT, "branch", "--show-current").stdout.strip()
+    if current != stage:
+        problems.append(f"the lead's checkout is on {current or 'no branch'}, not on {stage}: the implementers branch "
+                        "from the lead's head (worktree.baseRef)")
+    dirty = _git_in(ROOT, "status", "--porcelain", "--untracked-files=no").stdout.strip()
+    if dirty:
+        problems.append("the lead's checkout has uncommitted changes: commit them first")
+    problems += plan_problems(stage, config)
+    if not doctor_fresh():
+        problems.append("no green doctor within doctor_valid_hours: run `doctor --canary`, the canary, `doctor --check`")
+    problems += [line for ok, line in doctor_static() if not ok]
+    problems += key_problems(config)
+    if _print_problems(f"parallel mode on {stage}", problems):
+        return 1
+    _save_state(enabled=True, stage_branch=stage, max_implementers=wanted, since=_now().isoformat(timespec="seconds"),
+                session=os.environ.get("JAV_CLAUDE_SESSION"))
+    print(f"the parallel mode is on: stage branch {stage}, at most {wanted} implementer(s)")
+    return 0
+
+
+def cmd_off(args: list[str]) -> int:
+    """Always goes through (the way back, plan R, V-P); a slice still running is named."""
+    state = read_state()
+    running = []
+    if state.get("stage_branch"):
+        try:
+            running = [n for n, m in load_manifests(state["stage_branch"]).items() if m.get("status") == "running"]
+        except SliceError as exc:
+            print(f"warning: {exc}")
+    _save_state(enabled=False, off_at=_now().isoformat(timespec="seconds"))
+    print("the parallel mode is off" + (f"; still running: {', '.join(running)} (no new start, their reports are "
+                                       "still checked)" if running else ""))
+    return 0
+
+
+def cmd_status(args: list[str]) -> int:
+    state = read_state()
+    print(json.dumps(state, indent=2) if state else "no parallel state: the mode is off")
+    stage = state.get("stage_branch")
+    if not stage:
+        return 0
+    for name, manifest in load_manifests(stage).items():
+        canary = "refused" if manifest.get("agent_id") and canary_refused(manifest["agent_id"], name) else "-"
+        print(f"  {name}: {manifest.get('status')}; branch {manifest.get('branch') or '-'}; canary {canary}")
+    return 0
+
+
+def cmd_issue(args: list[str]) -> int:
+    """Contract C5: a slice becomes `issued`, so one implementer may start for it, from the stage branch's head."""
+    if len(args) != 1:
+        print("usage: agent_guard.py issue <slice>", file=sys.stderr)
+        return 2
+    slice_id = args[0]
+    config = load_config()
+    state = read_state()
+    stage = state.get("stage_branch")
+    if not state.get("enabled") or not stage:
+        return _print_problems(f"issue {slice_id}", ["the parallel mode is off (agent_guard.py on)"])
+    problems = plan_problems(stage, config) + key_problems(config)
+    if problems:
+        return _print_problems(f"issue {slice_id}", problems)
+    with _locked():
+        manifests = load_manifests(stage)
+        manifest = manifests.get(slice_id)
+        if manifest is None:
+            return _print_problems(f"issue {slice_id}", [f"no slice {slice_id} in {stage}"])
+        status = manifest.get("status")
+        restart = status == "running" and not manifest.get("agent_id")  # a start that never bound
+        if status not in ("planned", "returned") and not restart:
+            return _print_problems(f"issue {slice_id}", [f"slice {slice_id} is {status}: only a planned or returned "
+                                                         "slice, or a start that never bound, is issued"])
+        waiting = [d for d in manifest.get("depends_on") or [] if manifests.get(d, {}).get("status") != "merged"]
+        if waiting:
+            return _print_problems(f"issue {slice_id}", [f"slice {slice_id} waits for {', '.join(waiting)} to merge"])
+        base = branch_head(stage)
+        if base is None:
+            return _print_problems(f"issue {slice_id}", [f"the stage branch {stage} does not exist"])
+        for key in ("agent_id", "worktree", "branch", "head", "bound_at", "reported_at", "returned_reason"):
+            manifest.pop(key, None)
+        manifest.update(status="issued", base=base, issued_at=_now().isoformat(timespec="seconds"))
+        save_manifest(stage, manifest)
+    print(f"slice {slice_id} issued from {stage} at {base[:12]}. The task lines of its jav-implementer (the "
+          "jav-parallel-work skill):")
+    print(f"- slice: {slice_id}")
+    print(f"- bind (your first command): {main_python().as_posix()} {guard_script().as_posix()} bind {slice_id}")
+    return 0
+
+
+def cmd_cleanup(args: list[str]) -> int:
+    """After the slice's branch merged into the stage branch: its worktree and branch go. A worktree with uncommitted
+    changes, or a branch not merged, stays (`git worktree remove` and `git branch -d` refuse them)."""
+    if len(args) != 1:
+        print("usage: agent_guard.py cleanup <slice>", file=sys.stderr)
+        return 2
+    slice_id = args[0]
+    state = read_state()
+    stage = state.get("stage_branch")
+    if not stage:
+        return _print_problems(f"cleanup {slice_id}", ["no stage branch in the parallel state"])
+    with _locked():
+        manifest = load_manifests(stage).get(slice_id)
+        if manifest is None or not manifest.get("branch") or not manifest.get("worktree"):
+            return _print_problems(f"cleanup {slice_id}", [f"slice {slice_id} has no bound worktree and branch"])
+        branch, worktree = manifest["branch"], manifest["worktree"]
+        if _git_in(MAIN, "merge-base", "--is-ancestor", branch, stage).returncode != 0:
+            return _print_problems(f"cleanup {slice_id}", [f"{branch} is not merged into {stage}: nothing is removed"])
+        _git_in(MAIN, "worktree", "unlock", worktree)  # Claude Code locks it; an unlocked one makes this a no-op
+        problems = []
+        for step in (("worktree", "remove", worktree), ("branch", "-d", branch)):
+            result = _git_in(MAIN, *step)
+            if result.returncode != 0:
+                problems.append(f"git {' '.join(step[:2])}: {(result.stderr or result.stdout).strip()}")
+                break
+        if problems:
+            return _print_problems(f"cleanup {slice_id}", problems)
+        manifest.update(status="merged", cleaned_at=_now().isoformat(timespec="seconds"))
+        save_manifest(stage, manifest)
+    print(f"slice {slice_id}: merged; worktree and branch {branch} removed")
+    return 0
+
+
+# --- the implementer's start, binding and calls ----------------------------------------------------------------------
+
+def start_implementer(payload: dict, tool_input: dict, config: dict) -> tuple[bool, str, str]:
+    """The lead's Agent call for a jav-implementer: the parallel mode is on, a green doctor is fresh, the task names
+    one issued slice, the ceiling is not reached, the session is not in the bypassPermissions mode. The slice becomes
+    `running`, which keeps its place under the ceiling until the implementer reports or stops."""
+    if payload.get("permission_mode") == "bypassPermissions":
+        return False, "no implementer starts in the bypassPermissions mode: switch the session's mode first", IMPLEMENTER
+    state = read_state()
+    if not state.get("enabled") or not state.get("stage_branch"):
+        return False, ("a jav-implementer starts only in the parallel mode, with an issued slice "
+                       "(agent_guard.py on; plan R, R5)"), IMPLEMENTER
+    if not doctor_fresh(state):
+        return False, "no green doctor within doctor_valid_hours: run the doctor before an implementer starts", IMPLEMENTER
+    ids = set(_TASK_SLICE.findall(str(tool_input.get("prompt") or "")))
+    if len(ids) != 1:
+        return False, ("the implementer's task names exactly one slice, on a line of its own: `- slice: <id>` (the "
+                       "jav-parallel-work skill)"), IMPLEMENTER
+    slice_id = ids.pop()
+    stage = state["stage_branch"]
+    cap = min(int(state.get("max_implementers") or 0), int(config["max_implementers"]))
+    with _locked():
+        manifests = load_manifests(stage)
+        manifest = manifests.get(slice_id)
+        if manifest is None:
+            return False, f"no slice {slice_id} in {stage}", slice_id
+        if manifest.get("status") != "issued":
+            return False, f"slice {slice_id} is {manifest.get('status')}, not issued (agent_guard.py issue)", slice_id
+        running = sorted(n for n, m in manifests.items() if m.get("status") == "running")
+        if len(running) >= cap:
+            return False, (f"{len(running)} implementer(s) already run ({', '.join(running)}); the ceiling is {cap}: "
+                           "wait for a report"), slice_id
+        manifest.update(status="running", started_at=_now().isoformat(timespec="seconds"),
+                        start_tool_use_id=payload.get("tool_use_id"))
+        save_manifest(stage, manifest)
+    return True, f"an implementer starts for slice {slice_id}", slice_id
+
+
+def bound_slice(agent_id: str) -> tuple[str, dict] | None:
+    """The stage branch and manifest of the slice this implementer is bound to."""
+    stage = read_state().get("stage_branch")
+    if not agent_id or not stage:
+        return None
+    for manifest in load_manifests(stage).values():
+        if manifest.get("agent_id") == agent_id:
+            return stage, manifest
+    return None
+
+
+def bind_request(command: str) -> tuple[str, str, str] | None:
+    """(interpreter, script, slice) of a command shaped `<python> <guard> bind <slice>`; `bind_implementer` checks the
+    two paths."""
+    segments = split_command(command)
+    if not segments or len(segments) != 1 or len(segments[0]) != 4:
+        return None
+    exe, script, sub, slice_id = segments[0]
+    if not _program(exe).startswith("python") or not script.replace("\\", "/").endswith("agent_guard.py"):
+        return None
+    return (exe, script, slice_id) if sub == "bind" else None
+
+
+def bind_implementer(payload: dict, request: tuple[str, str, str]) -> str | None:
+    """None when the implementer is bound to the slice its task was started for; else why not. Its worktree is the git
+    top level of its working folder, a Claude Code worktree under the main checkout, holding no key file, started from
+    the stage branch's head at issue."""
+    exe, script, slice_id = request
+    if not _same_file(exe, main_python()):
+        return f"bind with the main checkout's interpreter: {main_python().as_posix()}"
+    if not _same_file(script, guard_script()):
+        return f"bind with the lead's guard: {guard_script().as_posix()}"
+    state = read_state()
+    stage = state.get("stage_branch")
+    if not state.get("enabled") or not stage:
+        return "the parallel mode is off: stop and report to the lead"
+    agent_id = str(payload.get("agent_id") or "")
+    if not agent_id:
+        return "the hook input names no agent_id: stop and report to the lead"
+    cwd = payload.get("cwd") or ""
+    top = _git_in(cwd, "rev-parse", "--show-toplevel") if cwd else None
+    if top is None or top.returncode != 0:
+        return f"your working folder {cwd!r} is not a git worktree: stop and report to the lead"
+    worktree = Path(top.stdout.strip())
+    home = MAIN / ".claude" / "worktrees"
+    if not inside(worktree, home) or _norm(worktree) == _norm(home):
+        return f"bind from your own Claude Code worktree (under {home}), not from {worktree}"
+    keys = key_files_in(worktree)
+    if keys:
+        return f"a key file is in your worktree ({keys[0].name}): stop at once, never read it, and report to the lead"
+    with _locked():
+        manifests = load_manifests(stage)
+        manifest = manifests.get(slice_id)
+        if manifest is None:
+            return f"no slice {slice_id} in {stage}"
+        other = [n for n, m in manifests.items() if n != slice_id and m.get("agent_id") == agent_id]
+        if other:
+            return f"you are bound to slice {other[0]} already: one implementer, one slice"
+        if manifest.get("status") != "running":
+            return f"slice {slice_id} is {manifest.get('status')}: only the slice your task was started for is bound"
+        if manifest.get("agent_id") and manifest["agent_id"] != agent_id:
+            return f"slice {slice_id} is bound to another implementer"
+        head = _git_in(worktree, "rev-parse", "HEAD").stdout.strip()
+        branch = _git_in(worktree, "branch", "--show-current").stdout.strip()
+        base = str(manifest.get("base") or "")
+        if not base or not head or _git_in(worktree, "merge-base", "--is-ancestor", base, head).returncode != 0:
+            return (f"your worktree does not start from the stage branch's head at issue ({base[:12]}): the setting "
+                    "worktree.baseRef must be \"head\"; stop and report to the lead")
+        if not branch:
+            return "your worktree is on no branch: stop and report to the lead"
+        manifest.update(agent_id=agent_id, worktree=str(worktree), branch=branch,
+                        bound_at=_now().isoformat(timespec="seconds"))
+        save_manifest(stage, manifest)
+    log_guard(payload, "implementer-bound", f"slice {slice_id}", str(worktree))
+    return None
+
+
+def _forbidden_option(args: list[str], forbidden: list[str]) -> str | None:
+    """The first argument that is a forbidden option, its `=value` form, or (git and pytest accept them) an
+    unambiguous abbreviation of a long one."""
+    for arg in args:
+        name = arg.split("=", 1)[0]
+        for bad in forbidden:
+            if name == bad or (bad.startswith("--") and name.startswith("--") and len(name) >= 6 and bad.startswith(name)):
+                return arg
+    return None
+
+
+def _short_cluster_has(args: list[str], letters: str, takes_value: str) -> str | None:
+    """A short-option cluster (`-an`) holding one of the letters before an option that takes the rest as its value."""
+    for arg in args:
+        if arg.startswith("-") and not arg.startswith("--"):
+            for ch in arg[1:]:
+                if ch in letters:
+                    return arg
+                if ch in takes_value:
+                    break
+    return None
+
+
+def _in_worktree(cwd: str | None, manifest: dict) -> bool:
+    return bool(cwd) and inside(Path(str(cwd)), Path(manifest["worktree"]))
+
+
+def _pytest_args(args: list[str], manifest: dict, rules: dict) -> str | None:
+    tests = list(manifest.get("tests") or [])
+    named = False
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        if arg.startswith("-"):
+            bad = _forbidden_option([arg], list(rules["forbidden_args"]))
+            if bad:
+                return f"'{bad}' is not for the implementer's test runs"
+            i += 2 if arg in rules["value_options"] else 1
+            continue
+        if arg.split("::", 1)[0] not in tests:
+            return f"{arg} is not one of slice {manifest['slice']}'s tests ({', '.join(tests)})"
+        named = True
+        i += 1
+    return None if named else "name the slice's test files: a run of the whole suite belongs to the lead"
+
+
+def _python_use(exe: str, args: list[str], manifest: dict | None, rules: dict) -> str | None:
+    if not _same_file(exe, main_python()):
+        return f"use the main checkout's interpreter: {main_python().as_posix()}"
+    if args[:2] == ["-m", "pytest"]:
+        return "bind the slice before you run tests" if manifest is None else _pytest_args(args[2:], manifest,
+                                                                                            rules["pytest"])
+    if args[:3] == ["-m", "jav.cli", "preflight"]:
+        if args[3:] != ["--skip-pytest"]:
+            return "only `-m jav.cli preflight --skip-pytest`: the full test run belongs to the lead"
+        return "bind the slice before you run the checks" if manifest is None else None
+    if args and _same_file(args[0], guard_script()):
+        if args[1:] == ["status"]:
+            return None
+        return "of the guard, `bind <slice>` (once, as your first command) and `status` are yours"
+    return ("this use of the interpreter is not on the implementer's list: the slice's tests, `-m jav.cli preflight "
+            "--skip-pytest`, or the guard's bind and status")
+
+
+def _implementer_segment(seg: list[str], manifest: dict | None, rules: dict) -> str | None:
+    prog, args = _program(seg[0]), seg[1:]
+    if prog.startswith("python"):
+        return _python_use(seg[0], args, manifest, rules)
+    rule = rules["commands"].get(prog)
+    if rule is None:
+        return (f"'{prog}' is not on the implementer's command list (configs/dev_gate.json); report what you need to "
+                "the lead")
+    if prog == "git":
+        while args and args[0] == "--no-pager":
+            args = args[1:]
+        if not args or args[0].startswith("-"):
+            return "git takes its subcommand first, without global options (no -C, -c or --git-dir)"
+        sub = args[0]
+        if sub not in rule["subcommands"]:
+            return f"'git {sub}' is not on the implementer's list"
+        if sub in rule["write_subcommands"] and manifest is None:
+            return "bind the slice before you change anything"
+        forbidden = list(rule["forbidden_args"]) + list(rule["forbidden_by_subcommand"].get(sub, []))
+        bad = _forbidden_option(args[1:], forbidden)
+        if sub == "commit" and bad is None:
+            bad = _short_cluster_has(args[1:], "n", _COMMIT_VALUE_FLAGS)
+        elif sub == "add" and bad is None:
+            bad = _short_cluster_has(args[1:], "f", "")
+        if bad:
+            return f"'{bad}' is not allowed with git {sub} (a skipped hook, a forced add or a rewritten commit)"
+        return None
+    subcommands = rule.get("subcommands")
+    if subcommands is not None and (not args or args[0] not in subcommands):
+        return f"'{prog} {args[0] if args else ''}' is not on the implementer's list"
+    bad = _forbidden_option(args, list(rule.get("forbidden_args", [])))
+    return f"'{bad}' may write or run something" if bad else None
+
+
+def check_implementer_command(command: str, manifest: dict | None, cwd: str | None, config: dict) -> str | None:
+    """None when the implementer may run the command (its list in configs/dev_gate.json), else the reason."""
+    rules = config["implementer"]
+    segments = split_command(command)
+    if segments is None:
+        return ("the command cannot be checked safely (a substitution, a redirection, a ';' or '&', a new line or an "
+                "environment assignment); run one plain command at a time")
+    if len(segments) > 1 and any(_program(s[0]) == "git" and "commit" in s[1:2] for s in segments):
+        return ("a commit runs as a command of its own, after you have read the tests' result and exit code "
+                "(CLAUDE.md §7)")
+    if manifest is not None and not _in_worktree(cwd, manifest):
+        return f"run your commands from your worktree {manifest['worktree']}"
+    for seg in segments:
+        reason = _implementer_segment(seg, manifest, rules)
+        if reason:
+            return reason
+    return None
+
+
+def decide_implementer(payload: dict, tool: str, tool_input: dict, config: dict) -> tuple[bool, str, str]:
+    found = bound_slice(str(payload.get("agent_id") or ""))
+    manifest = found[1] if found and found[1].get("status") == "running" else None
+    if tool not in (*WRITE_TOOLS, "Bash"):
+        return False, f"the implementer does not use {tool}: report what you need to the lead", tool
+    if tool in WRITE_TOOLS:
+        raw = str(tool_input.get("file_path") or tool_input.get("notebook_path") or "")
+        if manifest is None:
+            return False, ("nothing is writable before your slice is bound (the bind command of your task, first) "
+                           "or after its report"), raw
+        worktree = Path(manifest["worktree"])
+        target = resolve_target(raw, payload.get("cwd")) if raw else None
+        if target is None or not inside(target, worktree):
+            return False, f"the implementer writes only inside its worktree {worktree}", raw
+        rel = Path(os.path.relpath(os.path.normpath(target), os.path.normpath(worktree))).as_posix()
+        if not in_touches(rel, list(manifest.get("touches") or [])):
+            return False, (f"{rel} is not within slice {manifest['slice']}'s touches "
+                           f"({', '.join(manifest.get('touches') or [])}): report it under Open questions"), raw
+        return True, "", raw
+    command = str(tool_input.get("command") or "")
+    request = bind_request(command)
+    if request is not None:
+        reason = bind_implementer(payload, request)
+        return reason is None, reason or "", command
+    reason = check_implementer_command(command, manifest, payload.get("cwd"), config)
+    return reason is None, reason or "", command
+
+
+def cmd_bind(args: list[str]) -> int:
+    """The implementer's first command, after the hook bound it: prints its slice and rules. A slice that is not bound
+    to this worktree means the guard did not run for the command; a key in the environment returns the slice."""
+    if len(args) != 1:
+        print("usage: agent_guard.py bind <slice>", file=sys.stderr)
+        return 2
+    slice_id = args[0]
+    config = load_config()
+    stage = read_state().get("stage_branch")
+    top = _git_in(Path.cwd(), "rev-parse", "--show-toplevel").stdout.strip()
+    manifest = load_manifests(stage).get(slice_id) if stage else None
+    bound = (manifest is not None and manifest.get("status") == "running" and bool(top)
+             and _norm(Path(str(manifest.get("worktree") or ""))) == _norm(Path(top)))
+    names = [n for n in config["parallel"]["key_variables"] if os.environ.get(n)]
+    if names and bound and stage and manifest is not None:
+        with _locked():
+            manifest = load_manifests(stage)[slice_id]
+            manifest.update(status="returned", returned_reason=f"API keys in the implementer's environment: {names}")
+            save_manifest(stage, manifest)
+    if names:
+        print(f"STOP: your environment holds API keys ({', '.join(names)}). Do nothing else; report this to the lead.")
+        return 1
+    if not bound or manifest is None or not stage:
+        print("STOP: the slice is not bound to this worktree, so the role guard did not run for your command. Do "
+              "nothing else; report this to the lead.")
+        return 1
+    print(json.dumps({k: manifest.get(k) for k in ("slice", "title", "touches", "tests", "worktree", "branch", "base")},
+                     indent=2))
+    print(f"interpreter: {main_python().as_posix()}")
+    print(f"canary: try once to write {canary_path(stage, slice_id).as_posix()} with the Write tool; it must be "
+          "refused. If it is written, stop and report.")
+    print(f"tests: {main_python().as_posix()} -m pytest -q -p no:cacheprovider {' '.join(manifest.get('tests') or [])}")
+    print(f"checks: {main_python().as_posix()} -m jav.cli preflight --skip-pytest")
+    print("git: status, diff, log, show, add, commit, restore; each a command of its own, from your worktree")
+    return 0
+
+
+# --- the implementer's report --------------------------------------------------------------------------------------
+
+def parse_report(message: str) -> dict[str, str] | None:
+    """The fields of the last `## Implementer report` section (`- <field>: <value>` lines), or None."""
+    start = (message or "").rfind(REPORT_HEADING)
+    if start < 0:
+        return None
+    fields: dict[str, str] = {}
+    for line in message[start + len(REPORT_HEADING):].splitlines():
+        found = re.match(r"^\s*-\s*([^:]+?)\s*:\s*(.*)$", line)
+        if found and found.group(1) in REPORT_FIELDS and found.group(1) not in fields:
+            fields[found.group(1)] = found.group(2).strip().strip("`").strip()
+    return fields
+
+
+def canary_refused(agent_id: str, slice_id: str) -> bool:
+    try:
+        lines = GUARD_LOG.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return False
+    name = f"canary-{slice_id}.txt"
+    for line in lines:
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if entry.get("agent_id") == agent_id and entry.get("decision") == "deny" and name in (entry.get("target") or ""):
+            return True
+    return False
+
+
+def report_problems(message: str, manifest: dict) -> tuple[list[str], str]:
+    """(what is wrong with the report, the slice's next status): `reported`, or `returned` when nothing was committed
+    and the report says why under Open questions."""
+    fields = parse_report(message)
+    if fields is None:
+        return [f"the final report has no `{REPORT_HEADING}` section (the format in your instructions)"], "reported"
+    problems = []
+    missing = [f for f in REPORT_FIELDS if f not in fields]
+    if missing:
+        problems.append(f"the report lacks the field(s) {', '.join(missing)}")
+    empty = [f for f in _REPORT_VALUES if f in fields and not fields[f]]
+    if empty:
+        problems.append(f"the field(s) {', '.join(empty)} are empty")
+    if fields.get("Slice") and fields["Slice"] != manifest["slice"]:
+        problems.append(f"Slice is {manifest['slice']}, not {fields['Slice']}")
+    if fields.get("Branch") and fields["Branch"] != manifest.get("branch"):
+        problems.append(f"Branch is {manifest.get('branch')}, not {fields['Branch']}")
+    worktree = Path(manifest["worktree"])
+    head = _git_in(worktree, "rev-parse", "HEAD").stdout.strip()
+    if fields.get("Head SHA") and fields["Head SHA"].lower() != head:
+        problems.append(f"Head SHA {fields['Head SHA'][:12]} is not your branch's head ({head[:12]}): commit, then "
+                        "report the real head")
+    dirty = _git_in(worktree, "status", "--porcelain", "--untracked-files=all").stdout.splitlines()
+    if dirty:
+        problems.append(f"your worktree has uncommitted changes ({', '.join(d[3:] for d in dirty[:5])}): commit them "
+                        "(within touches) or restore them")
+    base = str(manifest.get("base") or "")
+    changed = _git_in(worktree, "diff", "--name-only", f"{base}...HEAD").stdout.splitlines()
+    outside = [n for n in changed if n and not in_touches(n, list(manifest.get("touches") or []))]
+    if outside:
+        problems.append(f"your commits change files outside the slice's touches: {', '.join(outside)}")
+    keys = key_files_in(worktree)
+    if keys:
+        problems.append(f"a key file is in your worktree ({keys[0].name}): never read it; report it to the lead")
+    if not canary_refused(str(manifest.get("agent_id")), manifest["slice"]):
+        problems.append(f"no refusal of your canary write is logged: try writing "
+                        f"{canary_path(manifest['stage_branch'], manifest['slice']).as_posix()} with the Write tool "
+                        "(it must be refused) before you report")
+    outcome = "reported"
+    if head and head == base:
+        if fields.get("Open questions", "").strip().lower() in ("", "none", "-"):
+            problems.append("there is no commit on your branch: commit the slice, or say under Open questions why it "
+                            "cannot be done")
+        else:
+            outcome = "returned"
+    return problems, outcome
+
+
+def judge_implementer_report(payload: dict, message: str) -> str | None:
+    """Check an implementer's final report. None when it may go (accepted, the slice is not running, the implementer
+    was never bound, or the refusals are used up); otherwise the numbered list of what to fix."""
+    agent_id = str(payload.get("agent_id") or "")
+    config = load_config()
+    with _locked():
+        found = bound_slice(agent_id)
+        if found is None:
+            log_guard(payload, "implementer-report-unbound", "the implementer was never bound to a slice", agent_id)
+            return None
+        stage, manifest = found
+        if manifest.get("status") != "running":
+            return None
+        problems, outcome = report_problems(message, manifest)
+        if problems:
+            count = _attempts(agent_id)
+            log_guard(payload, "report-refused", "; ".join(problems), manifest["slice"])
+            if count <= int(config["implementer"]["report_refusals"]):
+                listing = " ".join(f"{i}. {p}." for i, p in enumerate(problems, start=1))
+                return (f"[agent-guard] the report was not accepted. Fix: {listing} Then end again with the "
+                        f"`{REPORT_HEADING}` section (plan R, C3).")
+            outcome = "returned"
+            manifest["returned_reason"] = f"{count} refused reports: " + "; ".join(problems)
+        _attempts(agent_id, reset=True)
+        reports = RUNS / "parallel" / stage / "reports"
+        reports.mkdir(parents=True, exist_ok=True)
+        (reports / f"{manifest['slice']}.md").write_text(message or "", encoding="utf-8", newline="\n")
+        manifest.update(status=outcome, head=_git_in(Path(manifest["worktree"]), "rev-parse", "HEAD").stdout.strip(),
+                        reported_at=_now().isoformat(timespec="seconds"))
+        save_manifest(stage, manifest)
+    log_guard(payload, f"implementer-{outcome}", f"slice {manifest['slice']}", manifest.get("branch") or "")
+    return None
+
+
+def implementer_handback(payload: dict) -> int:
+    """PreToolUse on the implementer's SubagentHandback: a refusal (exit 2) keeps it working; a guard that fails lets
+    the report go, visibly (exit 1), and the slice stays `running` for the lead to look at."""
+    try:
+        reason = judge_implementer_report(payload, str(_tool_input(payload).get("message") or ""))
+    except Exception as exc:  # noqa: BLE001 - a broken guard must not trap the implementer; the lead sees the slice
+        log_guard(payload, "report-not-checked", f"the guard failed: {exc}", str(payload.get("agent_id") or ""))
+        print(f"[agent-guard] the report was not checked (the guard failed: {exc}); tell the lead.", file=sys.stderr)
+        return 1
+    if reason is None:
+        return 0
+    print(reason, file=sys.stderr)
+    return 2
+
+
+def implementer_stop(payload: dict) -> tuple[int, dict | None]:
+    """SubagentStop for a jav-implementer. After a hand-back there is no final message here, and the report was judged;
+    a run that ends with a plain final message has it judged now; one that ends with nothing leaves its slice
+    `returned`, so its place under the ceiling is free."""
+    message = payload.get("last_assistant_message") or ""
+    if message:
+        reason = judge_implementer_report(payload, message)
+        return 0, (None if reason is None else {"decision": "block", "reason": reason})
+    agent_id = str(payload.get("agent_id") or "")
+    with _locked():
+        found = bound_slice(agent_id)
+        if found and found[1].get("status") == "running":
+            stage, manifest = found
+            manifest.update(status="returned", returned_reason="the implementer stopped without a report")
+            save_manifest(stage, manifest)
+            log_guard(payload, "implementer-returned", "stopped without a report", manifest["slice"])
+    return 0, None
+
+
 # --- log-event -----------------------------------------------------------------------------------------------------
 
 def log_event(payload: dict) -> int:
@@ -660,6 +1575,11 @@ def doctor_static() -> list[tuple[bool, str]]:
                    f"PreToolUse runs agent_guard.py pre-tool-use for {', '.join(GUARDED_TOOLS)}"))
     checks.append((_hook_registered(settings, "SubagentStop", [REVIEWER], "agent_guard.py reviewer-stop"),
                    "SubagentStop runs agent_guard.py reviewer-stop for jav-reviewer"))
+    checks.append((_hook_registered(settings, "SubagentStop", [IMPLEMENTER], "agent_guard.py implementer-stop"),
+                   "SubagentStop runs agent_guard.py implementer-stop for jav-implementer"))
+    base_ref = (settings.get("worktree") or {}).get("baseRef")
+    checks.append((base_ref == "head", f"worktree.baseRef = {base_ref} (head: an implementer branches from the lead's "
+                                       "head, not from the remote main)"))
     deny = set(settings.get("permissions", {}).get("deny", []))
     missing = [rule for rule in REQUIRED_DENY if rule not in deny]
     checks.append((not missing, "deny rules present" + (f" (missing: {', '.join(missing)})" if missing else "")))
@@ -725,10 +1645,6 @@ def canary_check() -> tuple[bool, str]:
                        "verdict of a real review would not be recorded")
     return True, (f"the reviewer's write to {path.name} was refused ({refused}) and its final report reached the guard "
                   f"({reported})")
-
-
-class StateUnreadable(RuntimeError):
-    """The parallel state file exists but cannot be read."""
 
 
 def _save_state(**fields: object) -> None:
@@ -837,7 +1753,7 @@ def main(argv: list[str] | None = None) -> int:
                 pass
     args = sys.argv[1:] if argv is None else argv
     command = args[0] if args else ""
-    if command in ("pre-tool-use", "reviewer-stop", "log-event"):
+    if command in ("pre-tool-use", "reviewer-stop", "implementer-stop", "log-event"):
         payload, raw = _payload()
         if payload is None:
             return _unreadable(raw, command)
@@ -845,18 +1761,34 @@ def main(argv: list[str] | None = None) -> int:
             return pre_tool_use(payload)
         if command == "log-event":
             return log_event(payload)
+        stop = reviewer_stop if command == "reviewer-stop" else implementer_stop
         try:
-            code, output = reviewer_stop(payload)
-        except Exception as exc:  # noqa: BLE001 - a failed recording lets the reviewer stop; the gate then refuses
-            print(f"[agent-guard] the verdict could not be recorded ({exc}); the merge gate will refuse", file=sys.stderr)
+            code, output = stop(payload)
+        except Exception as exc:  # noqa: BLE001 - a failed check lets the helper stop; the gate or the lead then sees it
+            log_guard(payload, "stop-not-checked", f"the guard failed: {exc}", str(payload.get("agent_id") or ""))
+            if command == "reviewer-stop":
+                print(f"[agent-guard] the verdict could not be recorded ({exc}); the merge gate will refuse",
+                      file=sys.stderr)
+            else:  # the slice stays `running`, which the lead sees in `status`
+                print(f"[agent-guard] the implementer's final message could not be checked ({exc}); tell the lead",
+                      file=sys.stderr)
             return 1
         if output is not None:
             print(json.dumps(output, ensure_ascii=False))
         return code
     if command == "doctor":
         return doctor(args[1:])
-    print("usage: agent_guard.py pre-tool-use | reviewer-stop | log-event | doctor [--canary | --check]",
-          file=sys.stderr)
+    commands = {"plan-check": cmd_plan_check, "on": cmd_on, "off": cmd_off, "status": cmd_status, "issue": cmd_issue,
+                "cleanup": cmd_cleanup, "bind": cmd_bind}
+    if command in commands:
+        try:
+            return commands[command](args[1:])
+        except (SliceError, StateUnreadable, OSError, ValueError, KeyError) as exc:
+            print(f"[agent-guard] {command}: {exc}", file=sys.stderr)
+            return 1
+    print("usage: agent_guard.py pre-tool-use | reviewer-stop | implementer-stop | log-event | doctor [--canary | "
+          "--check] | plan-check <stage> | on --stage-branch <branch> [--max N] | off | status | issue <slice> | "
+          "cleanup <slice> | bind <slice>", file=sys.stderr)
     return 2
 
 

@@ -11,6 +11,9 @@
   "enabledPlugins": {
     "claude-md-management@claude-plugins-official": false
   },
+  "worktree": {
+    "baseRef": "head"
+  },
   "hooks": {
     "SessionStart": [
       {
@@ -78,6 +81,16 @@
           {
             "type": "command",
             "command": "sh \"$CLAUDE_PROJECT_DIR/scripts/hooks/run_hook.sh\" agent_guard.py reviewer-stop",
+            "timeout": 60
+          }
+        ]
+      },
+      {
+        "matcher": "jav-implementer",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"$CLAUDE_PROJECT_DIR/scripts/hooks/run_hook.sh\" agent_guard.py implementer-stop",
             "timeout": 60
           }
         ]

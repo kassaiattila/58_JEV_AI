@@ -6,8 +6,8 @@ Standing working rules for Claude Code in this repository. **Session state, prog
 
 **The procedures are project skills** (`.claude/skills/`, loaded when needed): `jav-session-start` (every session
 start), `jav-stage-close` (a stage or a session closes), `jav-review-gate` (every merge), `jav-release`,
-`jav-paid-measurement` (any paid call) and `jav-ui-proof` (any change under `ui/`). The rules stay here; a skill
-names the steps and points back to its sources.
+`jav-paid-measurement` (any paid call), `jav-ui-proof` (any change under `ui/`) and `jav-parallel-work` (the parallel
+mode's pilot). The rules stay here; a skill names the steps and points back to its sources.
 
 ## 1. What this project is
 
@@ -73,7 +73,7 @@ A general, multilingual **AI-flow framework for processing documents and emails*
    - **Allowed without asking under the autopilot:** the plan's next slice (code, tests, codebase documents, commits on the stage branch; implementation details by your own judgement, listed in the progress section); a local merge into `main` when the full test run and the before/after comparison are green and the merge gate passes (281: a PASS verdict of each required review lens on the merged commit, through the `jav-review-gate` skill; DEVELOPMENT §1); a release without a visible change, with a backup and the restart of the service and the worker; pushing `main` and the release tag to `origin` when everything is green (only what 3. allows).
    - **Always stop for the owner:** any paid call or a new sub-budget; a visible UI change (design approval with screenshots, §9) or a release with one; an unsettled policy, threshold, class set, scope or order question; anything that contradicts `DECISIONS.md`; a destructive action on live data beyond a release's own backed-up migration; a check still failing after three attempts; a review still failing after two fixing rounds (281), or an override of the merge gate; a permission denial. To stop: write `.claude/autopilot/needs_owner.md` (the question, the options and your recommendation, in Hungarian per §8), send a push notification, then ask with the clarification tool; delete the marker once answered.
    - **Questions in one bundle** at the start of a stage; during the work, decide reversible implementation choices yourself and list them.
-   - **One writer:** only the main session writes code and documents. Subagents survey, design and review read-only and report back; agents writing in parallel are not used. Exception (the owner's decision of 2026-10-31, DECISIONS 265): one **parallel session** may write in its own worktree and branch, started in that folder, under the rules of DEVELOPMENT §4.1 (no paid call, no release, no restart of the live service; the main session merges its branch).
+   - **One writer:** only the main session writes code and documents. Subagents survey, design and review read-only and report back; agents writing in parallel are not used. Exception (the owner's decision of 2026-10-31, DECISIONS 265): one **parallel session** may write in its own worktree and branch, started in that folder, under the rules of DEVELOPMENT §4.1 (no paid call, no release, no restart of the live service; the main session merges its branch). Second exception (plan R's pilot, DECISIONS 281): while the parallel mode is on, at most two `jav-implementer` helpers each build one issued Python slice in a worktree of their own, held to its files and command list by the role guard, with no key file in the worktree and no API key in the environment (DEVELOPMENT §4.2; the `jav-parallel-work` skill). The lead reviews and merges every slice and writes all documents.
    - **Tests:** the affected tests in the main tree while working; the full suite with `python -m jav.cli test-worktree` in the background (a separate git worktree with the uncommitted changes, so the main tree stays free while it runs).
 
 ## 3. Reuse: search first, write only afterwards
