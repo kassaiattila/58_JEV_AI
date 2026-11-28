@@ -276,6 +276,16 @@ def test_install_hooks_sets_hooks_path(repo):
     assert _git(repo, "config", "--get", "core.hooksPath").strip() == data_guard.HOOKS_DIR
 
 
+def test_an_absolute_hooks_path_to_the_checkouts_own_hooks_counts(repo, tmp_path):
+    """281: Claude Code may store the main checkout's absolute hooks folder; another folder does not count."""
+    _git(repo, "config", "core.hooksPath", str(repo / "scripts" / "githooks"))
+    assert data_guard.hooks_installed(repo)
+    _git(repo, "config", "core.hooksPath", str(tmp_path / "elsewhere" / "githooks"))
+    assert not data_guard.hooks_installed(repo)
+    _git(repo, "config", "core.hooksPath", "other/hooks")
+    assert not data_guard.hooks_installed(repo)
+
+
 def test_report_gives_only_the_matching_advice():
     value = data_guard.Finding("a.py", 1, "hu_tax_id", "13***42")
     path = data_guard.Finding("docs/BACKLOG.md", 0, "internal_doc", "belső")

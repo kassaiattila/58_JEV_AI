@@ -1,4 +1,13 @@
 {
+  "permissions": {
+    "deny": [
+      "Read(**/.env)",
+      "Read(//**/.env)",
+      "Edit(**/runs/review/**)",
+      "Edit(//**/runs/review/**)",
+      "Agent(isolation:*)"
+    ]
+  },
   "hooks": {
     "SessionStart": [
       {
@@ -6,9 +15,21 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python \"$CLAUDE_PROJECT_DIR/scripts/hooks/handoff_guard.py\" session-start --host claude",
+            "command": "sh \"$CLAUDE_PROJECT_DIR/scripts/hooks/run_hook.sh\" handoff_guard.py session-start --host claude",
             "timeout": 20,
             "statusMessage": "handoff-guard: legfrissebb handoff betöltése"
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Edit|Write|NotebookEdit|MultiEdit|Bash|PowerShell|Agent",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"$CLAUDE_PROJECT_DIR/scripts/hooks/run_hook.sh\" --guard agent_guard.py pre-tool-use",
+            "timeout": 20
           }
         ]
       }
@@ -19,7 +40,7 @@
         "hooks": [
           {
             "type": "agent",
-            "if": "Write(docs/handoffs/*)",
+            "if": "Write(//**/docs/handoffs/*)",
             "model": "claude-fable-5-1",
             "timeout": 400,
             "statusMessage": "handoff-review: a handoff ellenőrzése a CLAUDE.md szabályai és a valós állapot szerint",
@@ -27,11 +48,43 @@
           },
           {
             "type": "agent",
-            "if": "Edit(docs/handoffs/*)",
+            "if": "Edit(//**/docs/handoffs/*)",
             "model": "claude-fable-5-1",
             "timeout": 400,
             "statusMessage": "handoff-review: a handoff ellenőrzése a CLAUDE.md szabályai és a valós állapot szerint",
             "prompt": "Te a 58_JAV_AI projekt handoff-ellenőrzője vagy. Egy handoff-fájl most módosult: a tool-hívás JSON-ja: $ARGUMENTS (tool_input.file_path a fájl). Ha a fájl a docs/handoffs/TEMPLATE.md (a sablon), válaszolj azonnal ok=true-val, ellenőrzés nélkül. Egyébként olvasd el a fájlt, a docs/handoffs/TEMPLATE.md sablont (ez a kötelező szerkezet), a CLAUDE.md-t (főleg §2 handoff-fegyelem és §3 újrahasznosítás), a docs/ROADMAP.md és README.md elejét, és az eggyel kisebb sorszámú handoffot a docs/handoffs/ alatt. Ellenőrizd: (1) a fájl neve NNN-ÉÉÉÉ-HH-NN-handoff.md és NNN a legmagasabb sorszám a mappában — ha egy KORÁBBI sorszámú handoffot módosítottak, az szabálysértés (ok=false); (2) megvan: LAIKUS ÖSSZEFOGLALÓ a fájl elején (cél / mit csináltunk / mit jelent az eredmény / döntés-kérdés, a docs/GLOSSARY.md fogalomtár nyelvén, kód-azonosító és definiálatlan szakszó nélkül — CLAUDE.md §8; ha hiányzik vagy szakszavakkal van tele, ok=false); kötelező olvasmány-lista, amely hivatkozza a docs/STATE.md-t (generált állapot), a docs/BACKLOG.md-t, a docs/DECISIONS.md-t, a docs/ROADMAP.md-t, a README.md-t és az előző handoffot; a session-indítás a `preflight` parancsot nevezi; a készült elemek táblázatban (az állapot-számokat NEM kézzel másolja, hanem a STATE.md-re hivatkozik); a felhasználó döntései dátummal; mérések nyers-futás hivatkozással (runs/*.jsonl) vagy kimondva, hogy nem volt mérés; nyitott kérdések; javasolt sorrend; csapdák; (3) VALÓSÁG-ELLENŐRZÉS: minden említett fájl-útvonal létezik (Glob/Read), a CLI-parancsok szerepelnek a jav/cli/__init__.py-ban, a tesztszám nem mond ellent a legutóbbi teljes próbafutás naplójának (a legújabb runs/test-worktree/*/pytest.txt vagy runs/preflight/*/pytest.txt összesítő sora; pytestet NE futtass, az 5 perc — 231), a számok nem mondanak ellent a README-nek; (4) az újrahasznosítási döntések ki vannak mondva, ha kód épült. Stílus-ügyekbe ne köss bele. Ha nincs tárgyi hiba és a kötelező részek megvannak: ok=true, rövid indoklással. Ha van: ok=false, és a reason legyen egy számozott, konkrét, legfeljebb 8 tételes javítási lista magyarul (mit, hol, mire) — ezt a szerző modell kapja vissza, és javítania kell, mielőtt továbbmegy."
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"$CLAUDE_PROJECT_DIR/scripts/hooks/run_hook.sh\" agent_guard.py log-event",
+            "timeout": 20
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "matcher": "jav-reviewer",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"$CLAUDE_PROJECT_DIR/scripts/hooks/run_hook.sh\" agent_guard.py reviewer-stop",
+            "timeout": 60
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"$CLAUDE_PROJECT_DIR/scripts/hooks/run_hook.sh\" agent_guard.py log-event",
+            "timeout": 20
           }
         ]
       }
@@ -42,7 +95,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python \"$CLAUDE_PROJECT_DIR/scripts/hooks/handoff_guard.py\" pre-compact --host claude",
+            "command": "sh \"$CLAUDE_PROJECT_DIR/scripts/hooks/run_hook.sh\" handoff_guard.py pre-compact --host claude",
             "timeout": 20
           }
         ]
@@ -53,7 +106,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python \"$CLAUDE_PROJECT_DIR/scripts/hooks/handoff_guard.py\" stop --host claude",
+            "command": "sh \"$CLAUDE_PROJECT_DIR/scripts/hooks/run_hook.sh\" handoff_guard.py stop --host claude",
             "timeout": 20
           }
         ]

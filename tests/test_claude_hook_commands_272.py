@@ -12,6 +12,7 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+LAUNCHER = "scripts/hooks/run_hook.sh"
 
 
 def _commands() -> list[str]:
@@ -27,3 +28,14 @@ def test_every_command_hook_starts_from_the_project_folder() -> None:
         script = re.search(r'"\$CLAUDE_PROJECT_DIR/([^"]+)"', command)
         assert script is not None, command
         assert (ROOT / script.group(1)).is_file(), script.group(1)
+        if script.group(1) == LAUNCHER:  # 281: the launcher runs a script of its own folder; that one must exist too
+            named = re.search(r'run_hook\.sh"(?:\s+--guard)?\s+(\S+\.py)\b', command)
+            assert named is not None, command
+            assert (ROOT / "scripts" / "hooks" / named.group(1)).is_file(), named.group(1)
+
+
+def test_every_command_hook_runs_through_the_launcher() -> None:
+    """281: the hooks no longer call the PATH's bare `python`, whose interpreter may belong to a removed folder."""
+    for command in _commands():
+        assert f'"$CLAUDE_PROJECT_DIR/{LAUNCHER}"' in command, command
+        assert not command.startswith("python "), command

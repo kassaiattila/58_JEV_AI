@@ -81,6 +81,20 @@ Types: `feat` (new capability), `fix` (bug), `refactor` (no behaviour change), `
 2. **Work:** on the stage branch, in small commits, test-first wherever code changes.
 3. **Close:** the documentation checklist ([DOCUMENTATION.md](DOCUMENTATION.md) §5), green preflight, commit, then a handoff with the commit hash. The handoff is an internal working document: it stays local and is not committed.
 
+- **The development worktree's environment.** `<project>_worktrees/dev` links the main checkout's `.venv` as well
+  (`mklink /J .venv <main>\.venv`, beside `tools/tessdata` and `ui/node_modules`), so the git hooks, the type checker
+  (`[tool.pyright]` in `pyproject.toml`, read by Claude Code's `pyright-lsp` plugin) and the commands find the project's
+  packages. Like the other links, remove it with `rmdir` before the worktree is removed.
+- **The role guard and the reviewer.** The Claude Code hooks run through `scripts/hooks/run_hook.sh` with the
+  project's Python. `scripts/hooks/agent_guard.py` refuses a write by a helper agent inside the repository or its
+  worktrees, lets the read-only reviewer (`.claude/agents/jav-reviewer.md`) run only the read-only commands of
+  `configs/dev_gate.json`, logs each refusal to `runs/parallel/guard.log` of the main checkout, and records a reviewer's
+  verdict under `runs/review/<sha12>/`. The deny rules of `.claude/settings.json` keep the session from reading `.env`
+  and writing a verdict. `python scripts/hooks/agent_guard.py doctor` checks the registration, the git settings and the
+  interpreter; `--canary` and `--check` prove with a refused write that the guard runs. The review and merge steps:
+  `.claude/skills/jav-review-gate/SKILL.md`. Helper agents started with their own worktree get it under the main
+  checkout's `.claude/worktrees/` (git-ignored), branched from the remote `main` unless `worktree.baseRef` is `"head"`.
+
 ### 4.1 A parallel session
 
 Since 2026-10-31 the owner allows one second Claude session to write beside the main one. Its rules:

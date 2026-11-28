@@ -553,8 +553,19 @@ def scan_tracked(root: Path, guard: Guard) -> list[Finding]:
 
 
 def hooks_installed(root: Path = PROJECT_ROOT) -> bool:
+    """Whether the versioned hooks run: `core.hooksPath` is `scripts/githooks`, or (281) the absolute path of this
+    checkout's or the main checkout's `scripts/githooks`. Claude Code turns the relative value into the main checkout's
+    absolute path when it makes a helper agent's worktree; the hooks then run from the main checkout in every worktree."""
     proc = _git(root, "config", "--get", "core.hooksPath", check=False)
-    return proc.returncode == 0 and proc.stdout.decode().strip() == HOOKS_DIR
+    if proc.returncode != 0:
+        return False
+    value = proc.stdout.decode("utf-8", "replace").strip()
+    if value == HOOKS_DIR:
+        return True
+    if not Path(value).is_absolute():
+        return False
+    candidates = [root] + [m for m in (_main_checkout(root),) if m is not None]
+    return any(Path(value).resolve() == (c / HOOKS_DIR).resolve() for c in candidates)
 
 
 def install_hooks(root: Path = PROJECT_ROOT) -> str:

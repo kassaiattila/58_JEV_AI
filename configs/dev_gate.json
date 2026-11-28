@@ -1,0 +1,41 @@
+{
+  "meta": {
+    "name": "dev_gate",
+    "version": "1.0.0",
+    "description": "The merge gate and the role guard of the development process: the review lenses a merge needs, the run cap per lens and commit, the commit from which main's history is audited, the ceiling of parallel implementers, and the read-only commands a reviewer may run. Read by scripts/hooks/agent_guard.py (the Claude Code hooks) and jav/devtools/merge_gate.py (the git hooks); both use the Python standard library only.",
+    "changelog": [
+      {
+        "version": "1.0.0",
+        "date": "2026-11-28",
+        "note": "First version: three required lenses (rules, tests, failures), two advisory (types, comments), at most two runs per lens and commit, the reviewer's read-only command list."
+      }
+    ]
+  },
+  "verdict_schema": "jav.review/2",
+  "lenses": {
+    "required": ["rules", "tests", "failures"],
+    "advisory": ["types", "comments"]
+  },
+  "severities": ["blocking", "major", "minor"],
+  "max_runs_per_lens": 2,
+  "since": null,
+  "max_implementers": 2,
+  "reviewer": {
+    "agent_type": "jav-reviewer",
+    "commands": {
+      "git": {
+        "subcommands": ["diff", "log", "show", "status", "rev-parse", "merge-base", "ls-files", "cat-file", "blame", "grep"],
+        "forbidden_args": ["--output", "--ext-diff", "--open-files-in-pager", "-O", "--exec", "--textconv"]
+      },
+      "ruff": {"subcommands": ["check"], "forbidden_args": ["--fix", "--unsafe-fixes", "--add-noqa", "--watch", "--output-file", "-o"]},
+      "rg": {"forbidden_args": ["--pre", "--pre-glob", "--search-zip", "-z"]},
+      "grep": {},
+      "cat": {},
+      "head": {},
+      "tail": {"forbidden_args": ["-f", "--follow", "-F"]},
+      "wc": {},
+      "ls": {},
+      "pwd": {}
+    }
+  }
+}

@@ -36,6 +36,9 @@ tools/tessdata_best/
 # Claude Code's local settings (per machine)
 .claude/settings.local.json
 .claude/autopilot/
+# 281 (plan R): the helper agents' worktrees and the lead's parallel-mode state
+.claude/worktrees/
+.claude/parallel/
 
 # Frontend
 node_modules/

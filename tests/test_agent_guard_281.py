@@ -1,0 +1,306 @@
+"""281 (plan R, R1): the role guard of the Claude Code session (`scripts/hooks/agent_guard.py`).
+
+The guard is run by Claude Code's hooks with the hook's JSON input. These tests feed it synthetic inputs: a tool call
+of the lead (no `agent_type`), of the read-only reviewer, of an implementer and of any other helper agent; and the
+reviewer's final message, whose verdict block the guard records under `runs/review/`. A synthetic git repository
+stands in for the main checkout. No real repository data is read or written.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import io
+import json
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+AT = "@"
+
+
+def _git(cwd: Path, *args: str) -> str:
+    return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True,
+                          encoding="utf-8").stdout.strip()
+
+
+@pytest.fixture()
+def repo(tmp_path) -> Path:
+    main = tmp_path / "proj"
+    main.mkdir()
+    _git(main, "init", "-q", "-b", "main")
+    _git(main, "config", "user.email", "t" + AT + "example.com")
+    _git(main, "config", "user.name", "Test")
+    (main / "a.py").write_text("a = 1\n", encoding="utf-8")
+    _git(main, "add", "a.py")
+    _git(main, "commit", "-q", "-m", "init")
+    _git(main, "switch", "-q", "-c", "stage-1")
+    (main / "a.py").write_text("a = 2\n", encoding="utf-8")
+    _git(main, "commit", "-q", "-am", "feat: a is two (1)")
+    _git(main, "switch", "-q", "main")
+    return main
+
+
+@pytest.fixture()
+def guard(repo, monkeypatch):
+    spec = importlib.util.spec_from_file_location("agent_guard_281", ROOT / "scripts" / "hooks" / "agent_guard.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    runs = repo / "runs"
+    monkeypatch.setattr(module, "MAIN", repo)
+    monkeypatch.setattr(module, "RUNS", runs)
+    monkeypatch.setattr(module, "REVIEW_DIR", runs / "review")
+    monkeypatch.setattr(module, "GUARD_LOG", runs / "parallel" / "guard.log")
+    monkeypatch.setattr(module, "EVENTS_LOG", runs / "parallel" / "events.log")
+    monkeypatch.setattr(module, "ATTEMPTS", runs / "parallel" / "stop-attempts.json")
+    monkeypatch.setattr(module, "CANARY", runs / "parallel" / "canary.json")
+    monkeypatch.setattr(module, "STATE", repo / ".claude" / "parallel" / "state.json")
+    return module
+
+
+def _run(guard, monkeypatch, capsys, command: str, payload: dict) -> tuple[int, str, str]:
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(payload)))
+    code = guard.main([command])
+    out = capsys.readouterr()
+    return code, out.out, out.err
+
+
+def _call(agent: str | None, tool: str, **tool_input: object) -> dict:
+    payload: dict = {"hook_event_name": "PreToolUse", "tool_name": tool, "tool_input": tool_input,
+                     "session_id": "s1", "cwd": str(ROOT)}
+    if agent:
+        payload.update(agent_type=agent, agent_id="a1")
+    return payload
+
+
+def _log(guard) -> list[dict]:
+    try:
+        return [json.loads(line) for line in guard.GUARD_LOG.read_text(encoding="utf-8").splitlines()]
+    except OSError:
+        return []
+
+
+# --- pre-tool-use --------------------------------------------------------------------------------------------------
+
+def test_the_lead_writes_and_runs_anything(guard, monkeypatch, capsys, repo) -> None:
+    for payload in (_call(None, "Write", file_path=str(repo / "runs" / "x.txt")),
+                    _call(None, "Bash", command="rm -rf build; git push"),
+                    _call(None, "Agent", subagent_type="Explore", prompt="look", description="d")):
+        assert _run(guard, monkeypatch, capsys, "pre-tool-use", payload)[0] == 0
+    # the lead's agent starts are logged with the tool input's field names (the fields are checked on the host)
+    assert [e["input_keys"] for e in _log(guard)] == [["description", "prompt", "subagent_type"]]
+
+
+def test_the_lead_cannot_start_an_implementer_outside_the_parallel_mode(guard, monkeypatch, capsys) -> None:
+    code, _, err = _run(guard, monkeypatch, capsys, "pre-tool-use",
+                        _call(None, "Agent", subagent_type="jav-implementer", prompt="p", description="d"))
+    assert code == 2 and "parallel mode" in err
+    assert _log(guard)[-1]["decision"] == "deny"
+
+
+@pytest.mark.parametrize("tool, tool_input", [
+    ("Edit", {"file_path": "jav/x.py", "old_string": "a", "new_string": "b"}),
+    ("Write", {"file_path": "C:/elsewhere/x.txt", "content": "x"}),
+    ("NotebookEdit", {"notebook_path": "n.ipynb", "new_source": "x"}),
+    ("PowerShell", {"command": "Get-ChildItem"}),
+    ("Agent", {"subagent_type": "Explore", "prompt": "p", "description": "d"}),
+])
+def test_the_reviewer_writes_nothing(guard, monkeypatch, capsys, tool, tool_input) -> None:
+    code, _, err = _run(guard, monkeypatch, capsys, "pre-tool-use", _call("jav-reviewer", tool, **tool_input))
+    assert code == 2 and "only reads" in err
+    entry = _log(guard)[-1]
+    assert entry["decision"] == "deny" and entry["agent_type"] == "jav-reviewer" and entry["tool"] == tool
+
+
+@pytest.mark.parametrize("command", [
+    "git diff main...stage-1 --stat",
+    "git --no-pager log --oneline -5 | head -3",
+    "git -C C:/00/proj show HEAD:a.py",
+    "git rev-parse stage-1 && git merge-base main stage-1",
+    "ruff check jav/devtools",
+    'rg -n "foo|bar" jav',
+    "grep -rn Decimal jav/core",
+    "cat tests/test_x.py",
+    "ls -la configs",
+])
+def test_the_reviewers_read_only_commands_pass(guard, monkeypatch, capsys, command) -> None:
+    assert _run(guard, monkeypatch, capsys, "pre-tool-use", _call("jav-reviewer", "Bash", command=command))[0] == 0
+
+
+@pytest.mark.parametrize("command", [
+    "git diff > out.txt",
+    "git diff --output=out.txt",
+    "git commit -am x",
+    "git -c core.pager=evil log",
+    "git push origin main",
+    "cat a.py; rm a.py",
+    "echo $(rm a.py)",
+    "ls `rm a.py`",
+    "X=1 git log",
+    "ruff check --fix jav",
+    "rg --pre ./evil.sh foo",
+    "pytest tests/test_x.py",
+    "python -c 'print(1)'",
+    "git log 'unbalanced",
+    "git diff &",
+    "tail -f runs/x.log",
+])
+def test_the_reviewers_other_commands_are_refused_and_logged(guard, monkeypatch, capsys, command) -> None:
+    code, _, err = _run(guard, monkeypatch, capsys, "pre-tool-use", _call("jav-reviewer", "Bash", command=command))
+    assert code == 2 and err.startswith("[agent-guard] refused:")
+    assert _log(guard)[-1]["target"] == command
+
+
+def test_an_implementer_is_refused_until_its_guard_exists(guard, monkeypatch, capsys) -> None:
+    code, _, err = _run(guard, monkeypatch, capsys, "pre-tool-use", _call("jav-implementer", "Bash", command="ls"))
+    assert code == 2 and "R5" in err
+
+
+def test_another_helper_writes_nowhere_in_the_repository_or_its_worktrees(guard, monkeypatch, capsys, repo,
+                                                                          tmp_path) -> None:
+    sibling = repo.parent / f"{repo.name}_worktrees" / "dev" / "jav" / "x.py"
+    gitbash = "/" + str(repo).replace("\\", "/").replace(":", "", 1) + "/jav/y.py"  # /c/... form
+    for target in (str(repo / "jav" / "x.py"), str(sibling), "jav/relative.py", gitbash,
+                   str(repo / ".claude" / "worktrees" / "agent-1" / "a.py")):
+        payload = _call("Explore", "Write", file_path=target, content="x")
+        payload["cwd"] = str(repo)
+        code, _, err = _run(guard, monkeypatch, capsys, "pre-tool-use", payload)
+        assert code == 2 and "only the lead writes" in err, target
+    outside = _call("general-purpose", "Write", file_path=str(tmp_path / "scratch" / "notes.md"), content="x")
+    assert _run(guard, monkeypatch, capsys, "pre-tool-use", outside)[0] == 0
+    assert _run(guard, monkeypatch, capsys, "pre-tool-use", _call("Explore", "Bash", command="git status"))[0] == 0
+
+
+def test_a_broken_config_refuses_a_helper_but_not_the_lead(guard, monkeypatch, capsys, tmp_path) -> None:
+    broken = tmp_path / "dev_gate.json"
+    broken.write_text("{not json", encoding="utf-8")
+    monkeypatch.setattr(guard, "CONFIG", broken)
+    assert _run(guard, monkeypatch, capsys, "pre-tool-use", _call("Explore", "Bash", command="ls"))[0] == 2
+    assert _run(guard, monkeypatch, capsys, "pre-tool-use", _call(None, "Bash", command="ls"))[0] == 0
+
+
+# --- reviewer-stop -------------------------------------------------------------------------------------------------
+
+def _verdict(repo: Path, **change: object) -> dict:
+    block = {"schema": "jav.review/2", "lens": "rules", "scope": "stage", "target": "main", "branch": "stage-1",
+             "head_sha": _git(repo, "rev-parse", "stage-1"), "verdict": "PASS", "findings": []}
+    block.update(change)
+    return block
+
+
+def _stop(block: dict | None, agent_id: str = "r1", prose: str = "Reviewed.") -> dict:
+    message = prose if block is None else f"{prose}\n\n```json\n{json.dumps(block, indent=2)}\n```\n"
+    return {"hook_event_name": "SubagentStop", "agent_type": "jav-reviewer", "agent_id": agent_id,
+            "session_id": "s1", "transcript_path": "C:/t/session.jsonl", "agent_transcript_path": "C:/t/agent.jsonl",
+            "last_assistant_message": message, "stop_hook_active": False}
+
+
+def test_a_valid_verdict_is_recorded_by_the_hook(guard, monkeypatch, capsys, repo) -> None:
+    block = _verdict(repo)
+    code, out, _ = _run(guard, monkeypatch, capsys, "reviewer-stop", _stop(block))
+    assert code == 0 and out == ""
+    sha = block["head_sha"]
+    record = json.loads((repo / "runs" / "review" / sha[:12] / "rules-1.json").read_text(encoding="utf-8"))
+    assert record["verdict"] == block and record["run"] == 1 and record["head_sha"] == sha
+    assert record["base_sha"] == _git(repo, "merge-base", "main", "stage-1")
+    assert record["agent_id"] == "r1" and record["transcript_path"] == "C:/t/agent.jsonl"
+    assert "last_assistant_message" in record["hook_input_keys"]
+    assert (repo / "runs" / "review" / sha[:12] / "rules-1.md").read_text(encoding="utf-8").startswith("Reviewed.")
+    _run(guard, monkeypatch, capsys, "reviewer-stop", _stop(_verdict(repo, verdict="FAIL", findings=[
+        {"id": "F1", "severity": "major", "rule": "r", "where": "a.py:1", "evidence": "e", "fix": "f"}]), "r2"))
+    assert (repo / "runs" / "review" / sha[:12] / "rules-2.json").is_file()
+    assert _log(guard)[-1]["decision"] == "verdict-recorded"
+
+
+@pytest.mark.parametrize("change, expected", [
+    ({"head_sha": "0" * 40}, "is not the head of stage-1"),
+    ({"branch": "no-such-branch"}, "is not known"),
+    ({"lens": "style"}, "lens must be one of"),
+    ({"schema": "jav.review/1"}, "schema must be"),
+    ({"head_sha": "abc"}, "40-character"),
+    ({"findings": [{"id": "F1", "severity": "blocking", "rule": "r", "where": "a.py:1", "evidence": "e",
+                    "fix": "f"}]}, "cannot be PASS"),
+    ({"findings": [{"id": "F1", "severity": "fatal"}]}, "lacks"),
+])
+def test_an_invalid_verdict_keeps_the_reviewer_working(guard, monkeypatch, capsys, repo, change, expected) -> None:
+    block = _verdict(repo, **change)
+    code, out, _ = _run(guard, monkeypatch, capsys, "reviewer-stop", _stop(block))
+    answer = json.loads(out)
+    assert code == 0 and answer["decision"] == "block" and expected in answer["reason"]
+    assert answer["reason"].count("1. ") == 1
+    assert not (repo / "runs" / "review").exists()
+
+
+def test_after_three_invalid_blocks_the_reviewer_may_stop_and_nothing_is_recorded(guard, monkeypatch, capsys,
+                                                                                    repo) -> None:
+    outs = [_run(guard, monkeypatch, capsys, "reviewer-stop", _stop(None, "r9"))[1] for _ in range(3)]
+    assert [bool(o) for o in outs] == [True, True, False]
+    assert "no fenced" in json.loads(outs[0])["reason"]
+    assert _log(guard)[-1]["decision"] == "verdict-not-recorded"
+    assert not (repo / "runs" / "review").exists()
+
+
+def test_the_last_verdict_block_of_the_message_counts(guard, repo) -> None:
+    first = _verdict(repo, verdict="FAIL")
+    last = _verdict(repo)
+    message = f"```json\n{json.dumps(first)}\n```\ntext\n```json\n{json.dumps(last)}\n```"
+    assert guard.extract_verdict(message) == last
+    assert guard.extract_verdict("no block here") is None
+
+
+# --- doctor and helpers --------------------------------------------------------------------------------------------
+
+def test_the_settings_file_registers_the_guard_and_its_deny_rules(guard) -> None:
+    settings = json.loads((ROOT / ".claude" / "settings.json").read_text(encoding="utf-8"))
+    assert guard._hook_registered(settings, "PreToolUse", list(guard.GUARDED_TOOLS), "agent_guard.py pre-tool-use")
+    assert guard._hook_registered(settings, "SubagentStop", ["jav-reviewer"], "agent_guard.py reviewer-stop")
+    assert set(guard.REQUIRED_DENY) <= set(settings["permissions"]["deny"])
+    assert not guard._hook_registered(settings, "PreToolUse", ["Read"], "agent_guard.py pre-tool-use")
+
+
+def test_the_canary_proves_a_refused_and_logged_write(guard, monkeypatch, capsys) -> None:
+    assert not guard.canary_check()[0]
+    canary = guard.canary_issue()
+    assert not guard.canary_check()[0]  # issued, but no refusal logged yet
+    payload = _call("jav-reviewer", "Write", file_path=canary["path"], content="canary")
+    assert _run(guard, monkeypatch, capsys, "pre-tool-use", payload)[0] == 2
+    ok, line = guard.canary_check()
+    assert ok, line
+    Path(canary["path"]).parent.mkdir(parents=True, exist_ok=True)
+    Path(canary["path"]).write_text("canary", encoding="utf-8")
+    assert not guard.canary_check()[0]  # the file exists: the write was not refused
+
+
+def test_a_green_doctor_is_fresh_for_a_day(guard) -> None:
+    now = guard._now()
+    assert guard.doctor_fresh({"doctor": now.isoformat()})
+    assert not guard.doctor_fresh({"doctor": (now - guard.DOCTOR_VALID).isoformat()})
+    assert not guard.doctor_fresh({})
+
+
+def test_a_linked_worktree_finds_its_main_checkout(guard, repo, tmp_path) -> None:
+    worktree = tmp_path / "proj_worktrees" / "dev"
+    _git(repo, "worktree", "add", "-q", "-b", "dev-1", str(worktree))
+    assert guard.main_checkout(worktree).resolve() == repo.resolve()
+    assert guard.main_checkout(repo) == repo
+
+
+@pytest.mark.skipif(shutil.which("sh") is None, reason="needs a POSIX shell")
+@pytest.mark.parametrize("args, payload, expected", [
+    (["--guard"], {"agent_type": "Explore", "tool_name": "Write"}, 2),
+    (["--guard"], {"tool_name": "Write"}, 1),
+    ([], {"agent_type": "Explore"}, 1),
+])
+def test_the_launcher_without_an_interpreter_refuses_only_a_helper(tmp_path, args, payload, expected) -> None:
+    checkout = tmp_path / "wt"
+    (checkout / "scripts" / "hooks").mkdir(parents=True)
+    shutil.copy(ROOT / "scripts" / "hooks" / "run_hook.sh", checkout / "scripts" / "hooks" / "run_hook.sh")
+    (checkout / ".git").write_text(f"gitdir: {(tmp_path / 'nomain' / '.git' / 'worktrees' / 'wt').as_posix()}\n",
+                                   encoding="utf-8")
+    result = subprocess.run(["sh", (checkout / "scripts" / "hooks" / "run_hook.sh").as_posix(), *args, "agent_guard.py",
+                             "pre-tool-use"], input=json.dumps(payload), capture_output=True, text=True)
+    assert result.returncode == expected
+    assert "no project Python" in result.stderr
