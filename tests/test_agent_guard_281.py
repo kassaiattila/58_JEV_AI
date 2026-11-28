@@ -700,6 +700,32 @@ def test_the_launcher_runs_the_main_checkouts_python_from_a_linked_worktree(tmp_
     assert result.stdout.startswith("ran: -X utf8 -S ") and "agent_guard.py pre-tool-use" in result.stdout
 
 
+@pytest.mark.skipif(shutil.which("sh") is None, reason="needs a POSIX shell")
+@pytest.mark.parametrize("reads, payload, expected", [
+    (False, {"agent_type": "Explore", "tool_name": "Write"}, 2),
+    (False, {"tool_name": "Agent", "tool_input": {"subagent_type": "jav-implementer", "prompt": "p"}}, 2),
+    (False, {"tool_name": "Write"}, 1),
+    (True, {"tool_name": "Write"}, 2),  # the input was read: a helper cannot be told from the lead
+])
+def test_the_launcher_refuses_a_helper_when_the_interpreter_cannot_start(tmp_path, reads, payload, expected) -> None:
+    """The stage review of R5 (failures lens): an interpreter that is there but cannot start (a virtual environment
+    whose base Python is gone) used to hand its own exit code to Claude Code, which lets a helper's call through."""
+    main = tmp_path / "proj"
+    fake = main / ".venv" / "bin" / "python"
+    fake.parent.mkdir(parents=True)
+    fake.write_text("#!/bin/sh\n" + ("cat > /dev/null\n" if reads else "") + "exit 103\n", encoding="utf-8")
+    fake.chmod(0o755)
+    checkout = tmp_path / "proj_worktrees" / "wt"
+    (checkout / "scripts" / "hooks").mkdir(parents=True)
+    shutil.copy(ROOT / "scripts" / "hooks" / "run_hook.sh", checkout / "scripts" / "hooks" / "run_hook.sh")
+    (checkout / ".git").write_text(f"gitdir: {(main / '.git' / 'worktrees' / 'wt').as_posix()}\n", encoding="utf-8")
+    result = subprocess.run(["sh", (checkout / "scripts" / "hooks" / "run_hook.sh").as_posix(), "--guard",
+                             "agent_guard.py", "pre-tool-use"], input=json.dumps(payload), capture_output=True,
+                            text=True)
+    assert result.returncode == expected
+    assert "ended with exit 103" in result.stderr
+
+
 def _run_raw(guard, monkeypatch, capsys, command: str, raw: str) -> tuple[int, str, str]:
     monkeypatch.setattr(sys, "stdin", io.StringIO(raw))
     code = guard.main([command])
