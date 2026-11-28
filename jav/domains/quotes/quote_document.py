@@ -29,7 +29,7 @@ import sqlite3
 from typing import Any
 
 from jav.app import naming, package_release
-from jav.core import cfg, identity
+from jav.core import cfg, clock, identity
 from jav.core.clock import utc_stamp as _now
 from jav.app.outputs import builtin, contract, templates
 
@@ -102,7 +102,8 @@ def data(content: dict[str, Any], *, package: str, version: int | None = None, a
     prices = content.get("price_list") or {}
     values: dict[str, Any] = {
         "package": package, "version": version, "state": None if version else _texts(language)["draft"],
-        "language": language, "quote_date": (approved_at or _now())[:10], "approved_by": approved_by,
+        # 281 (D1): the local day of the approval, not its UTC day (stored times stay UTC)
+        "language": language, "quote_date": clock.local_day(approved_at or _now()), "approved_by": approved_by,
         **{f: header.get(f) for f in HEADER}, "note": header.get("note"),
         "request_title": (content.get("request") or {}).get("title"),
         "price_list": f"{prices.get('name')} ({prices.get('version')})" if prices else None,

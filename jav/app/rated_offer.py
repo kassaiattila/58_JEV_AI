@@ -29,7 +29,7 @@ from typing import Any
 
 from jav.app import evaluation_steps, facts, naming, package_release, product_rules
 from jav.app.outputs import contract
-from jav.core import cfg
+from jav.core import cfg, clock
 from jav.core.clock import utc_stamp as _now
 
 OUTPUT = "rated_offer"
@@ -100,7 +100,8 @@ def data(content: dict[str, Any], *, case_id: str, package: str, version: int | 
     minimum = bool(computed.get("policy_minimum_applied"))
     values: dict[str, Any] = {
         "package": package, "version": version, "state": None if version else texts["texts"]["draft"],
-        "offer_date": (approved_at or _now())[:10], "approved_by": approved_by,
+        # 281 (D1): the local day of the approval, not its UTC day (stored times stay UTC)
+        "offer_date": clock.local_day(approved_at or _now()), "approved_by": approved_by,
         "policyholder": holder.get("company_name"), "tax_number": holder.get("tax_number"),
         "contact_name": holder.get("contact_name"), "contact_email": holder.get("contact_email"),  # D-f8: the letter's
         "product": product.product.name, "cover_start": checked.cover_start.isoformat(),

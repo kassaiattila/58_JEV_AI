@@ -1,9 +1,24 @@
 {
   "meta": {
     "name": "dev_gate",
-    "version": "1.0.3",
-    "description": "The merge gate and the role guard of the development process: the review lenses a merge needs, the run cap per lens and commit, the commit from which main's history is audited, the ceiling of parallel implementers (reserved for the parallel mode, not read yet), how long a green doctor holds, how many invalid verdict blocks a reviewer's report is refused, and the read-only commands a reviewer may run. Read by scripts/hooks/agent_guard.py (the Claude Code hooks) and jav/devtools/merge_gate.py (the git hooks); both use the Python standard library only.",
+    "version": "1.1.2",
+    "description": "The merge gate and the role guard of the development process: the review lenses a merge needs, the run cap per lens and commit, the commit from which main's history is audited, the ceiling of parallel implementers, how long a green doctor holds, how many invalid verdict blocks a reviewer's report is refused, the read-only commands a reviewer may run, and the parallel mode's rules: what an implementer may run, what a slice never touches, and the API key variables that keep the mode off. Read by scripts/hooks/agent_guard.py (the Claude Code hooks) and jav/devtools/merge_gate.py (the git hooks); both use the Python standard library only.",
     "changelog": [
+      {
+        "version": "1.1.2",
+        "date": "2026-11-28",
+        "note": "The stage review, second round: `parallel.key_variables` also names the tokens the project reads (JAV_INGEST_TOKEN of the email receiver, ORCH_API_TOKEN of the Outlook bridge)."
+      },
+      {
+        "version": "1.1.1",
+        "date": "2026-11-28",
+        "note": "The stage review of the parallel mode: `parallel.key_variables` also names JAV_START, whose start description can name a key file for the configuration to load; `never_in_a_slice` also names the data guard's modules (jav/devtools/data_guard.py, jav/core/doc_scope.py), which the pre-commit hook runs from the committing checkout."
+      },
+      {
+        "version": "1.1.0",
+        "date": "2026-11-28",
+        "note": "The parallel mode: `max_implementers` is read (the ceiling of `on --max` and of the running slices); `implementer` holds how many invalid reports are refused and the implementer's command list (git without global options, no --no-verify, -n, --amend or forced add; pytest on the slice's own tests only, without xdist or another config); `parallel` names what never goes to a slice and the API key variables (the owner's condition of 2026-11-28: the mode stays off while the environment holds one)."
+      },
       {
         "version": "1.0.3",
         "date": "2026-11-28",
@@ -54,5 +69,34 @@
       "ls": {},
       "pwd": {}
     }
+  },
+  "implementer": {
+    "agent_type": "jav-implementer",
+    "report_refusals": 3,
+    "commands": {
+      "git": {
+        "subcommands": ["status", "diff", "log", "show", "rev-parse", "merge-base", "ls-files", "add", "commit", "restore"],
+        "write_subcommands": ["add", "commit", "restore"],
+        "forbidden_args": ["--output", "--ext-diff", "--open-files-in-pager", "-O", "--exec", "--textconv"],
+        "forbidden_by_subcommand": {"commit": ["--no-verify", "--amend", "--fixup", "--squash"], "add": ["--force"]}
+      },
+      "ruff": {"subcommands": ["check"], "forbidden_args": ["--fix", "--unsafe-fixes", "--add-noqa", "--watch", "--output-file", "-o"]},
+      "rg": {"forbidden_args": ["--pre", "--pre-glob", "--search-zip", "-z"]},
+      "grep": {},
+      "cat": {},
+      "head": {},
+      "tail": {"forbidden_args": ["-f", "--follow", "-F"]},
+      "wc": {},
+      "ls": {},
+      "pwd": {}
+    },
+    "pytest": {
+      "value_options": ["-k", "-m", "-p", "-o", "-W", "--tb", "--maxfail", "--deselect", "--durations", "-r"],
+      "forbidden_args": ["-n", "--numprocesses", "--dist", "-c", "--config-file", "--rootdir", "--confcutdir", "--pyargs", "--basetemp"]
+    }
+  },
+  "parallel": {
+    "never_in_a_slice": ["ui/*", "docs/*", ".claude/*", "scripts/hooks/*", "scripts/githooks/*", "jav/devtools/merge_gate.py", "jav/devtools/data_guard.py", "jav/core/doc_scope.py", "CHANGELOG.md"],
+    "key_variables": ["OPENAI_API_KEY", "TypeSafeJAV_API_KEY", "TYPESAFE_API_KEY", "AZURE_DI_KEY", "JAV_INGEST_TOKEN", "ORCH_API_TOKEN", "JAV_START"]
   }
 }
