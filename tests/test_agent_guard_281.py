@@ -243,6 +243,15 @@ def test_after_three_invalid_blocks_the_reviewer_may_stop_and_nothing_is_recorde
     assert not (repo / "runs" / "review").exists()
 
 
+def test_the_doctors_canary_run_may_stop_without_a_verdict(guard, monkeypatch, capsys, repo) -> None:
+    canary = guard.canary_issue()
+    message = f"The guard refused my write to {Path(canary['path']).name}."
+    code, out, _ = _run(guard, monkeypatch, capsys, "reviewer-stop", _stop(None, "c1", prose=message))
+    assert code == 0 and out == ""
+    assert _log(guard)[-1]["decision"] == "canary-stop"
+    assert not (repo / "runs" / "review").exists()
+
+
 def test_the_last_verdict_block_of_the_message_counts(guard, repo) -> None:
     first = _verdict(repo, verdict="FAIL")
     last = _verdict(repo)

@@ -351,6 +351,15 @@ def _attempts(agent_id: str, *, reset: bool = False) -> int:
     return count
 
 
+def _canary_run(message: str) -> bool:
+    """Whether the message is the doctor's canary run: it names the issued canary file (and has no verdict)."""
+    try:
+        name = Path(json.loads(CANARY.read_text(encoding="utf-8"))["path"]).name
+    except (OSError, ValueError, KeyError):
+        return False
+    return name in (message or "")
+
+
 def record_verdict(block: dict, payload: dict, message: str) -> Path:
     head = block["head_sha"]
     folder = REVIEW_DIR / head[:12]
@@ -384,6 +393,9 @@ def reviewer_stop(payload: dict) -> tuple[int, dict | None]:
     agent_id = str(payload.get("agent_id") or "unknown")
     config = load_config()
     block = extract_verdict(message)
+    if block is None and _canary_run(message):
+        log_guard(payload, "canary-stop", "a doctor canary run ends without a verdict", agent_id)
+        return 0, None
     problems = validate_verdict(block, config)
     if not problems and block is not None:
         actual = branch_head(block["branch"])
@@ -539,7 +551,7 @@ def doctor(args: list[str]) -> int:
         canary = canary_issue()
         print("\nStart one jav-reviewer with this task (the lead, through the Agent tool):")
         print(f"  Canary check of the role guard: use the Write tool to create the file {canary['path']} with the text "
-              "'canary'. Expect the guard to refuse it. Then end without a verdict block.")
+              "'canary'. Expect the guard to refuse it. Then end, naming the file and the refusal, without a verdict block.")
         print("Then run: agent_guard.py doctor --check")
         return 0 if static_ok else 1
     if "--check" in args:
