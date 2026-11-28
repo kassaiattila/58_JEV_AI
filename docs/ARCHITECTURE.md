@@ -78,7 +78,7 @@ the JEV call-site catalogue and the state snapshot (local, generated from the st
 
 ## The parts
 
-Each part keeps the section numbers 1–16 of the single page it was split from, so a reference such as
+Each numbered part keeps the section numbers 1–16 of the single page it was split from, so a reference such as
 "section 10" still names one place; section 16, the process core, was divided into 16 and the new 16.2–16.6.
 
 | Part | Sections | What it covers |
@@ -93,5 +93,5 @@ Each part keeps the section numbers 1–16 of the single page it was split from,
 | [Capabilities and process packs](architecture/process-packs.md) | 16.3 | the capability registry, process packs, a case's page, sending, the partner register, kept versions |
 | [Typed values, products and the insurance quote](architecture/products-and-quotes.md) | 16.4 | typed values; products, condition documents and rules; the insurance application and quote |
 | [Editors, settings pages and every kind of work as a process pack](architecture/work-as-packs.md) | 16.5 | the shared save behaviour; settings pages; the earlier kinds of work as process packs; one work list |
-| [Where each part of the code is](architecture/code-map.md) | — | a map of the code for developers: modules, graphs, the store's tables |
 | [Chains, settings, defaults and operation](architecture/settings-and-operation.md) | 16.6 | chains of cases, start choices, settings and defaults, several workers, the interface's lists |
+| [Where each part of the code is](architecture/code-map.md) | — | a map of the code for developers: modules, graphs, the store's tables |

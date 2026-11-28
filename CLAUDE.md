@@ -55,8 +55,9 @@ A general, multilingual **AI-flow framework for processing documents and emails*
    and when a stage closes (decision of 2026-09-27; git carries the fine-grained history). A finished measurement
    also closes a stage. Without the autopilot a session also ends when the context is roughly half full; under the
    autopilot (7.) the session goes on through compaction, and a handoff is written when a stage closes or the
-   autopilot stops for the owner. The handoff stays local and is not committed (070). Never copy status numbers by
-   hand; refer to `STATE.md`.
+   autopilot stops for the owner. Contents: what was built (table), owner decisions with dates (the same ones go into
+   `DECISIONS.md`), measurements with evidence links, open questions, next step, pitfalls, **commit hash**. The
+   handoff stays local and is not committed (070). Never copy status numbers by hand; refer to `STATE.md`.
 5. **Claude Code hooks** (`.claude/settings.json`, `scripts/hooks/`): SessionStart loads the handoff and prints the
    git state; PreCompact warns; Stop refreshes `STATE.md` when the handoff is stale and gives a **non-blocking**
    reminder (decision of 2026-09-27), blocking only under the autopilot (`--host claude`, 7.); the PostToolUse
@@ -98,7 +99,7 @@ Before building, check whether the legacy project already has it: `scripts/` (e.
 
 ## 5. Commands
 
-The full list, grouped by what they do: [docs/guides/COMMANDS.md](docs/guides/COMMANDS.md). Activated venv:
+The main commands: [docs/guides/COMMANDS.md](docs/guides/COMMANDS.md); every subcommand: `python -m jav.cli --help`. Activated venv:
 `.\.venv\Scripts\Activate.ps1`; without it: `.venv\Scripts\python.exe`. Every command that can make paid calls
 needs `--jev-budget-usd` / `--budget-usd` (OpenAI) for a live call; without them only earlier answers count (the
 `jav-paid-measurement` skill). Keys live in `.env`; never print a value.

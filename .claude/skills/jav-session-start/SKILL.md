@@ -19,12 +19,14 @@ steps; the rules live there.
 ## 2. The checks
 
 ```sh
-python -m jav.cli preflight          # --skip-pytest when a green full run of the same code exists
+python -m jav.cli preflight          # --skip-pytest when a green full run of the same code exists in this session
 git status
 git log --oneline -10
 ```
 
 Reuse the checks already done in this session when the code and the environment are unchanged (`AGENTS.md`).
+A red line goes into the summary for the owner and is fixed before the next slice; a check still failing after
+three attempts is a stop for the owner (§2.7).
 
 ## 3. What to read
 

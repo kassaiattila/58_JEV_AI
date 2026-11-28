@@ -12,8 +12,14 @@ Sources: `CLAUDE.md` §2.3 and §2.7; `docs/guides/DEVELOPMENT.md` §1 (branches
 
 - Under the autopilot a release **without** a visible change may go ahead. A release **with** one, any paid call, or
   anything that contradicts `docs/DECISIONS.md` is a stop for the owner.
-- A clean working tree on the stage branch; the full test run green (`python -m jav.cli test-worktree`, or the full
-  `preflight`); the before/after comparison where the stage changed the processing (DEVELOPMENT §3).
+- A clean working tree on the stage branch; the full `preflight` green (its test part may be a green
+  `python -m jav.cli test-worktree` run of the same code); the before/after comparison where the stage changed the
+  processing (DEVELOPMENT §3).
+- A live end-to-end check on a clean working tree (DEVELOPMENT §1). If it needs a paid call, that is a stop for the
+  owner under the autopilot.
+- A release that changes a rule file's main version first runs
+  `python -m jav.cli cases-kept --store <a copy of the live store>` with the code to release: it lists the open
+  cases that keep the older main version.
 
 ## 1. The release commit (on the stage branch)
 
@@ -30,9 +36,11 @@ Sources: `CLAUDE.md` §2.3 and §2.7; `docs/guides/DEVELOPMENT.md` §1 (branches
 
 ## 3. Back up and restart
 
-- `python -m jav.cli backup --with-docs` before the restart.
+- `python -m jav.cli backup --with-docs` before the restart. If the backup fails, do not restart.
 - `.\scripts\dev.ps1 stop`, then `start`: the service and the worker freeze their code and configs at start-up, so
   new code takes effect only after a restart. Check `/api/health`: the version, the commit and `config_drift`.
+  If it shows another version or commit, or a drift, do not push: find the cause and restart again; still wrong
+  after three attempts, stop for the owner (`CLAUDE.md` §2.7).
 
 ## 4. Push (only what §2.3 allows)
 

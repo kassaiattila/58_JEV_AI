@@ -286,6 +286,27 @@ def data_guard_status() -> tuple[bool, str]:
     return installed and not stop, "; ".join(parts)
 
 
+def python_env_status(env: dict[str, str] | None = None) -> tuple[bool, str]:
+    """281: the Python environment activated in the shell the session started from (`VIRTUAL_ENV`). The project's
+    scripts, hooks and scheduled backup call `.venv\\Scripts\\python.exe` by its path, but a plain `python` runs the
+    activated environment: another checkout's (an old worktree's, say) gives the commands other packages, and once that
+    folder is deleted, `python` falls back to a Python without the project's packages."""
+    env = dict(os.environ) if env is None else env
+    active = env.get("VIRTUAL_ENV")
+    if not active:
+        return True, "no environment activated; the commands use .venv\\Scripts\\python.exe"
+    path = Path(active)
+    if not path.exists():
+        return False, (f"the activated environment {path} no longer exists, so a plain `python` finds another Python "
+                       "without the project's packages; start the session from a new terminal")
+    own = {p.resolve() for p in (PROJECT_ROOT / ".venv", devstate.docs_root() / ".venv") if p.exists()}
+    if path.resolve() in own:
+        return True, f"the project's own environment is active ({path})"
+    return False, (f"another environment is active: {path} (activated in the terminal this session started from); a "
+                   "plain `python` runs it, the project's scripts and hooks do not. Deactivate it, or start the session "
+                   "from a terminal without it, before that folder is deleted")
+
+
 def merge_gate_status() -> tuple[bool, str]:
     """281 (plan R, C6): the audit of `main`'s history since `since` (each commit a reviewed merge) and `merge.ff
     false`, without which a fast-forward merge would go past the gate's hooks."""
@@ -406,6 +427,9 @@ def preflight(*, skip_pytest: bool = False) -> int:
 
     ok, msg = merge_gate_status()
     results.append(("merge gate", ok, msg))
+
+    ok, msg = python_env_status()
+    results.append(("python", ok, msg))
 
     ok, msg = lang_guard_status()
     results.append(("language guard", ok, msg))

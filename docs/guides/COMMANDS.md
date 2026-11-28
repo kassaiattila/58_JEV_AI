@@ -1,17 +1,17 @@
 # Commands
 
-**Plain-language summary.** This is the full list of the project's commands, grouped by what they do: the
-checks, the tests, the measurements, the processing commands, the work packages and the worker, the maintenance
-commands and the user interface. Every command that can make a paid call needs an explicit budget flag; without
-one it only uses earlier answers. The rules for running them are in `CLAUDE.md`; the ten most frequent commands are
-also listed there.
+**Plain-language summary.** This is the list of the project's main commands: the checks, the tests, the
+measurements, the processing commands, the work packages and the worker, the maintenance commands and the user
+interface. Every subcommand, with its options, is in `python -m jav.cli --help`. Every command that can make a paid call needs an explicit budget flag; without
+one it only uses earlier answers. The rules for running them are in `CLAUDE.md`; the most frequent commands are also
+listed there.
 
 Activated venv: `.\.venv\Scripts\Activate.ps1`; without it: `.venv\Scripts\python.exe`. Installation: [docs/guides/SETUP.md](SETUP.md).
 
 ```powershell
-python -m jav.cli preflight [--skip-pytest]      # session start: tests (Python in parallel, the UI beside it) + contract lint + engine matrix + configs + handoff + git + data guard + language guard + Ruff limit + state snapshot
+python -m jav.cli preflight [--skip-pytest]      # session start: tests (Python in parallel, the UI beside it) + contract lint + engine matrix + configs + handoff + git + data guard + merge gate + the active Python environment + language guard + Ruff limit + state snapshot
 python -m jav.cli test-worktree [--no-ui]         # the full test suite in a separate git worktree with the uncommitted changes (run it in the background; logs: runs/test-worktree/)
-python scripts/hooks/handoff_guard.py autopilot on --plan <plan> [--session <id>] | off | status   # the autopilot (§2.7); it belongs to one session
+python scripts/hooks/handoff_guard.py autopilot on --plan <plan> [--session <id>] | off | status   # the autopilot (`CLAUDE.md` §2.7); it belongs to one session
 pytest tests/                                     # offline tests; a single test: pytest tests/test_emails.py -k next_flow
 python smoke_test.py [--jev-budget-usd X]         # venv + keys; with a budget one live JEV call (never outside one)
 python -m jav.cli recall | golden --arm S|G [--synthetic] | determinism --arm S --n 5 | verifier-probe [--no-cache] [--type invoice_foreign]
@@ -24,7 +24,7 @@ python -m jav.cli email-ingest-server --port 8931 --run [--jev-budget-usd X]   #
 python -m jav.cli recipes | wp-* | run-* | worker [--once] | worker-status | worker-stop   # work package → run (jav/cli/work_cli.py)
 python -m jav.cli calls-uncertain | calls-resolve <id> [--cost USD] --note N   # settle a paid call with an uncertain outcome by hand
 python -m jav.cli duplicates [--write] | own-tax [--write] | reconcile [--golden]   # duplicate invoices | an own tax number as the supplier's (--write: open their to-dos) | invoice <-> statement line pairs (counts)
-python -m jav.cli reconcile-ai <package> [--engine jev|decisions|gpt|both (default: the application's engine, with GPT beside a judgement service)] [--jev-budget-usd X] [--budget-usd Y] [--redo | --stale] [--incoming] | --evaluate | --golden   # AI proposals for a package's lines (without a budget: free estimate; only the new lines, the kind once per partner; incoming money its own kinds) | 135 their hits against a person's decisions (free) | 158 the incoming kinds on invented lines (with a budget)
+python -m jav.cli reconcile-ai <package> [--engine jev|decisions|gpt|both (default: the application's engine, with GPT beside a judgement service)] [--jev-budget-usd X] [--budget-usd Y] [--redo | --stale] [--incoming] | --evaluate | --golden   # AI proposals for a package's lines (without a budget: free estimate; only the new lines, the kind once per partner; incoming money its own kinds) | their hits against a person's decisions (free) | the incoming kinds on invented lines (with a budget)
 python -m jav.cli fx-rates [--fetch FROM TO] [--currency C]             # stored MNB exchange rates (counts) | fetch a span (free; only dates and codes leave)
 python -m jav.cli statement-table <file.xlsx|file.csv|file.pdf|folder>  # a bank statement export read by code (free): its accounts and checks (a CIB PDF or text statement, a camt.053 XML too)
 .\scripts\dev.ps1 start|status|stop                     # UI + local service (serve, 127.0.0.1:8930) + the configured workers (one by default)

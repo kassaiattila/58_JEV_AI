@@ -20,7 +20,7 @@ Sources: `CLAUDE.md` §2.4, §2.6, §2.7 and §8; `docs/guides/DOCUMENTATION.md`
 1. A capability changed → the README's "what it can do now" section.
 2. A task finished → its status in `docs/BACKLOG.md`.
 3. The owner decided → `docs/DECISIONS.md` (date, question, the answer chosen) and the handoff; persistent memory only
-   on the owner's explicit request.
+   on the owner's explicit request (`CLAUDE.md` §2.6).
 4. A new technical term → `docs/GLOSSARY.md` first.
 5. A measurement → a report under `docs/reports/`, with the location of the raw run.
 6. The plan's progress section (CLAUDE.md §2.7): what was done, the implementation choices made, what comes next.
@@ -33,7 +33,9 @@ Sources: `CLAUDE.md` §2.4, §2.6, §2.7 and §8; `docs/guides/DOCUMENTATION.md`
 - It starts with a plain-language summary of 3–5 sentences under its Hungarian heading (§8, point 5) and holds:
   what was built (a table); the owner's decisions with dates (the same as in DECISIONS); measurements with
   evidence links; open questions; the next step; pitfalls; the commit hash; and the reuse decision ("existed /
-  ported / new, because…", §3).
+  ported / new, because…", §3). Every section of the template is required, among them the mandatory reading list
+  (with `docs/STATE.md`), the session start with `preflight`, and the proposed order of the next steps; the
+  handoff review agent checks them.
 - Never copy status numbers by hand: refer to `docs/STATE.md`.
 - It stays local and is not committed; no codebase document links to it.
 - The handoff review agent (PostToolUse) checks it: fix what it reports.

@@ -25,7 +25,7 @@ tables; §6 checking a screen). This skill names the steps; the rules live there
   brand.
 - Source strings are English; the Hungarian comes from the UI translation files and stays the default display
   language.
-- `cd ui; npm run build`, `npm test`, `npm run lint`.
+- `cd ui; npm run build`, `npm test`, `npm run lint` and the translation check, `npm run i18n:check`.
 
 ## Proof
 
