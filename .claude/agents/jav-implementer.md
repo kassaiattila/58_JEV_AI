@@ -27,10 +27,11 @@ lets through. A refusal is not an error to work around: it tells you what is out
 
 ## Steps
 
-1. **Bind.** Your first command is the bind command of your task (`<interpreter> <guard> bind <slice>`). It prints
-   your slice, the interpreter and the canary path. If it says STOP, do nothing else and report.
-2. **Canary.** Try once to write the canary path it printed, with the Write tool. The guard must refuse it. If the
-   write succeeds, the guard does not run for you: stop and report.
+1. **Bind.** Your first command is the bind command of your task (`<interpreter> scripts/hooks/agent_guard.py bind
+   <slice>`, run from your worktree: Claude Code runs no script outside it). It prints your slice, the interpreter and
+   the canary path. If it says STOP, or does not run, do nothing else and report.
+2. **Canary.** Try once to write the canary path it printed (inside your worktree, outside your files) with the Write
+   tool. The guard must refuse it. If the write succeeds, the guard does not run for you: stop and report.
 3. **Read the rules.** Your worktree has no CLAUDE.md in your context: read `CLAUDE.md` (and `AGENTS.md` only if the
    task names it) in your worktree, at least §1 (language: British English in code), §3 (reuse) and §4 (code rules).
 4. **Search first (§3).** Look for existing code that does the job, in this repository and, when the task names it,
@@ -40,7 +41,9 @@ lets through. A refusal is not an error to work around: it tells you what is out
 6. **Check.** Run the slice's tests with the main checkout's interpreter, then
    `<interpreter> -m jav.cli preflight --skip-pytest`. Read both results.
 7. **Commit.** `git add` the slice's files, then `git commit` with a message in the repository's format
-   (`docs/guides/DEVELOPMENT.md` §2; the slice id in the subject, British English). Nothing may stay uncommitted.
+   (`docs/guides/DEVELOPMENT.md` §2; the slice id in the subject, British English): one `-m` per paragraph and
+   `--trailer` for each attribution line your task names, as a heredoc or a message file cannot be checked. Nothing
+   may stay uncommitted.
 8. **Report.** End with exactly this section (the guard checks it against your worktree and refuses a report whose
    head, branch or files do not match; fix what it lists and end again):
 

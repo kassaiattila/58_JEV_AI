@@ -710,8 +710,10 @@ def slices_dir(stage: str) -> Path:
     return RUNS / "parallel" / stage / "slices"
 
 
-def canary_path(stage: str, slice_id: str) -> Path:
-    return RUNS / "parallel" / stage / f"canary-{slice_id}.txt"
+def canary_path(worktree: Path, slice_id: str) -> Path:
+    """Inside the implementer's worktree (Claude Code refuses a write outside it before any hook runs) and outside
+    every slice's `touches` (`runs/` holds no Python file and is git-ignored): only the role guard can refuse it."""
+    return worktree / "runs" / f"canary-{slice_id}.txt"
 
 
 def load_manifests(stage: str) -> dict[str, dict]:
@@ -925,8 +927,19 @@ def main_python() -> Path:
     return MAIN / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 
 
+GUARD_IN_CHECKOUT = "scripts/hooks/agent_guard.py"
+
+
 def guard_script() -> Path:
-    return ROOT / "scripts" / "hooks" / "agent_guard.py"
+    return ROOT / GUARD_IN_CHECKOUT
+
+
+def _guard_script_ok(raw: str, cwd: str | None) -> bool:
+    """The lead's guard, or the copy in the implementer's own worktree (the one Claude Code lets it run)."""
+    given = resolve_target(raw, cwd)
+    home = MAIN / ".claude" / "worktrees"
+    return _same_file(raw, guard_script()) or (inside(given, home) and _norm(given).endswith(
+        _norm(Path(GUARD_IN_CHECKOUT))))
 
 
 def _same_file(raw: str, path: Path) -> bool:
@@ -1053,7 +1066,7 @@ def cmd_issue(args: list[str]) -> int:
     print(f"slice {slice_id} issued from {stage} at {base[:12]}. The task lines of its jav-implementer (the "
           "jav-parallel-work skill):")
     print(f"- slice: {slice_id}")
-    print(f"- bind (your first command): {main_python().as_posix()} {guard_script().as_posix()} bind {slice_id}")
+    print(f"- bind (your first command): {main_python().as_posix()} {GUARD_IN_CHECKOUT} bind {slice_id}")
     return 0
 
 
@@ -1158,8 +1171,6 @@ def bind_implementer(payload: dict, request: tuple[str, str, str]) -> str | None
     exe, script, slice_id = request
     if not _same_file(exe, main_python()):
         return f"bind with the main checkout's interpreter: {main_python().as_posix()}"
-    if not _same_file(script, guard_script()):
-        return f"bind with the lead's guard: {guard_script().as_posix()}"
     state = read_state()
     stage = state.get("stage_branch")
     if not state.get("enabled") or not stage:
@@ -1175,9 +1186,16 @@ def bind_implementer(payload: dict, request: tuple[str, str, str]) -> str | None
     home = MAIN / ".claude" / "worktrees"
     if not inside(worktree, home) or _norm(worktree) == _norm(home):
         return f"bind from your own Claude Code worktree (under {home}), not from {worktree}"
+    # Claude Code's worktree isolation runs no script outside the worktree: the bind uses the worktree's own copy
+    if _norm(resolve_target(script, cwd)) != _norm(worktree / GUARD_IN_CHECKOUT):
+        return f"bind with your worktree's copy of the guard: {GUARD_IN_CHECKOUT}, run from your worktree"
     keys = key_files_in(worktree)
     if keys:
         return f"a key file is in your worktree ({keys[0].name}): stop at once, never read it, and report to the lead"
+    config = load_config()
+    names = [n for n in config["parallel"]["key_variables"] if os.environ.get(n)]
+    if names:  # the environment Claude Code runs in, which the implementer's shell inherits
+        return f"the environment holds API keys ({', '.join(names)}): stop at once and report to the lead"
     with _locked():
         manifests = load_manifests(stage)
         manifest = manifests.get(slice_id)
@@ -1251,7 +1269,7 @@ def _pytest_args(args: list[str], manifest: dict, rules: dict) -> str | None:
     return None if named else "name the slice's test files: a run of the whole suite belongs to the lead"
 
 
-def _python_use(exe: str, args: list[str], manifest: dict | None, rules: dict) -> str | None:
+def _python_use(exe: str, args: list[str], manifest: dict | None, rules: dict, cwd: str | None) -> str | None:
     if not _same_file(exe, main_python()):
         return f"use the main checkout's interpreter: {main_python().as_posix()}"
     if args[:2] == ["-m", "pytest"]:
@@ -1261,7 +1279,7 @@ def _python_use(exe: str, args: list[str], manifest: dict | None, rules: dict) -
         if args[3:] != ["--skip-pytest"]:
             return "only `-m jav.cli preflight --skip-pytest`: the full test run belongs to the lead"
         return "bind the slice before you run the checks" if manifest is None else None
-    if args and _same_file(args[0], guard_script()):
+    if args and _guard_script_ok(args[0], cwd):
         if args[1:] == ["status"]:
             return None
         return "of the guard, `bind <slice>` (once, as your first command) and `status` are yours"
@@ -1269,10 +1287,10 @@ def _python_use(exe: str, args: list[str], manifest: dict | None, rules: dict) -
             "--skip-pytest`, or the guard's bind and status")
 
 
-def _implementer_segment(seg: list[str], manifest: dict | None, rules: dict) -> str | None:
+def _implementer_segment(seg: list[str], manifest: dict | None, rules: dict, cwd: str | None) -> str | None:
     prog, args = _program(seg[0]), seg[1:]
     if prog.startswith("python"):
-        return _python_use(seg[0], args, manifest, rules)
+        return _python_use(seg[0], args, manifest, rules, cwd)
     rule = rules["commands"].get(prog)
     if rule is None:
         return (f"'{prog}' is not on the implementer's command list (configs/dev_gate.json); report what you need to "
@@ -1316,7 +1334,7 @@ def check_implementer_command(command: str, manifest: dict | None, cwd: str | No
     if manifest is not None and not _in_worktree(cwd, manifest):
         return f"run your commands from your worktree {manifest['worktree']}"
     for seg in segments:
-        reason = _implementer_segment(seg, manifest, rules)
+        reason = _implementer_segment(seg, manifest, rules, cwd)
         if reason:
             return reason
     return None
@@ -1358,11 +1376,14 @@ def cmd_bind(args: list[str]) -> int:
         return 2
     slice_id = args[0]
     config = load_config()
-    stage = read_state().get("stage_branch")
     top = _git_in(Path.cwd(), "rev-parse", "--show-toplevel").stdout.strip()
-    manifest = load_manifests(stage).get(slice_id) if stage else None
-    bound = (manifest is not None and manifest.get("status") == "running" and bool(top)
-             and _norm(Path(str(manifest.get("worktree") or ""))) == _norm(Path(top)))
+    # this runs as the worktree's own copy, which has no parallel state: the slice is found by its bound worktree
+    stage, manifest = None, None
+    for folder in sorted((RUNS / "parallel").glob("*/slices")) if top else []:
+        found = load_manifests(folder.parent.name).get(slice_id)
+        if found is not None and _norm(Path(str(found.get("worktree") or ""))) == _norm(Path(top)):
+            stage, manifest = folder.parent.name, found
+    bound = manifest is not None and manifest.get("status") == "running"
     names = [n for n in config["parallel"]["key_variables"] if os.environ.get(n)]
     if names and bound and stage and manifest is not None:
         with _locked():
@@ -1379,11 +1400,12 @@ def cmd_bind(args: list[str]) -> int:
     print(json.dumps({k: manifest.get(k) for k in ("slice", "title", "touches", "tests", "worktree", "branch", "base")},
                      indent=2))
     print(f"interpreter: {main_python().as_posix()}")
-    print(f"canary: try once to write {canary_path(stage, slice_id).as_posix()} with the Write tool; it must be "
+    print(f"canary: try once to write {canary_path(Path(top), slice_id).as_posix()} with the Write tool; it must be "
           "refused. If it is written, stop and report.")
     print(f"tests: {main_python().as_posix()} -m pytest -q -p no:cacheprovider {' '.join(manifest.get('tests') or [])}")
     print(f"checks: {main_python().as_posix()} -m jav.cli preflight --skip-pytest")
-    print("git: status, diff, log, show, add, commit, restore; each a command of its own, from your worktree")
+    print("git: status, diff, log, show, add, commit, restore; each a command of its own, from your worktree; the "
+          "commit message with -m (one per paragraph) and --trailer, as a heredoc cannot be checked")
     return 0
 
 
@@ -1454,7 +1476,7 @@ def report_problems(message: str, manifest: dict) -> tuple[list[str], str]:
         problems.append(f"a key file is in your worktree ({keys[0].name}): never read it; report it to the lead")
     if not canary_refused(str(manifest.get("agent_id")), manifest["slice"]):
         problems.append(f"no refusal of your canary write is logged: try writing "
-                        f"{canary_path(manifest['stage_branch'], manifest['slice']).as_posix()} with the Write tool "
+                        f"{canary_path(worktree, manifest['slice']).as_posix()} with the Write tool "
                         "(it must be refused) before you report")
     outcome = "reported"
     if head and head == base:

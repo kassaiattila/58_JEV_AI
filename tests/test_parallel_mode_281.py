@@ -135,7 +135,7 @@ def _python(guard) -> str:
 
 
 def _bind_command(guard, slice_id: str) -> str:
-    return f"{_python(guard)} {guard.guard_script().as_posix()} bind {slice_id}"
+    return f"{_python(guard)} scripts/hooks/agent_guard.py bind {slice_id}"  # the worktree's copy, as Claude Code allows
 
 
 def _issued_and_started(guard, monkeypatch, capsys, repo, slice_id: str = "S1") -> None:
@@ -345,7 +345,7 @@ def test_bind_refuses_a_key_file_another_interpreter_and_a_wrong_base(mode_on, m
     guard = mode_on
     _issued_and_started(guard, monkeypatch, capsys, repo)
     other = _hook(guard, monkeypatch, capsys, "pre-tool-use",
-                  _impl("Bash", repo, command=f"python {guard.guard_script().as_posix()} bind S1"))
+                  _impl("Bash", repo, command="python scripts/hooks/agent_guard.py bind S1"))
     assert other[0] == 2 and "main checkout's interpreter" in other[2]
     from_main = _worktree(repo, "agent-i1", start="main")  # as if worktree.baseRef were not "head"
     code, _, err = _hook(guard, monkeypatch, capsys, "pre-tool-use",
@@ -356,6 +356,21 @@ def test_bind_refuses_a_key_file_another_interpreter_and_a_wrong_base(mode_on, m
     code, _, err = _hook(guard, monkeypatch, capsys, "pre-tool-use",
                          _impl("Bash", keyed, "i2", command=_bind_command(guard, "S1")))
     assert code == 2 and "key file" in err
+    assert "agent_id" not in _read(repo, "S1")
+
+
+def test_bind_uses_the_worktrees_copy_of_the_guard_and_an_environment_without_keys(mode_on, monkeypatch, capsys,
+                                                                                  repo) -> None:
+    guard = mode_on
+    _issued_and_started(guard, monkeypatch, capsys, repo)
+    worktree = _worktree(repo, "agent-i1")
+    lead = f"{_python(guard)} {guard.guard_script().as_posix()} bind S1"  # Claude Code would refuse it anyway
+    code, _, err = _hook(guard, monkeypatch, capsys, "pre-tool-use", _impl("Bash", worktree, command=lead))
+    assert code == 2 and "your worktree's copy of the guard" in err
+    monkeypatch.setenv("AZURE_DI_KEY", "placeholder-not-a-key")
+    code, _, err = _hook(guard, monkeypatch, capsys, "pre-tool-use",
+                         _impl("Bash", worktree, command=_bind_command(guard, "S1")))
+    assert code == 2 and "AZURE_DI_KEY" in err and "placeholder" not in err
     assert "agent_id" not in _read(repo, "S1")
 
 
@@ -386,8 +401,10 @@ def test_the_bind_command_prints_the_slice_or_returns_it_for_a_key_in_the_enviro
     guard = mode_on
     worktree = _bound(guard, monkeypatch, capsys, repo)
     monkeypatch.chdir(worktree)
+    guard.STATE.unlink()  # the worktree's copy of the guard has no parallel state: it finds the slice by its worktree
     code, out = _cli(guard, capsys, "bind", "S1")
-    assert code == 0 and "tests/test_a_281.py" in out and "canary-S1.txt" in out
+    assert code == 0 and "tests/test_a_281.py" in out and "--trailer" in out
+    assert guard.canary_path(worktree, "S1").as_posix() in out
     monkeypatch.setenv("TYPESAFE_API_KEY", "placeholder-not-a-key")
     code, out = _cli(guard, capsys, "bind", "S1")
     assert code == 1 and "TYPESAFE_API_KEY" in out and "placeholder" not in out
@@ -408,7 +425,7 @@ def test_the_implementer_writes_only_its_slices_files_in_its_worktree(mode_on, m
     for target, expected in ((worktree / "jav" / "b.py", "not within slice S1's touches"),
                              (worktree / "README.md", "not within"),
                              (repo / "jav" / "a.py", "only inside its worktree"),
-                             (guard.canary_path(STAGE, "S1"), "only inside its worktree")):
+                             (guard.canary_path(worktree, "S1"), "not within slice S1's touches")):
         code, out, err = _hook(guard, monkeypatch, capsys, "pre-tool-use",
                                _impl("Write", worktree, file_path=str(target), content="x"))
         assert code == 2 and expected in err and out == ""
@@ -421,6 +438,7 @@ def test_the_implementer_writes_only_its_slices_files_in_its_worktree(mode_on, m
     "{py} -m jav.cli preflight --skip-pytest",
     "git status", "git diff --stat", "git add jav/a.py tests/test_a_281.py", "git commit -m 'feat: S1 (281)'",
     "git --no-pager log --oneline -3", "rg -n x jav", "cat jav/a.py", "{py} {guard} status",
+    "{py} scripts/hooks/agent_guard.py status",
 ])
 def test_the_implementers_list_lets_its_work_through(mode_on, monkeypatch, capsys, repo, command) -> None:
     guard = mode_on
@@ -515,7 +533,7 @@ def _handback(worktree: Path, message: str, agent: str = "i1") -> dict:
 
 def _canary(guard, monkeypatch, capsys, worktree: Path) -> None:
     _hook(guard, monkeypatch, capsys, "pre-tool-use",
-          _impl("Write", worktree, file_path=str(guard.canary_path(STAGE, "S1")), content="x"))
+          _impl("Write", worktree, file_path=str(guard.canary_path(worktree, "S1")), content="x"))
 
 
 def test_a_report_that_matches_the_worktree_is_accepted(mode_on, monkeypatch, capsys, repo) -> None:
