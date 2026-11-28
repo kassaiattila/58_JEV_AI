@@ -205,4 +205,4 @@ These files are not edited, because they are source copies. Behaviour is changed
 - Tests: `tests/test_cfg.py` (every file loads, the version has three parts, the changelog is not empty, the hash is stable and unaffected by the changelog), `tests/test_field_labels.py`, `tests/test_capability_catalog.py`, `tests/test_recipe_help.py`, `tests/test_encoding_guard.py` (accented text written back with the wrong encoding), `tests/test_docs_071.py` (this guide names every `configs/*.json` file).
 - When a new top-level configuration file is added, `tests/test_docs_071.py` fails until this guide names it; its row in the section 2 table still has to be written by hand.
 
-The full order of changes (which measurement follows which change): [architecture](../ARCHITECTURE.md), section 4, "Tuning and changes". Installation and the folder restriction: [setup](SETUP.md).
+The full order of changes (which measurement follows which change): [architecture, section 4, "Tuning and changes"](../architecture/decisions.md#4-tuning-and-changes--the-procedure). Installation and the folder restriction: [setup](SETUP.md).

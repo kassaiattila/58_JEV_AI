@@ -244,6 +244,14 @@ def test_a_valid_verdict_is_recorded_by_the_hook(guard, monkeypatch, capsys, rep
     ({"findings": [{"id": "F1", "severity": "blocking", "rule": "r", "where": "a.py:1", "evidence": "e",
                     "fix": "f"}]}, "cannot be PASS"),
     ({"findings": [{"id": "F1", "severity": "fatal"}]}, "lacks"),
+    # a complete finding of an unknown severity: without its check a PASS with a "critical" finding would be recorded
+    ({"findings": [{"id": "F1", "severity": "critical", "rule": "r", "where": "a.py:1", "evidence": "e",
+                    "fix": "f"}]}, "severity must be one of"),
+    ({"scope": "repo"}, "scope must be"),
+    ({"target": ""}, "target must name a branch"),
+    ({"verdict": "OK"}, "verdict must be PASS or FAIL"),
+    ({"findings": "none"}, "findings must be a list"),
+    ({"findings": ["x"]}, "finding 1 must be an object"),
 ])
 def test_an_invalid_verdict_keeps_the_reviewer_working(guard, monkeypatch, capsys, repo, change, expected) -> None:
     block = _verdict(repo, **change)
@@ -321,6 +329,28 @@ def test_a_broken_guard_at_the_reviewers_stop_says_the_verdict_was_not_recorded(
     code, out, err = _run(guard, monkeypatch, capsys, "reviewer-stop", _stop(_verdict(repo)))
     assert (code, out) == (1, "") and "could not be recorded" in err
     assert not (repo / "runs" / "review").exists()
+
+
+def test_the_merge_gate_accepts_the_record_the_guard_writes(guard, monkeypatch, capsys, repo, tmp_path) -> None:
+    # the producer (the guard) and the consumer (the merge gate) of a verdict record, together: schema, lens, the
+    # report's hash and the transcript path must agree, or every real merge would be refused
+    from jav.devtools import merge_gate
+
+    payload = _handback(_verdict(repo))
+    payload["transcript_path"] = str(tmp_path / "s1.jsonl")
+    assert _run(guard, monkeypatch, capsys, "pre-tool-use", payload)[0] == 0
+    record = json.loads((repo / "runs" / "review" / _git(repo, "rev-parse", "stage-1")[:12] / "rules-1.json")
+                        .read_text(encoding="utf-8"))
+    transcript = Path(record["transcript_path"])
+    assert transcript == tmp_path / "s1" / "subagents" / "agent-r1.jsonl"
+    transcript.parent.mkdir(parents=True)
+    entry = {"type": "assistant", "agentId": "r1", "message": {"role": "assistant", "content": [
+        {"type": "tool_use", "name": "SubagentHandback", "input": payload["tool_input"]}]}}
+    transcript.write_text(json.dumps(entry) + "\n", encoding="utf-8")
+    transcript.with_suffix(".meta.json").write_text(json.dumps({"agentType": "jav-reviewer"}), encoding="utf-8")
+    rules = {"lenses": {"required": ["rules"], "advisory": []}, "max_runs_per_lens": 2}
+    result = merge_gate.evaluate(repo, record["head_sha"], "main", rules)
+    assert result.ok, result.problems
 
 
 def test_another_helpers_hand_back_is_not_judged(guard, monkeypatch, capsys) -> None:

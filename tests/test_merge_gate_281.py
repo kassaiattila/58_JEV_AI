@@ -459,8 +459,10 @@ def test_the_pre_push_hook_hands_the_refs_to_the_data_guard_and_audits_main(repo
     (fake / "jav" / "__init__.py").write_text("", encoding="utf-8")
     (fake / "jav" / "devtools" / "__init__.py").write_text("", encoding="utf-8")
     seen = tmp_path / "data-guard-refs.txt"
-    (fake / "jav" / "devtools" / "data_guard.py").write_text(
-        f"import sys\nopen({str(seen)!r}, 'w', encoding='utf-8').write(sys.stdin.read())\n", encoding="utf-8")
+    (fake / "jav" / "devtools" / "data_guard.py").write_text(  # it refuses a push of an archive branch
+        f"import sys\nrefs = sys.stdin.read()\nopen({str(seen)!r}, 'w', encoding='utf-8').write(refs)\n"
+        "if 'refs/heads/archive' in refs:\n    print('data guard: refused', file=sys.stderr)\n    sys.exit(1)\n",
+        encoding="utf-8")
     rules = json.loads((ROOT / "configs" / "dev_gate.json").read_text(encoding="utf-8"))
     _commit_rules(repo, dict(rules, since=_sha(repo, "main")))  # a direct commit on main after `since`
     env = dict(_env(), PYTHONPATH=str(fake))
@@ -477,6 +479,9 @@ def test_the_pre_push_hook_hands_the_refs_to_the_data_guard_and_audits_main(repo
     refused = push(main_line)
     assert refused.returncode == 1 and "the push of main is refused" in refused.stderr
     assert "without a merge" in refused.stderr and seen.read_text(encoding="utf-8").strip() == main_line
+    # the data guard's refusal stops the push on its own: the merge gate passes every branch but main
+    archive = push(f"refs/heads/archive {_sha(repo, 'side')} refs/heads/archive {'0' * 40}")
+    assert archive.returncode == 1 and "data guard: refused" in archive.stderr
 
 
 def test_the_preflight_line_reports_the_audit_and_merge_ff(repo, monkeypatch) -> None:
