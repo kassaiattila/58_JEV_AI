@@ -33,19 +33,25 @@ SLACK = 3  # linear work takes about FACTOR times as long; a quadratic pattern F
 
 
 def _seconds(fn: Callable[[], object]) -> float:
-    """The best of five timings of `fn`, repeated until a timing reaches a millisecond (the clock's resolution is too
-    coarse for a single microsecond call)."""
+    """The best of five timings of `fn`, repeated until a timing reaches 10 ms (the clock's resolution is too coarse
+    for a single microsecond call, and a window of a few milliseconds can fall wholly inside a burst of another
+    process's work)."""
     number = 1
     while True:
         best = min(timeit.repeat(fn, number=number, repeat=5))
-        if best >= 0.001 or number >= 100_000:
+        if best >= 0.01 or number >= 100_000:
             return best / number
         number *= 10
 
 
 def _grows_at_most_linearly(run: Callable[[object], object], make: Callable[[int], object], size: int) -> None:
+    """281: the short input is timed again after the long one and the better time counts. In the full suite, a burst of
+    work in a neighbouring test process slowed only the short timing, so quadratic work once passed for linear
+    (`test_the_growth_check_tells_quadratic_work_from_linear_work`, twice on one head)."""
     short, long = make(size), make(size * FACTOR)
-    small, big = _seconds(lambda: run(short)), _seconds(lambda: run(long))
+    small = _seconds(lambda: run(short))
+    big = _seconds(lambda: run(long))
+    small = min(small, _seconds(lambda: run(short)))
     assert big <= SLACK * FACTOR * small, f"size {size}: {small:.6f} s, size {size * FACTOR}: {big:.6f} s"
 
 
