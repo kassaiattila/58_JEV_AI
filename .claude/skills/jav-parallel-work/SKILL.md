@@ -54,7 +54,7 @@ definition gives it a worktree; a deny rule refuses the parameter). The task hol
 
 ```text
 - slice: <id>
-- bind (your first command): <the bind line `issue` printed>
+- claim (your first command): <the claim line `issue` printed>
 ```
 
 and then what the slice is to do, in plain words. Start a second slice the same way; the guard refuses a third, a

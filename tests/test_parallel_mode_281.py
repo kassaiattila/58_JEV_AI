@@ -135,7 +135,7 @@ def _python(guard) -> str:
 
 
 def _bind_command(guard, slice_id: str) -> str:
-    return f"{_python(guard)} scripts/hooks/agent_guard.py bind {slice_id}"  # the worktree's copy, as Claude Code allows
+    return f"{_python(guard)} scripts/hooks/agent_guard.py claim {slice_id}"  # the worktree's copy, as Claude Code allows
 
 
 def _issued_and_started(guard, monkeypatch, capsys, repo, slice_id: str = "S1") -> None:
@@ -345,7 +345,7 @@ def test_bind_refuses_a_key_file_another_interpreter_and_a_wrong_base(mode_on, m
     guard = mode_on
     _issued_and_started(guard, monkeypatch, capsys, repo)
     other = _hook(guard, monkeypatch, capsys, "pre-tool-use",
-                  _impl("Bash", repo, command="python scripts/hooks/agent_guard.py bind S1"))
+                  _impl("Bash", repo, command="python scripts/hooks/agent_guard.py claim S1"))
     assert other[0] == 2 and "main checkout's interpreter" in other[2]
     from_main = _worktree(repo, "agent-i1", start="main")  # as if worktree.baseRef were not "head"
     code, _, err = _hook(guard, monkeypatch, capsys, "pre-tool-use",
@@ -364,7 +364,7 @@ def test_bind_uses_the_worktrees_copy_of_the_guard_and_an_environment_without_ke
     guard = mode_on
     _issued_and_started(guard, monkeypatch, capsys, repo)
     worktree = _worktree(repo, "agent-i1")
-    lead = f"{_python(guard)} {guard.guard_script().as_posix()} bind S1"  # Claude Code would refuse it anyway
+    lead = f"{_python(guard)} {guard.guard_script().as_posix()} claim S1"  # Claude Code would refuse it anyway
     code, _, err = _hook(guard, monkeypatch, capsys, "pre-tool-use", _impl("Bash", worktree, command=lead))
     assert code == 2 and "your worktree's copy of the guard" in err
     monkeypatch.setenv("AZURE_DI_KEY", "placeholder-not-a-key")
@@ -372,6 +372,19 @@ def test_bind_uses_the_worktrees_copy_of_the_guard_and_an_environment_without_ke
                          _impl("Bash", worktree, command=_bind_command(guard, "S1")))
     assert code == 2 and "AZURE_DI_KEY" in err and "placeholder" not in err
     assert "agent_id" not in _read(repo, "S1")
+
+
+def test_the_first_command_is_named_claim_not_a_shell_builtin(mode_on, monkeypatch, capsys, repo) -> None:
+    """Claude Code's worktree isolation reads `bind` as the shell builtin that runs a string, and refuses the command
+    (the dry run of 2026-11-28); the issued task line names `claim`, and the old name binds nothing."""
+    guard = mode_on
+    code, out = _cli(guard, capsys, "issue", "S1")
+    assert code == 0 and "scripts/hooks/agent_guard.py claim S1" in out and " bind " not in out
+    assert _hook(guard, monkeypatch, capsys, "pre-tool-use", _start("S1"))[0] == 0
+    worktree = _worktree(repo, "agent-i1")
+    old = f"{_python(guard)} scripts/hooks/agent_guard.py bind S1"
+    code, _, err = _hook(guard, monkeypatch, capsys, "pre-tool-use", _impl("Bash", worktree, command=old))
+    assert code == 2 and "`claim <slice>`" in err and "agent_id" not in _read(repo, "S1")
 
 
 def test_one_implementer_binds_one_slice(mode_on, monkeypatch, capsys, repo) -> None:
@@ -392,7 +405,7 @@ def test_the_bind_command_stops_the_implementer_when_the_guard_did_not_bind(mode
     guard = mode_on
     worktree = _worktree(repo, "agent-i9")
     monkeypatch.chdir(worktree)
-    code, out = _cli(guard, capsys, "bind", "S1")
+    code, out = _cli(guard, capsys, "claim", "S1")
     assert code == 1 and "STOP" in out and "did not run" in out
 
 
@@ -402,11 +415,11 @@ def test_the_bind_command_prints_the_slice_or_returns_it_for_a_key_in_the_enviro
     worktree = _bound(guard, monkeypatch, capsys, repo)
     monkeypatch.chdir(worktree)
     guard.STATE.unlink()  # the worktree's copy of the guard has no parallel state: it finds the slice by its worktree
-    code, out = _cli(guard, capsys, "bind", "S1")
+    code, out = _cli(guard, capsys, "claim", "S1")
     assert code == 0 and "tests/test_a_281.py" in out and "--trailer" in out
     assert guard.canary_path(worktree, "S1").as_posix() in out
     monkeypatch.setenv("TYPESAFE_API_KEY", "placeholder-not-a-key")
-    code, out = _cli(guard, capsys, "bind", "S1")
+    code, out = _cli(guard, capsys, "claim", "S1")
     assert code == 1 and "TYPESAFE_API_KEY" in out and "placeholder" not in out
     assert _read(repo, "S1")["status"] == "returned"
 
@@ -503,8 +516,8 @@ def test_before_binding_only_reading_and_bind_are_open(mode_on, monkeypatch, cap
     guard = mode_on
     worktree = _worktree(repo, "agent-i1")
     assert _hook(guard, monkeypatch, capsys, "pre-tool-use", _impl("Bash", worktree, command="git status"))[0] == 0
-    for command, expected in (("git commit -m x", "bind the slice"),
-                              (f"{_python(guard)} -m pytest tests/test_a_281.py", "bind the slice")):
+    for command, expected in (("git commit -m x", "claim the slice"),
+                              (f"{_python(guard)} -m pytest tests/test_a_281.py", "claim the slice")):
         code, _, err = _hook(guard, monkeypatch, capsys, "pre-tool-use", _impl("Bash", worktree, command=command))
         assert code == 2 and expected in err
 

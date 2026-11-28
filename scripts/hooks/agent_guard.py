@@ -23,7 +23,7 @@ Subcommands (the hooks are registered in `.claude/settings.json`, through `scrip
   slice's `touches`, no key file, the canary write refused. Otherwise the report is refused with a numbered list,
   `implementer.report_refusals` times; then it goes, and the slice is `returned`.
 - The parallel mode (the lead's commands): `plan-check <stage branch>`, `on --stage-branch <branch> [--max N]`, `off`,
-  `status`, `issue <slice>`, `cleanup <slice>`; the implementer's `bind <slice>` (its first command; the hook binds it,
+  `status`, `issue <slice>`, `cleanup <slice>`; the implementer's `claim <slice>` (its first command; the hook binds it,
   the command prints the slice) and `status`. Slice manifests: `runs/parallel/<stage branch>/slices/<slice>.json` of
   the main checkout (contract C2); the state: `.claude/parallel/state.json` of the lead's checkout (contract C9). The
   owner's condition (DECISIONS 281): no key file in an implementer's worktree and no API key in the environment,
@@ -1066,7 +1066,7 @@ def cmd_issue(args: list[str]) -> int:
     print(f"slice {slice_id} issued from {stage} at {base[:12]}. The task lines of its jav-implementer (the "
           "jav-parallel-work skill):")
     print(f"- slice: {slice_id}")
-    print(f"- bind (your first command): {main_python().as_posix()} {GUARD_IN_CHECKOUT} bind {slice_id}")
+    print(f"- claim (your first command): {main_python().as_posix()} {GUARD_IN_CHECKOUT} claim {slice_id}")
     return 0
 
 
@@ -1161,7 +1161,7 @@ def bound_slice(agent_id: str) -> tuple[str, dict] | None:
 
 
 def bind_request(command: str) -> tuple[str, str, str] | None:
-    """(interpreter, script, slice) of a command shaped `<python> <guard> bind <slice>`; `bind_implementer` checks the
+    """(interpreter, script, slice) of a command shaped `<python> <guard> claim <slice>`; `bind_implementer` checks the
     two paths."""
     segments = split_command(command)
     if not segments or len(segments) != 1 or len(segments[0]) != 4:
@@ -1169,7 +1169,7 @@ def bind_request(command: str) -> tuple[str, str, str] | None:
     exe, script, sub, slice_id = segments[0]
     if not _program(exe).startswith("python") or not script.replace("\\", "/").endswith("agent_guard.py"):
         return None
-    return (exe, script, slice_id) if sub == "bind" else None
+    return (exe, script, slice_id) if sub == "claim" else None
 
 
 def bind_implementer(payload: dict, request: tuple[str, str, str]) -> str | None:
@@ -1178,7 +1178,7 @@ def bind_implementer(payload: dict, request: tuple[str, str, str]) -> str | None
     the stage branch's head at issue."""
     exe, script, slice_id = request
     if not _same_file(exe, main_python()):
-        return f"bind with the main checkout's interpreter: {main_python().as_posix()}"
+        return f"claim with the main checkout's interpreter: {main_python().as_posix()}"
     state = read_state()
     stage = state.get("stage_branch")
     if not state.get("enabled") or not stage:
@@ -1193,10 +1193,10 @@ def bind_implementer(payload: dict, request: tuple[str, str, str]) -> str | None
     worktree = Path(top.stdout.strip())
     home = MAIN / ".claude" / "worktrees"
     if not inside(worktree, home) or _norm(worktree) == _norm(home):
-        return f"bind from your own Claude Code worktree (under {home}), not from {worktree}"
-    # Claude Code's worktree isolation runs no script outside the worktree: the bind uses the worktree's own copy
+        return f"claim from your own Claude Code worktree (under {home}), not from {worktree}"
+    # Claude Code's worktree isolation runs no script outside the worktree: the claim uses the worktree's own copy
     if _norm(resolve_target(script, cwd)) != _norm(worktree / GUARD_IN_CHECKOUT):
-        return f"bind with your worktree's copy of the guard: {GUARD_IN_CHECKOUT}, run from your worktree"
+        return f"claim with your worktree's copy of the guard: {GUARD_IN_CHECKOUT}, run from your worktree"
     keys = key_files_in(worktree)
     if keys:
         return f"a key file is in your worktree ({keys[0].name}): stop at once, never read it, and report to the lead"
@@ -1281,18 +1281,18 @@ def _python_use(exe: str, args: list[str], manifest: dict | None, rules: dict, c
     if not _same_file(exe, main_python()):
         return f"use the main checkout's interpreter: {main_python().as_posix()}"
     if args[:2] == ["-m", "pytest"]:
-        return "bind the slice before you run tests" if manifest is None else _pytest_args(args[2:], manifest,
+        return "claim the slice before you run tests" if manifest is None else _pytest_args(args[2:], manifest,
                                                                                             rules["pytest"])
     if args[:3] == ["-m", "jav.cli", "preflight"]:
         if args[3:] != ["--skip-pytest"]:
             return "only `-m jav.cli preflight --skip-pytest`: the full test run belongs to the lead"
-        return "bind the slice before you run the checks" if manifest is None else None
+        return "claim the slice before you run the checks" if manifest is None else None
     if args and _guard_script_ok(args[0], cwd):
         if args[1:] == ["status"]:
             return None
-        return "of the guard, `bind <slice>` (once, as your first command) and `status` are yours"
+        return "of the guard, `claim <slice>` (once, as your first command) and `status` are yours"
     return ("this use of the interpreter is not on the implementer's list: the slice's tests, `-m jav.cli preflight "
-            "--skip-pytest`, or the guard's bind and status")
+            "--skip-pytest`, or the guard's claim and status")
 
 
 def _implementer_segment(seg: list[str], manifest: dict | None, rules: dict, cwd: str | None) -> str | None:
@@ -1312,7 +1312,7 @@ def _implementer_segment(seg: list[str], manifest: dict | None, rules: dict, cwd
         if sub not in rule["subcommands"]:
             return f"'git {sub}' is not on the implementer's list"
         if sub in rule["write_subcommands"] and manifest is None:
-            return "bind the slice before you change anything"
+            return "claim the slice before you change anything"
         forbidden = list(rule["forbidden_args"]) + list(rule["forbidden_by_subcommand"].get(sub, []))
         bad = _forbidden_option(args[1:], forbidden)
         if sub == "commit" and bad is None:
@@ -1356,7 +1356,7 @@ def decide_implementer(payload: dict, tool: str, tool_input: dict, config: dict)
     if tool in WRITE_TOOLS:
         raw = str(tool_input.get("file_path") or tool_input.get("notebook_path") or "")
         if manifest is None:
-            return False, ("nothing is writable before your slice is bound (the bind command of your task, first) "
+            return False, ("nothing is writable before your slice is bound (the claim command of your task, first) "
                            "or after its report"), raw
         worktree = Path(manifest["worktree"])
         target = resolve_target(raw, payload.get("cwd")) if raw else None
@@ -1376,11 +1376,11 @@ def decide_implementer(payload: dict, tool: str, tool_input: dict, config: dict)
     return reason is None, reason or "", command
 
 
-def cmd_bind(args: list[str]) -> int:
+def cmd_claim(args: list[str]) -> int:
     """The implementer's first command, after the hook bound it: prints its slice and rules. A slice that is not bound
     to this worktree means the guard did not run for the command; a key in the environment returns the slice."""
     if len(args) != 1:
-        print("usage: agent_guard.py bind <slice>", file=sys.stderr)
+        print("usage: agent_guard.py claim <slice>", file=sys.stderr)
         return 2
     slice_id = args[0]
     config = load_config()
@@ -1809,7 +1809,7 @@ def main(argv: list[str] | None = None) -> int:
     if command == "doctor":
         return doctor(args[1:])
     commands = {"plan-check": cmd_plan_check, "on": cmd_on, "off": cmd_off, "status": cmd_status, "issue": cmd_issue,
-                "cleanup": cmd_cleanup, "bind": cmd_bind}
+                "cleanup": cmd_cleanup, "claim": cmd_claim}
     if command in commands:
         try:
             return commands[command](args[1:])
@@ -1818,7 +1818,7 @@ def main(argv: list[str] | None = None) -> int:
             return 1
     print("usage: agent_guard.py pre-tool-use | reviewer-stop | implementer-stop | log-event | doctor [--canary | "
           "--check] | plan-check <stage> | on --stage-branch <branch> [--max N] | off | status | issue <slice> | "
-          "cleanup <slice> | bind <slice>", file=sys.stderr)
+          "cleanup <slice> | claim <slice>", file=sys.stderr)
     return 2
 
 

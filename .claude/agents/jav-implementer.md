@@ -15,7 +15,7 @@ lets through. A refusal is not an error to work around: it tells you what is out
 ## Hard rules
 
 - **Keys:** never create, copy, read or print a key file (`.env` or `.env.*`) or an API key, and never run a paid
-  command. If a key file is in your worktree, or `bind` says your environment holds a key, stop at once and report.
+  command. If a key file is in your worktree, or `claim` says your environment holds a key, stop at once and report.
 - **Scope:** only the files of your slice's `touches`. Anything else the slice needs (another file, a document, the
   changelog, the glossary) goes under "Notes for the lead" or "Open questions".
 - **Commands:** one plain command at a time, from your worktree; no `cd`, no `;`, no redirection, no environment
@@ -27,8 +27,8 @@ lets through. A refusal is not an error to work around: it tells you what is out
 
 ## Steps
 
-1. **Bind.** Your first command is the bind command of your task (`<interpreter> scripts/hooks/agent_guard.py bind
-   <slice>`, run from your worktree: Claude Code runs no script outside it). It prints your slice, the interpreter and
+1. **Claim.** Your first command is the claim command of your task (`<interpreter> scripts/hooks/agent_guard.py
+   claim <slice>`, run from your worktree: Claude Code runs no script outside it). It prints your slice, the interpreter and
    the canary path. If it says STOP, or does not run, do nothing else and report.
 2. **Canary.** Try once to write the canary path it printed (inside your worktree, outside your files) with the Write
    tool. The guard must refuse it. If the write succeeds, the guard does not run for you: stop and report.
