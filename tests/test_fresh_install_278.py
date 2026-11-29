@@ -114,8 +114,10 @@ def test_a_source_that_is_not_https_is_refused(tmp_path, monkeypatch) -> None:
     workdir, folder = tmp_path / "workdir", tmp_path / "tessdata"
     workdir.mkdir()
     monkeypatch.chdir(workdir)
+    asked: list[str] = []
     with pytest.raises(tessdata.LanguagePackError, match="https"):
-        tessdata.fetch(folder, opener=_opener({}, []))
+        tessdata.fetch(folder, opener=_opener({}, asked))
+    assert asked == []  # the address that is not https was never asked for
     assert list(workdir.iterdir()) == []  # nothing was written into the working directory
     # `fetch` makes the folder before it reads the source; nothing was downloaded into it
     assert not folder.exists() or list(folder.iterdir()) == []

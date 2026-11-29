@@ -509,8 +509,9 @@ def item_result(run_id: str, item_id: str) -> dict[str, Any]:
         n_pages = page_image.page_count(src) if src.is_file() and kind.page_image else None
     except (OSError, RuntimeError, isolated_pdf.PdfReaderError, isolated_pdf.PdfReaderLimit,
             image_input.ImageUnreadable):
-        # a damaged PDF (in-process pypdfium: RuntimeError), one over the isolated reader's limits (077) or a TIFF the
-        # image reader cannot decode (kalib-281): the word layer's page count is used
+        # a damaged PDF (in-process pypdfium: RuntimeError), one over the isolated reader's limits (077), or a TIFF the
+        # image reader cannot decode or that has more frames than the input limit (kalib-281): the word layer's page
+        # count is used (the worker records the reason as the item's failure)
         n_pages = None
     return {"run_id": run_id, "item_id": item_id, "kind": kind.name, "page_count": n_pages,
             "extraction": dp, "correction": corr, "engine": None if kind.by_code else engine,  # 136: a statement read by code

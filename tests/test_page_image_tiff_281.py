@@ -40,11 +40,16 @@ def _tiff_item(folder: Path, content: bytes) -> tuple[str, dict]:
     return run_id, item
 
 
-def test_the_result_of_an_item_whose_tiff_is_no_image_has_no_page_count(tmp_path):
+@pytest.mark.parametrize("case", ["no image", "over the frame limit"])
+def test_the_result_of_an_item_whose_tiff_is_no_image_has_no_page_count(tmp_path, monkeypatch, case):
     """As for a damaged PDF (`tests/test_runtime_worker.py`): the page count is left empty instead of failing the whole
-    result page."""
+    result page. The image reader's frame limit is the same named error, so it falls back too."""
+    content = NO_IMAGE
+    if case == "over the frame limit":
+        content = _tiff(2)
+        monkeypatch.setattr(image_input, "_max_pages", lambda: 1)
     with store.use_store(tmp_path / "w.sqlite"):
-        run_id, item = _tiff_item(tmp_path / "scans", NO_IMAGE)
+        run_id, item = _tiff_item(tmp_path / "scans", content)
         view = corrections.item_result(run_id, item["item_id"])
     assert view["page_count"] is None and view["kind"] == "document"
 
