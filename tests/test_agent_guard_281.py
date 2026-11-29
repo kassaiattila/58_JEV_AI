@@ -397,6 +397,8 @@ def test_in_the_parallel_mode_an_implementer_still_needs_its_slice(guard, monkey
     definition = tmp_path / "jav-implementer.md"  # as before the rollback: the mode's own checks are reached
     definition.write_text("---\nname: jav-implementer\n---\n", encoding="utf-8")
     monkeypatch.setattr(guard, "IMPLEMENTER_DEFINITION", definition)
+    for name in guard.load_config()["parallel"]["key_variables"]:  # the key check comes first: not this machine's
+        monkeypatch.delenv(name, raising=False)
     guard.STATE.parent.mkdir(parents=True, exist_ok=True)
     guard.STATE.write_text(json.dumps({"enabled": True, "stage_branch": "stage-1", "max_implementers": 2,
                                        "doctor": guard._now().isoformat()}), encoding="utf-8")

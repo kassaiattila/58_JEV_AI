@@ -28,6 +28,7 @@ import http.client
 import io
 import json
 import logging
+import math
 import os
 import shutil
 import sqlite3
@@ -413,7 +414,12 @@ def azure_evidence_words(evidence: dict[str, Any]) -> tuple[list[list[dict[str, 
                 continue
             xs, ys = poly[0::2], poly[1::2]
             conf = float(w["confidence"]) * 100 if w.get("confidence") is not None else -1.0
-            words.append({"text": text, "x0": min(xs) * scale, "x1": max(xs) * scale, "top": min(ys) * scale, "bottom": max(ys) * scale, "conf": conf})
+            word = {"text": text, "x0": min(xs) * scale, "x1": max(xs) * scale, "top": min(ys) * scale,
+                    "bottom": max(ys) * scale, "conf": conf}
+            # 281: a "NaN" text, or a value that overflows when scaled, would only fail when the answer is saved
+            if not all(math.isfinite(word[k]) for k in ("x0", "x1", "top", "bottom", "conf")):
+                raise ValueError("a recognised word's position or confidence is no finite number")
+            words.append(word)
             if conf >= 0:
                 confs.append(conf)
         pages.append(words)

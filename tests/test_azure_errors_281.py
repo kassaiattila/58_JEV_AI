@@ -243,6 +243,11 @@ WRONG_SHAPES = {
     # is quoted by the reader's error message, which must reach no log
     "confidence_text": {"status": "succeeded", "analyzeResult": {"pages": [{"unit": "inch", "words": [
         {"content": "Payable", "polygon": [1, 1, 2, 1, 2, 2, 1, 2], "confidence": MARKER}]}]}},
+    # numbers that are no finite number once read and scaled; the answer could not be saved with them
+    "confidence_nan": {"status": "succeeded", "analyzeResult": {"pages": [{"unit": "inch", "words": [
+        {"content": "Payable", "polygon": [1, 1, 2, 1, 2, 2, 1, 2], "confidence": "NaN"}]}]}},
+    "polygon_overflow": {"status": "succeeded", "analyzeResult": {"pages": [{"unit": "inch", "words": [
+        {"content": "Payable", "polygon": [1e307, 1, 2, 1, 2, 2, 1, 2], "confidence": 0.9}]}]}},
     "nested_too_deep": b"[" * 100_000 + b"]" * 100_000,  # JSON the parser gives up on (RecursionError)
     # billed for the pages Azure analysed: a succeeded answer that lists none is never settled at 0
     "no_result": {"status": "succeeded"},
@@ -324,11 +329,14 @@ def test_an_answers_identities_that_are_no_text_never_reach_the_call_log(scan): 
     answer["analyzeResult"].update(modelId=["prebuilt-read", "x"], apiVersion={"v": 1})
     fake = FakeAzure([answer])
     with patch("urllib.request.urlopen", fake):
-        _, escalated = _escalate(scan)
+        pdf, escalated = _escalate(scan)
     assert escalated and len(fake.post_requests) == 1
     with store.connect() as c:
         rows = c.execute("SELECT status, model_actual FROM invocations WHERE provider='azure_di'").fetchall()
     assert [tuple(r) for r in rows] == [("succeeded", "prebuilt-read")]
+    assert pdf.ocr["api_version"] is None  # the reading's signals name no identity the answer did not give as text
+    found = azure_di.evidence({"modelId": 7, "apiVersion": ["2024-11-30"], "pages": []})
+    assert (found["model_id"], found["api_version"]) == (None, None)
 
 
 def test_a_failed_azure_call_whose_ledger_row_cannot_be_written_keeps_its_own_outcome(scan, monkeypatch,  # noqa: F811
