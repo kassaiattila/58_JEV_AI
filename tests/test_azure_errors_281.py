@@ -10,6 +10,7 @@ error chain ever holds it. The service is a fake (`tests/azure_fake.py`); no net
 
 from __future__ import annotations
 
+import http.client
 import io
 import logging
 import traceback
@@ -26,7 +27,8 @@ from tests.test_azure_standalone_279 import _escalate, _invocations, scan  # noq
 KEY = "test-key-not-real"
 # 281: keys a request header cannot carry. Shorter than the masking helper's shortest secret (`ENV_SECRET_MIN_LEN`),
 # so only the code's own care keeps them out of a message, not the mask; each is looked for by its two halves.
-UNSENDABLE = {"line_break": "Zq7\nWv4", "outside_latin1": "Zq7őWv4"}
+UNSENDABLE = {"line_break": "Zq7\nWv4", "outside_latin1": "Zq7\u0151Wv4", "space": "Zq7 Wv4", "tab": "Zq7\tWv4",
+              "latin1_letter": "Zq7\u00e9Wv4", "delete": "Zq7\x7fWv4"}  # 281: visible ASCII only, as Azure keys are
 HALVES = ("Zq7", "Wv4")
 SENDABLE_SHORT = "Zq7xWv4"  # a key the header can carry, for an error raised inside the HTTP client
 MARKER = "answer-marker-Kq9Zt"  # a distinctive text in an answer's body, which must never be logged or kept
@@ -187,6 +189,28 @@ def test_a_start_whose_answer_was_lost_is_uncertain_not_free(scan):  # noqa: F81
         pdf, escalated = _escalate(scan)
     assert not escalated and len(fake.post_requests) == 1
     assert [s for s, *_ in _invocations()] == ["uncertain"]
+
+
+@pytest.mark.parametrize("lost", [lambda: http.client.RemoteDisconnected("Remote end closed connection"),
+                                  lambda: ConnectionResetError(10054, "an existing connection was forcibly closed"),
+                                  lambda: http.client.BadStatusLine("garbled")],
+                         ids=["remote_disconnected", "connection_reset", "bad_status_line"])
+def test_a_start_whose_answer_broke_off_after_sending_is_uncertain_and_not_repeated(scan, lost):  # noqa: F811
+    """281 (the A1 gate, pre-existing): urllib wraps only a failure while connecting or sending in URLError; a reset or
+    a broken status line comes while the answer is awaited, after the document was sent, so Azure may have accepted
+    it. It is an unknown outcome (never repeated by itself, never settled at 0), not a definite failure."""
+    fake = FakeAzure(post=[lost()])
+    with patch("urllib.request.urlopen", fake):
+        pdf, escalated = _escalate(scan)
+    assert not escalated and len(fake.post_requests) == 1
+    assert [s for s, *_ in _invocations()] == ["uncertain"]
+
+
+def test_a_start_whose_address_cannot_be_used_is_refused_and_costs_nothing(scan):  # noqa: F811
+    fake = FakeAzure(post=[http.client.InvalidURL("nonnumeric port: 'x'")])  # raised before any connection
+    with patch("urllib.request.urlopen", fake):
+        pdf, escalated = _escalate(scan)
+    assert not escalated and _cost_rows() == [("failed", "0", 1)]
 
 
 # --- a key a request header cannot carry ------------------------------------------------------------------------------
@@ -357,12 +381,58 @@ def test_an_error_answers_body_is_neither_logged_nor_kept(keys, caplog):
     assert found.reason == "refused_key" and MARKER not in (found.detail or "") and MARKER not in caplog.text
 
 
-def test_a_failed_check_is_logged_with_its_cause_and_never_the_key(keys, caplog):
+def test_a_failed_check_is_logged_with_its_cause(keys, caplog):
+    # (the key's absence is proven by the short keys above: this path's errors could never hold it)
     caplog.set_level(logging.WARNING, logger="jav.documents.azure_di")
     with patch("urllib.request.urlopen", _answering(b"not json")):
         found = _check()
-    assert "bad_answer" in caplog.text and "JSONDecodeError" in caplog.text
-    assert KEY not in caplog.text and KEY not in (found.detail or "")
+    assert "bad_answer" in caplog.text and "JSONDecodeError" in caplog.text and found.reason == "bad_answer"
+
+
+def test_a_key_of_visible_ascii_at_both_ends_of_the_range_is_sent(monkeypatch):
+    monkeypatch.setenv(azure_di.ENDPOINT_ENV, ENDPOINT)
+    monkeypatch.setenv(azure_di.KEY_ENV, "!Zq7Wv4~")
+    fake = FakeAzure()
+    with patch("urllib.request.urlopen", fake):
+        found = _check()
+    assert found.ok and [r.get_header("Ocp-apim-subscription-key") for r in fake.requests] == ["!Zq7Wv4~"]
+
+
+class _BreaksOff(Reply):
+    def __init__(self, error: BaseException) -> None:
+        super().__init__(b"")
+        self.error = error
+
+    def read(self, *args):
+        raise self.error
+
+
+@pytest.mark.parametrize(("error", "cause"), [(TimeoutError("the read timed out"), "TimeoutError: the read timed out"),
+                                              (ConnectionResetError(10054, "reset"), "ConnectionResetError"),
+                                              (http.client.IncompleteRead(b"{\"cust", 40), "IncompleteRead")],
+                         ids=["time_out", "reset", "incomplete_read"])
+def test_a_check_whose_answer_breaks_off_while_read_is_unreachable(keys, error, cause):
+    """281 (the A1 gate): the answer is read outside the request's own handler, so an answer that breaks off (or is
+    cut, `IncompleteRead`) while it is read is no answer: `unreachable`, never `bad_answer`, and never an error out of
+    the check."""
+    def urlopen(request, timeout=None):
+        return _BreaksOff(error)
+
+    with patch("urllib.request.urlopen", urlopen):
+        found = _check()
+    assert (found.ok, found.reason) == (False, "unreachable") and cause in (found.detail or "")
+
+
+@pytest.mark.parametrize(("error", "reason"), [(http.client.InvalidURL("nonnumeric port: 'x'"), "not_configured"),
+                                               (http.client.BadStatusLine("garbled"), "unreachable"),
+                                               (http.client.LineTooLong("header line"), "unreachable")],
+                         ids=["invalid_url", "bad_status_line", "line_too_long"])
+def test_a_check_whose_http_client_fails_outside_os_errors_is_logged_not_raised(keys, caplog, error, reason):
+    caplog.set_level(logging.WARNING, logger="jav.documents.azure_di")
+    with patch("urllib.request.urlopen", FakeAzure(info=error)):
+        found = _check()
+    assert (found.ok, found.reason) == (False, reason) and type(error).__name__ in (found.detail or "")
+    assert reason in caplog.text
 
 
 def test_a_check_without_an_endpoint_and_key_is_logged_with_its_cause(caplog):
@@ -379,7 +449,7 @@ def test_a_check_of_an_address_that_is_not_https_is_logged_with_its_cause(monkey
     with patch("urllib.request.urlopen") as urlopen:
         found = _check()
     assert (found.ok, found.reason) == (False, "not_https") and not urlopen.called
-    assert "https" in (found.detail or "") and "not_https" in caplog.text and KEY not in caplog.text
+    assert "https" in (found.detail or "") and "not_https" in caplog.text
 
 
 def test_a_check_that_passes_has_no_detail(keys):

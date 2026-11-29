@@ -28,6 +28,7 @@ may quote the header. Every other cause that reaches a message or the check's de
 
 from __future__ import annotations
 
+import http.client
 import json
 import logging
 import os
@@ -173,7 +174,8 @@ def _start(url: str, body: bytes, key: str, limits: Limits, deadline: float) -> 
     never longer than `limits.retry_max_wait_s`. 281: the last refusal's cause stays in the error's message and chain,
     also when the time limit leaves no room for another repeat. A request that cannot be built (a key a header cannot
     carry, or an error the HTTP client raises while building it) is refused at once, as nothing was sent, and its
-    message names the error's class only: the HTTP client's message may quote the key."""
+    message names the error's class only: the HTTP client's message may quote the key. An answer lost after the
+    document was sent (a reset, a broken status line) is an unknown outcome, never repeated by itself."""
     attempt = 0
     while True:
         request = _request(url, key, body)  # 281: a key a header cannot carry stops here, before anything is sent
@@ -190,8 +192,15 @@ def _start(url: str, body: bytes, key: str, limits: Limits, deadline: float) -> 
             if attempt >= limits.retries:
                 raise AzureDiRefused(f"azure_di: {why}") from exc
             wait = _backoff(attempt, limits)
-        except ValueError as exc:  # 281: raised while the HTTP client builds the request (a header, the address)
+        except (ValueError, http.client.InvalidURL) as exc:  # 281: raised while the request is built: nothing was sent
             unbuilt = type(exc).__name__
+        except (OSError, http.client.HTTPException) as exc:
+            # 281: urllib wraps only a failure while connecting or sending in URLError; an error here came while the
+            # answer was awaited (a reset, a broken status line), after the document was sent: Azure may have accepted
+            # it, so the outcome is unknown and a later run must not send it again by itself
+            lost = type(exc).__name__
+            raise AzureOutcomeUnknown(f"azure_di: the start's answer was lost ({lost}); the analysis may have been "
+                                      "accepted") from None
         if unbuilt is not None:  # raised outside the handler, so that no error in its chain carries the key
             raise AzureDiRefused(f"azure_di: the analysis request could not be built ({unbuilt}); nothing was sent")
         attempt += 1
@@ -222,7 +231,7 @@ def analyze(path: Path, *, model: str, api_version: str, limits: Limits, pages: 
         if time.monotonic() >= deadline:
             raise AzureOutcomeUnknown(f"azure_di: no result within {limits.timeout_s} s")
         time.sleep(wait)
-        poll = urllib.request.Request(operation, method="GET", headers={_KEY_HEADER: key})
+        poll = _request(operation, key)  # 281: the one builder of a request carrying the key
         try:
             with urllib.request.urlopen(poll, timeout=max(1.0, deadline - time.monotonic())) as resp:
                 answer = _read_json(resp)
@@ -294,10 +303,14 @@ def check(*, api_version: str, timeout_s: float = 15.0) -> CheckResult:
         return _check_failed("unreachable", host, _cause(exc))
     except ValueError as exc:  # 281: the HTTP client could not build the request: nothing was sent, and no answer came
         return _check_failed("not_configured", host, f"the request could not be built ({type(exc).__name__})")
+    except http.client.InvalidURL as exc:  # 281: the endpoint's address cannot be used (a port that is no number)
+        return _check_failed("not_configured", host, f"the endpoint's address cannot be used ({type(exc).__name__})")
+    except http.client.HTTPException as exc:  # 281: no usable answer (a broken status line, a header too long)
+        return _check_failed("unreachable", host, _cause(exc))
     with resp:
         try:
             answer = _read_json(resp)
-        except OSError as exc:  # the answer broke off while it was read
+        except (OSError, http.client.HTTPException) as exc:  # the answer broke off while it was read (281: or was cut)
             return _check_failed("unreachable", host, _cause(exc))
         except (ValueError, AzureOutcomeUnknown) as exc:  # 281: an answer came, but not JSON (or UTF-8), or too large
             return _check_failed("bad_answer", host, _cause(exc))
