@@ -127,6 +127,8 @@ def test_the_local_servers_are_reached_even_where_a_proxy_is_named(monkeypatch):
     """281: the fixture above, not the machine, decides: a proxy named in the environment is not used."""
     monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:9")
     monkeypatch.setenv("http_proxy", "http://127.0.0.1:9")
+    monkeypatch.delenv("NO_PROXY", raising=False)  # the machine's own list of addresses that bypass a proxy
+    monkeypatch.delenv("no_proxy", raising=False)
     with _redirecting(302) as (resource, _elsewhere):
         with pytest.raises(urllib.error.HTTPError) as raised:
             azure_di._urlopen(azure_di._request(_url(resource, "/documentintelligence/info"), KEY), timeout=5)

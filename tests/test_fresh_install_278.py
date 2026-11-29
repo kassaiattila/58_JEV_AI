@@ -122,6 +122,22 @@ def test_a_source_that_is_not_https_is_refused(tmp_path, monkeypatch) -> None:
     assert not folder.exists()  # 281: the source is checked before the folder is made, so no empty folder is left
 
 
+def test_a_folder_holding_every_pack_needs_no_source(tmp_path, monkeypatch) -> None:
+    """281: the source is checked only for a missing pack; a folder that holds them all reports them in place even where
+    the configured source would be refused, as before the source was checked ahead of the folder."""
+    contents = {"hun": b"hungarian model"}
+    real = tessdata._settings
+    monkeypatch.setattr(tessdata, "_settings", lambda: {**real(), "language_packs": {
+        "source": "http://example.invalid/{name}.traineddata",
+        "files": {n: hashlib.sha256(b).hexdigest() for n, b in contents.items()}}})
+    folder = tmp_path / "tessdata"
+    folder.mkdir()
+    (folder / "hun.traineddata").write_bytes(contents["hun"])
+    asked: list[str] = []
+    assert [o.outcome for o in tessdata.fetch(folder, opener=_opener({}, asked))] == ["in_place"]
+    assert asked == []
+
+
 def _no_engine(*_a, **_k):
     raise ocr.OcrUnavailableError("no OCR engine (auto)")
 

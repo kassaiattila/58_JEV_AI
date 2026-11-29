@@ -275,6 +275,41 @@ def test_offline_does_not_start_when_the_probe_fails_otherwise_than_at_the_close
     assert dict(os.environ) == environment
 
 
+def _connect_error(cause: BaseException) -> Exception:
+    import httpx2
+
+    error = httpx2.ConnectError("the probe failed")
+    error.__cause__ = cause
+    return error
+
+
+@pytest.mark.parametrize("failure", ["read_timeout", "read_error", "remote_protocol", "connect_lookup"])
+def test_offline_does_not_start_when_the_httpx2_probe_fails_otherwise_than_at_the_closed_port(tmp_path, monkeypatch,
+                                                                                              failure) -> None:
+    """281: the JEV and OpenAI clients' library too: only a connection refused at the closed port proves that nothing
+    left; a timeout or a reset while the answer was read, or a name that could not be looked up, may not."""
+    import httpx2
+
+    errors = {"read_timeout": lambda: httpx2.ReadTimeout("timed out"), "read_error": lambda: httpx2.ReadError("reset"),
+              "remote_protocol": lambda: httpx2.RemoteProtocolError("broken answer"),
+              "connect_lookup": lambda: _connect_error(OSError("no such host"))}
+
+    def failing(self, url, **kwargs):
+        raise errors[failure]()
+
+    monkeypatch.setattr(httpx2.Client, "get", failing)
+    environment = dict(os.environ)
+    with pytest.raises(before_after.SnapshotError, match="the network check for httpx2 failed otherwise"):
+        with before_after_replay.offline(tmp_path):
+            pass
+    assert dict(os.environ) == environment
+
+
+def test_a_connection_refused_deep_in_the_chain_counts_as_refused() -> None:
+    assert before_after_replay._refused(_connect_error(ConnectionRefusedError(10061, "refused")))
+    assert not before_after_replay._refused(_connect_error(OSError("no such host")))
+
+
 def test_random_identifiers_repeat_per_item_inside_a_replay_only() -> None:
     import uuid
 

@@ -188,17 +188,32 @@ def sample(c: sqlite3.Connection, size: int = SAMPLE_SIZE, *, answered: set[tupl
 
 # --- offline ------------------------------------------------------------------------------------------------------
 
+def _refused(exc: BaseException) -> bool:
+    """Whether a connection refused (`ConnectionRefusedError`) is in the error's chain, as httpx2 wraps it twice."""
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen:
+        if isinstance(current, ConnectionRefusedError):
+            return True
+        seen.add(id(current))
+        current = current.__cause__ or current.__context__
+    return False
+
+
 def _network_closed() -> None:
     """Refuses to replay unless a request through both HTTP libraries the providers use fails before it leaves (the
-    JEV and OpenAI clients use `httpx2`, the Azure and exchange rate requests `urllib`). For urllib only a connection
-    refused at the closed port counts (281)."""
+    JEV and OpenAI clients use `httpx2`, the Azure and exchange rate requests `urllib`). Only a connection refused at
+    the closed port counts (281): any other failure (a reset or a timeout while the answer was read, a name that could
+    not be looked up) may follow a request that did leave."""
     import httpx2
 
     try:
         with httpx2.Client(timeout=5) as client:
             client.get(_NETWORK_PROBE)
-    except httpx2.HTTPError:
-        pass
+    except httpx2.HTTPError as exc:
+        if not (isinstance(exc, httpx2.ConnectError) and _refused(exc)):
+            raise SnapshotError(f"the network check for httpx2 failed otherwise than at the closed port "
+                                f"({type(exc).__name__}): the replay does not start") from exc
     else:
         raise SnapshotError("the network is open for httpx2: the replay could reach a provider")
     from jav.documents import azure_di

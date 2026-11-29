@@ -133,7 +133,7 @@ def test_a_saved_reading_under_a_linked_store_still_loads(tmp_path, link):  # no
 
 
 @windows
-@pytest.mark.parametrize("subfolder", ["objects", "evidence", "texts"])  # 281: every subfolder a load reads
+@pytest.mark.parametrize("subfolder", ["objects", "evidence", "texts"])  # 281: every subfolder this reading fills
 def test_a_saved_readings_subfolder_that_is_a_link_is_refused(tmp_path, link, subfolder):  # noqa: F811
     """281 (the stage gate): a folder above the reading may be reached through a link, but the reading's own
     subfolders must lie inside it, as the guard required before R1 (the digests alone would bind the bytes)."""
