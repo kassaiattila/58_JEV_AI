@@ -31,7 +31,8 @@ def test_a_recipe_s_azure_help_names_every_image_format_it_takes():
             continue
         formats = [f for f in ("JPEG", "PNG", "TIFF") if f in recipe["when"]]
         assert formats and all(f in azure["help"] for f in formats), recipe["title"]
-        assert "images" in azure["options"]["off"], recipe["title"]
+        local = azure["options"]["off"].split(";")[0]  # the clause on local recognition, before the Word/Excel gaps
+        assert "images" in local and "local text recognition" in local, recipe["title"]
         checked += 1
     assert checked
 

@@ -46,9 +46,9 @@ SKILL_NAMED = re.compile(r"`(jav-[\w-]+)`(?: and `(jav-[\w-]+)`)? (?:project )?s
 
 def _tracked_texts() -> dict[str, str]:
     """Every tracked Markdown file and the hook settings (the internal working documents are not tracked)."""
-    out = subprocess.run(["git", "ls-files", "*.md", ".claude/settings.json"], cwd=ROOT, check=True,
-                         capture_output=True, text=True, encoding="utf-8").stdout.split()
-    return {name: (ROOT / name).read_text(encoding="utf-8") for name in out if (ROOT / name).is_file()}
+    out = subprocess.run(["git", "ls-files", "-z", "*.md", ".claude/settings.json"], cwd=ROOT, check=True,
+                         capture_output=True, text=True, encoding="utf-8").stdout.split("\0")
+    return {name: (ROOT / name).read_text(encoding="utf-8") for name in out if name and (ROOT / name).is_file()}
 
 
 @pytest.mark.parametrize("source", ["AGENTS.md", ".claude/settings.json", "docs/guides/DEVELOPMENT.md"])
@@ -119,12 +119,12 @@ def _points_to(doc: str, number: str, sub: str | None, item: str | None) -> bool
 LOCAL_STATE = (".claude/autopilot/", "docs/STATE.md")
 
 
-def _known_paths() -> set[str]:
+def _known_paths(root: Path = ROOT) -> set[str]:
     """The files git tracks, and the new files it would take (untracked, not ignored: uncommitted work). Listed with
     NUL separators, so a path with a space or an accented letter stays whole."""
     known: set[str] = set()
     for extra in ([], ["--others", "--exclude-standard"]):
-        out = subprocess.run(["git", "ls-files", "-z", *extra], cwd=ROOT, check=True, capture_output=True,
+        out = subprocess.run(["git", "ls-files", "-z", *extra], cwd=root, check=True, capture_output=True,
                              text=True, encoding="utf-8")
         known |= {p for p in out.stdout.split("\0") if p}
     return known
@@ -159,6 +159,17 @@ def test_the_document_check_reports_an_unknown_or_gone_path_and_spares_local_sta
                                                "docs/guides/MISSING.md"]
 
 
+def test_the_known_paths_keep_a_spaced_or_accented_name_whole_and_leave_ignored_files_out(tmp_path) -> None:
+    def git(*args: str) -> None:
+        subprocess.run(["git", *args], cwd=tmp_path, check=True, capture_output=True)
+
+    git("init", "-q")
+    for name in ("a b.md", "naïve.md", ".gitignore", "new.md", "ignored.md"):
+        (tmp_path / name).write_text("ignored.md\n" if name == ".gitignore" else "x", encoding="utf-8")
+    git("add", "a b.md", "naïve.md", ".gitignore")
+    assert _known_paths(tmp_path) == {"a b.md", "naïve.md", ".gitignore", "new.md"}
+
+
 def test_both_handoff_review_prompts_ask_a_recurring_pitfall_for_its_lasting_form() -> None:
     """The documentation standard (§5, item 6) says the handoff review refuses a pitfall the previous handoff has too
     unless it names its rule's place or its backlog id; both prompts (a written and an edited handoff) must ask it."""
@@ -168,7 +179,7 @@ def test_both_handoff_review_prompts_ask_a_recurring_pitfall_for_its_lasting_for
     prompts = [h["prompt"] for group in settings["hooks"]["PostToolUse"] for h in group.get("hooks", [])
                if h.get("type") == "agent" and "docs/handoffs" in h.get("if", "")]
     assert len(prompts) == 2
-    assert all("CLAUDE.md §7" in p and "(docs/BACKLOG.md)" in p for p in prompts)
+    assert all("CLAUDE.md §7" in p and re.search(r"\(docs/BACKLOG\.md\);[^;]*ok=false;", p) for p in prompts)
 
 
 @pytest.mark.parametrize("path", SKILL_FILES + AGENT_FILES, ids=lambda p: p.relative_to(ROOT).as_posix())
