@@ -96,10 +96,15 @@ def test_the_lead_writes_and_runs_anything(guard, monkeypatch, capsys, repo) -> 
     assert [e["input_keys"] for e in _log(guard)] == [["description", "prompt", "subagent_type"]]
 
 
-def test_the_lead_cannot_start_an_implementer_outside_the_parallel_mode(guard, monkeypatch, capsys) -> None:
+def test_the_lead_cannot_start_an_implementer_outside_the_parallel_mode(guard, monkeypatch, capsys, tmp_path) -> None:
+    definition = tmp_path / "jav-implementer.md"  # as before the rollback, so the mode-off arm is the one reached
+    definition.write_text("---\nname: jav-implementer\n---\n", encoding="utf-8")
+    monkeypatch.setattr(guard, "IMPLEMENTER_DEFINITION", definition)
+    for name in guard.load_config()["parallel"]["key_variables"]:
+        monkeypatch.delenv(name, raising=False)
     code, _, err = _run(guard, monkeypatch, capsys, "pre-tool-use",
                         _call(None, "Agent", subagent_type="jav-implementer", prompt="p", description="d"))
-    assert code == 2 and "parallel mode" in err
+    assert code == 2 and "starts only in the parallel mode" in err
     assert _log(guard)[-1]["decision"] == "deny"
 
 

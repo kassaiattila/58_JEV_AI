@@ -22,7 +22,7 @@ import pytest
 
 from jav.core import applog, store
 from jav.documents import azure_di, ocr
-from tests.azure_fake import ENDPOINT, HOST, INFO, FakeAzure, Reply, http_error
+from tests.azure_fake import ENDPOINT, HOST, INFO, FakeAzure, Reply, http_error, result
 from tests.test_azure_standalone_279 import _escalate, _invocations, scan  # noqa: F401 (`scan` is the fixture)
 
 KEY = "test-key-not-real"
@@ -244,6 +244,9 @@ WRONG_SHAPES = {
     "confidence_text": {"status": "succeeded", "analyzeResult": {"pages": [{"unit": "inch", "words": [
         {"content": "Payable", "polygon": [1, 1, 2, 1, 2, 2, 1, 2], "confidence": MARKER}]}]}},
     "nested_too_deep": b"[" * 100_000 + b"]" * 100_000,  # JSON the parser gives up on (RecursionError)
+    # billed for the pages Azure analysed: a succeeded answer that lists none is never settled at 0
+    "no_result": {"status": "succeeded"},
+    "no_pages": {"status": "succeeded", "analyzeResult": {"pages": []}},
 }
 
 
@@ -293,6 +296,59 @@ def test_a_paid_analysis_whose_ledger_row_cannot_be_written_still_succeeds_once(
     assert "the ledger row of an Azure call could not be written (OperationalError)" in caplog.text
 
 
+def test_a_ledger_row_whose_configuration_cannot_be_read_is_logged_not_raised(monkeypatch, caplog):
+    """281 (the stage gate's fourth round): the configuration's identity is read from the store as well, so reading it
+    is guarded with the row's write."""
+    def busy() -> str:
+        raise sqlite3.OperationalError("database is locked")
+
+    written: list[dict] = []
+
+    class Store:
+        @staticmethod
+        def ledger_add(**row) -> None:
+            written.append(row)
+
+    monkeypatch.setattr(ocr, "config_hash", busy)
+    caplog.set_level(logging.ERROR, logger="jav.documents.ocr")
+    ocr._ledger_row(Store, run_id="r1", step="ocr_azure", provider="azure_di", model="prebuilt-read", input_tokens=None,
+                    output_tokens=None, cost_usd=0.0015, seconds=1.0)
+    assert written == []
+    assert "the ledger row of an Azure call could not be written (OperationalError): run r1" in caplog.text
+
+
+def test_an_answers_identities_that_are_no_text_never_reach_the_call_log(scan):  # noqa: F811
+    """281 (the stage gate's fourth round): the model and API version an answer names are written to the call log's
+    columns; a list or an object there would fail to bind and then fail every recovery, so only text is kept."""
+    answer = result()
+    answer["analyzeResult"].update(modelId=["prebuilt-read", "x"], apiVersion={"v": 1})
+    fake = FakeAzure([answer])
+    with patch("urllib.request.urlopen", fake):
+        _, escalated = _escalate(scan)
+    assert escalated and len(fake.post_requests) == 1
+    with store.connect() as c:
+        rows = c.execute("SELECT status, model_actual FROM invocations WHERE provider='azure_di'").fetchall()
+    assert [tuple(r) for r in rows] == [("succeeded", "prebuilt-read")]
+
+
+def test_a_failed_azure_call_whose_ledger_row_cannot_be_written_keeps_its_own_outcome(scan, monkeypatch,  # noqa: F811
+                                                                                     caplog):
+    """281 (the stage gate's third round): the failed call's ledger row, too; a store error there must not replace the
+    recognition's error (which the escalation catches, and whose chain holds the unknown outcome)."""
+    def busy(**row):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(store, "ledger_add", busy)
+    caplog.set_level(logging.ERROR, logger="jav.documents.ocr")
+    fake = FakeAzure([None])  # accepted, then a result answer that is no object
+    with patch("urllib.request.urlopen", fake):
+        _, escalated = _escalate(scan)
+        _escalate(scan)
+    assert not escalated and len(fake.post_requests) == 1
+    assert [s for s, *_ in _invocations()] == ["uncertain"]
+    assert "the ledger row of an Azure call could not be written (OperationalError)" in caplog.text
+
+
 def test_a_failed_analysis_whose_error_is_no_object_is_still_a_definite_failure(doc, keys):
     fake = FakeAzure([{"status": "failed", "error": "InvalidRequest"}])
     with pytest.raises(azure_di.AzureDiError, match=r"the analysis failed \(unknown\)"):
@@ -323,8 +379,9 @@ def test_a_recognition_that_cannot_be_kept_after_the_analysis_is_uncertain_and_n
 
 @pytest.mark.parametrize("broken", [lambda: http.client.BadStatusLine("garbled"),
                                     lambda: http.client.IncompleteRead(b'{"status": "runn', 40),
-                                    lambda: http.client.LineTooLong("header line")],
-                         ids=["bad_status_line", "incomplete_read", "line_too_long"])
+                                    lambda: http.client.LineTooLong("header line"),
+                                    lambda: MemoryError()],  # an answer too large to be held while it is parsed
+                         ids=["bad_status_line", "incomplete_read", "line_too_long", "memory_error"])
 def test_a_result_poll_whose_answer_is_broken_is_uncertain_and_not_repeated(scan, broken):  # noqa: F811
     """281 (the stage gate): the analysis was accepted before the result is polled; an answer the HTTP client cannot
     read there (not an OSError) is an unknown outcome as well, kept in the call log and never sent again by itself."""

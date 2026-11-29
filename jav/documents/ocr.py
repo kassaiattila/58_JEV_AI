@@ -290,7 +290,7 @@ def _ledger_row(store: Any, **row: Any) -> None:
     must not turn the call into a failure the worker repeats (and pays for again): the row is logged instead, with
     what it would have held, and the call log keeps the call's own outcome."""
     try:
-        store.ledger_add(**row)
+        store.ledger_add(**row, config_hash=config_hash())  # the configuration's identity is read from the store, too
     except sqlite3.Error as exc:
         log.error("the ledger row of an Azure call could not be written (%s): run %s, model %s, cost %s USD, error %s",
                   type(exc).__name__, row.get("run_id"), row.get("model"), row.get("cost_usd"), row.get("error"))
@@ -314,9 +314,10 @@ def azure_recognise(path: Path) -> tuple[list[list[dict[str, Any]]], list[float]
     (`jav.core.calls.current()`) the pages to be read are reserved at the Azure price from the run's Azure budget
     before the service is called; without an Azure budget, with too little of it, or after an attempt with an unknown
     outcome, the network is never reached (`AzureBlocked`). A repeated item gets the saved answer, not a second paid
-    call. Every physical call also gets a ledger row, on the command-line path too. 279: an installation that switched
-    the provider off is never sent anything (`switched_off`); at most `max_pages` pages are read (`azure_page_plan`); a
-    start the service refused costs 0 in the call log."""
+    call. Every physical call also gets a ledger row, on the command-line path too (281: a row the store refuses is
+    logged at error level with what it would have held, so a billed call never fails over it).
+    279: an installation that switched the provider off is never sent anything (`switched_off`); at most `max_pages`
+    pages are read (`azure_page_plan`); a start the service refused costs 0 in the call log."""
     from jav.core import providers, store
 
     calls = _calls()
@@ -338,12 +339,12 @@ def azure_recognise(path: Path) -> tuple[list[list[dict[str, Any]]], list[float]
         except OcrUnavailableError as exc:
             _ledger_row(store, run_id=ledger_run, step="ocr_azure", provider=AZURE_PROVIDER, model=AZURE_DI_MODEL,
                         input_tokens=None, output_tokens=None, cost_usd=None, seconds=observability.since(t0),
-                        config_hash=config_hash(), error=type(exc).__name__)
+                        error=type(exc).__name__)
             raise
         cost = AZURE_USD_PER_PAGE * len(pages)
         model = meta.get("model_id") or AZURE_DI_MODEL
         _ledger_row(store, run_id=ledger_run, step="ocr_azure", provider=AZURE_PROVIDER, model=model, input_tokens=None,
-                    output_tokens=None, cost_usd=float(cost), seconds=observability.since(t0), config_hash=config_hash())
+                    output_tokens=None, cost_usd=float(cost), seconds=observability.since(t0))
         return calls.Outcome(response={"pages": pages, "confs": confs, "meta": meta}, model=model, cost_usd=cost)
 
     max_cost = (AZURE_USD_PER_PAGE * n_pages).quantize(Decimal("0.000001"), rounding=ROUND_CEILING)

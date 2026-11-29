@@ -255,10 +255,13 @@ def analyze(path: Path, *, model: str, api_version: str, limits: Limits, pages: 
         status = answer.get("status")
         if status == "succeeded":
             try:
-                return evidence(answer.get("analyzeResult") or {})
+                found = evidence(answer.get("analyzeResult") or {})
             except (AttributeError, TypeError) as exc:  # 281: a succeeded result of a shape the reader cannot use
                 raise AzureOutcomeUnknown(f"azure_di: the succeeded result could not be read ({type(exc).__name__})"
                                           ) from None
+            if not found["pages"]:  # 281: billed for the pages it analysed, so never settled at 0 as an empty result
+                raise AzureOutcomeUnknown("azure_di: the succeeded result holds no page")
+            return found
         if status == "failed":
             error = answer.get("error")
             code = (error.get("code") if isinstance(error, dict) else None) or "unknown"
@@ -351,5 +354,11 @@ def evidence(result: dict[str, Any]) -> dict[str, Any]:
         pages.append({"page_number": page.get("pageNumber"), "width": page.get("width"), "height": page.get("height"),
                       "unit": page.get("unit"), "angle": page.get("angle"), "words_present": page.get("words") is not None,
                       "words": words, "lines": [ln.get("content") for ln in page.get("lines") or []]})
-    return {"provider": "azure_di", "content": result.get("content"), "model_id": result.get("modelId"),
-            "api_version": result.get("apiVersion"), "pages": pages}
+    return {"provider": "azure_di", "content": result.get("content"), "model_id": _text(result.get("modelId")),
+            "api_version": _text(result.get("apiVersion")), "pages": pages}
+
+
+def _text(value: Any) -> str | None:
+    """281: an identity the answer names (its model, its API version) is kept only as text: it is written to the call
+    log's columns, where a list or an object would fail to bind, and then fail every recovery of the call."""
+    return value if isinstance(value, str) else None
