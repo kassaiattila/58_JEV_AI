@@ -215,9 +215,10 @@ def test_the_listed_pages_are_recognised_locally_by_their_numbers_and_cached(tmp
     assert first.signals["pages_ocr"] == 2 and first.signals["words"] == 4
     assert first.signals["mean_conf"] == 0.9 and first.signals["low_conf_ratio"] == 0.0
     assert first.pages[2][0]["x0"] == pytest.approx(300 * 72 / ocr.DPI)  # pixels at 300 dpi, given in points
+    assert first.engine_version == "tesseract 0.0 stand-in" and first.config_hash == ocr.config_hash()
     assert _cache_files(tmp_path) == [f"{ocr.cache_key(four, 'native')}_p2-4.json"]
     again = ocr.ocr_pages(four, [2, 4], page_count=4)
-    assert again.cached and again.pages == first.pages and local_engine == [2, 4]
+    assert again == first._replace(cached=True) and local_engine == [2, 4]  # every field, the signals among them
 
 
 def test_without_the_cache_nothing_is_written(tmp_path, local_engine):
@@ -291,7 +292,8 @@ def test_a_page_outside_is_refused_before_anything_even_past_the_cap(tmp_path, m
     assert local_engine == [] and _cache_files(tmp_path) == []
 
 
-_WHOLE_ENTRY = {"pages": {"2": []}, "too_large": [], "signals": {}, "engine": "native"}
+_WHOLE_ENTRY = {"pages": {"2": []}, "too_large": [], "signals": {"mean_conf": 0.9, "pages_ocr": 1},
+                "engine": "native", "engine_version": "tesseract 0.0 stand-in"}
 
 
 def _write_entry(tmp_path: Path, mixed: Path, entry: str) -> None:
@@ -303,7 +305,10 @@ def test_a_whole_cache_entry_is_read(tmp_path, local_engine):
     mixed = _mixed(tmp_path)
     _write_entry(tmp_path, mixed, json.dumps(_WHOLE_ENTRY))
     result = ocr.ocr_pages(mixed, [2], page_count=2)
-    assert result.cached and result.pages == {2: []} and local_engine == []
+    assert result == ocr.RecognisedPages(pages={2: []}, too_large=[], over_cap=[], signals=_WHOLE_ENTRY["signals"],
+                                         engine="native", engine_version="tesseract 0.0 stand-in",
+                                         config_hash=ocr.config_hash(), cached=True)
+    assert local_engine == []  # the settings' hash is the one loaded now, as a whole document's (none is kept)
 
 
 # each entry differs from a whole one in one point, so every check of the entry's shape is needed
@@ -316,6 +321,8 @@ def test_a_whole_cache_entry_is_read(tmp_path, local_engine):
                                    json.dumps({k: v for k, v in _WHOLE_ENTRY.items() if k != "signals"}),
                                    json.dumps({**_WHOLE_ENTRY, "engine": 1}),
                                    json.dumps({k: v for k, v in _WHOLE_ENTRY.items() if k != "engine"}),
+                                   json.dumps({**_WHOLE_ENTRY, "engine_version": None}),
+                                   json.dumps({k: v for k, v in _WHOLE_ENTRY.items() if k != "engine_version"}),
                                    '["not", "an", "entry"]', "{broken"])
 def test_an_unusable_cache_entry_is_recognised_again(tmp_path, local_engine, entry, caplog):
     mixed = _mixed(tmp_path)
@@ -331,6 +338,16 @@ def test_without_a_local_engine_the_paid_one_is_never_asked(tmp_path, monkeypatc
     ocr.engine.cache_clear()
     with pytest.raises(ocr.NoOcrEngine):
         ocr.ocr_pages(_mixed(tmp_path), [2], page_count=2)
+
+
+def test_a_callers_mistake_is_named_before_the_engine_is_looked_for(tmp_path, monkeypatch, local_engine):
+    monkeypatch.setattr(ocr, "native_exe", lambda: None)
+    ocr.engine.cache_clear()
+    mixed = _mixed(tmp_path)
+    with pytest.raises(ocr.NoPageListed):
+        ocr.ocr_pages(mixed, [], page_count=2)
+    with pytest.raises(ocr.PagesOutsideDocument):
+        ocr.ocr_pages(mixed, [5], page_count=2)
 
 
 @pytest.fixture()

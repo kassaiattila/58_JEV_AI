@@ -16,11 +16,12 @@ def write_text_pdf(path: Path, lines: list[str]) -> Path:
         "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
         f"<< /Length {len(stream.encode('latin-1'))} >>\nstream\n{stream}\nendstream",
     ]
-    return _write(path, [body.encode("latin-1") for body in objects])
+    return write_objects(path, [body.encode("latin-1") for body in objects])
 
 
-def _write(path: Path, objects: list[bytes]) -> Path:
-    """The PDF file of `objects` (object 1 is the catalogue), with its cross-reference table and trailer."""
+def write_objects(path: Path, objects: list[bytes]) -> Path:
+    """The PDF file of `objects`, numbered from 1 (object 1 is the catalogue), with its cross-reference table and
+    trailer: the one writer of the hand-built test PDFs."""
     out = bytearray(b"%PDF-1.4\n")
     offsets = []
     for i, body in enumerate(objects, start=1):
@@ -83,7 +84,7 @@ def write_mixed_pdf(path: Path, pages: list[tuple[str, list[str]] | tuple[str, l
         objects[page] = (f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {width_pt} {height_pt}] /Resources << {resources} >>"
                          f" /Contents {contents} 0 R >>").encode()
         objects[contents] = f"<< /Length {len(stream)} >>\nstream\n".encode() + stream + b"\nendstream"
-    return _write(path, [objects[number] for number in range(1, len(objects) + 1)])
+    return write_objects(path, [objects[number] for number in range(1, len(objects) + 1)])
 
 
 INVOICE_LINES = [

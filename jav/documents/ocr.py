@@ -513,11 +513,12 @@ class ListedPages(NamedTuple):
     over_cap: list[int]
 
 
-def render_some_pages(path: str | Path, out_dir: Path, pages: list[int], *, dpi: int = DPI) -> ListedPages:
+def render_some_pages(path: str | Path, out_dir: Path, pages: list[int]) -> ListedPages:
     """282: the images of some pages (1-based numbers, each once, in the order asked, at most the configured
-    `max_pages`), rendered in the isolated PDF reader. A page over the pixel limit refuses only itself. A page the
-    document does not have: `PagesOutsideDocument`, with nothing rendered; over the reader's limits `PdfRenderLimit`."""
-    result = _render(path, out_dir, dpi=dpi, max_pages=int(_CFG["max_pages"]),
+    `max_pages`) at the recognition's resolution (`DPI`), rendered in the isolated PDF reader. A page over the pixel
+    limit refuses only itself. A page the document does not have: `PagesOutsideDocument`, with nothing rendered; over
+    the reader's limits `PdfRenderLimit`."""
+    result = _render(path, out_dir, dpi=DPI, max_pages=int(_CFG["max_pages"]),
                      max_mp=pdfmod.input_limits().max_page_megapixels, pages=pages)
     if "outside" in result:
         raise PagesOutsideDocument(f"pages {result['outside']} are outside the document's {result['page_count']} pages")
@@ -575,12 +576,6 @@ def _recognise_images(pngs: list[Path], tmp_dir: Path, *, psm: int | None, eng: 
         pages.append(words)
         all_conf.extend(confs)
     return pages, all_conf
-
-
-def _started() -> float:
-    """The start of a recognition's own `seconds` figure (two decimals in its result); `_signals` gives the end. The
-    calls themselves are timed through `observability` by their callers."""
-    return time.perf_counter()
 
 
 def _signals(all_conf: list[float], pages: list[list[dict[str, Any]]], *, eng: str, psm: int | None, t0: float,
@@ -699,7 +694,7 @@ def ocr_pdf(
             _note_azure_reuse(path, key)
         return _to_pdftext(path, cached, cached=True)
 
-    t0 = _started()
+    t0 = observability.start()  # the start of the result's own `seconds` figure; `_signals` gives the end
     extra: dict[str, Any] = {}
     if eng == "azure_di":
         pages, all_conf, extra = azure_recognise(path)
@@ -765,7 +760,7 @@ def ocr_pages(path: str | Path, pages: list[int], *, page_count: int, use_cache:
     cached = _cached_pages(jsonfile.read_tolerant(cache_file), taken, cache_file) if use_cache else None
     if cached is not None:
         return cached._replace(over_cap=over_cap)
-    t0 = _started()
+    t0 = observability.start()
     with tempfile.TemporaryDirectory(prefix="jav_ocr_") as tmp:
         tmp_dir = Path(tmp)
         rendered = render_some_pages(path, tmp_dir, taken)
@@ -781,7 +776,7 @@ def ocr_pages(path: str | Path, pages: list[int], *, page_count: int, use_cache:
                              engine_version=engine_version(eng), config_hash=config_hash(), cached=False)
     if use_cache and not rendered.too_large:
         entry = {"pages": {str(n): w for n, w in result.pages.items()}, "too_large": [], "signals": result.signals,
-                 "engine": eng, "engine_version": result.engine_version, "config_hash": result.config_hash}
+                 "engine": eng, "engine_version": result.engine_version}
         jsonfile.write_atomic(cache_file, entry)  # 265 (AI-04): whole or not at all
     return result
 
@@ -789,19 +784,20 @@ def ocr_pages(path: str | Path, pages: list[int], *, page_count: int, use_cache:
 def _cached_pages(cached: Any, taken: list[int], cache_file: Path) -> RecognisedPages | None:
     """282: a page list's cache entry as a result, or None when there is none or it is not the whole result of exactly
     these pages (265, AI-04: a broken entry reads as missing and is recognised again, never failing every later call).
-    The engine version and the settings' hash are informative only (the key holds both)."""
+    The key holds the settings that change the recognised text and the engine's version; the result reports the
+    engine's version line the entry keeps and, as `ocr_pdf` does, the hash of the OCR settings loaded now."""
     if cached is None:
         return None
     pages = cached.get("pages") if isinstance(cached, dict) else None
     if not (isinstance(pages, dict) and set(pages) == {str(n) for n in taken}
             and all(isinstance(w, list) for w in pages.values()) and cached.get("too_large") == []
-            and isinstance(cached.get("signals"), dict) and isinstance(cached.get("engine"), str)):
+            and isinstance(cached.get("signals"), dict) and isinstance(cached.get("engine"), str)
+            and isinstance(cached.get("engine_version"), str)):
         log.warning("an unusable cache entry is recognised again: %s", cache_file.name)
         return None
     return RecognisedPages(pages={int(n): w for n, w in pages.items()}, too_large=[], over_cap=[],
-                           signals=cached["signals"], engine=cached["engine"],
-                           engine_version=str(cached.get("engine_version", "")),
-                           config_hash=str(cached.get("config_hash", "")), cached=True)
+                           signals=cached["signals"], engine=cached["engine"], engine_version=cached["engine_version"],
+                           config_hash=config_hash(), cached=True)
 
 
 def _backfill_words(path: Path, cached: dict[str, Any], cache_file: Path, *, psm: int | None, eng: str) -> dict[str, Any]:

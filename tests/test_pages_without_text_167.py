@@ -22,7 +22,7 @@ from jav.core import store
 from jav.flows.flow import load_pdf as invoice_load
 from jav.flows.flow_detect import DetectState, load_pdf as detect_load, save as detect_save
 from jav.ai.models import FlowState
-from tests.pdfgen import _escape
+from tests.pdfgen import _escape, write_objects
 
 TEXT_PAGE = [
     "Synthetic Supplier Ltd   Invoice number INV-2026-0042",
@@ -82,7 +82,7 @@ def test_the_image_share_clips_to_the_page_and_sums():
 
 def _write_pdf(path: Path, pages: list[tuple[list[str], tuple[float, float, float, float] | None]]) -> Path:
     """A PDF whose pages carry text lines (Helvetica) and, optionally, one 2×2 grey image drawn over the rectangle
-    (x, y, width, height in points, PDF coordinates). Built by hand, like `tests/pdfgen.py`."""
+    (x, y, width, height in points, PDF coordinates). Built by hand, written by `tests/pdfgen.write_objects`."""
     n = len(pages)
     font, image = 3, 4  # object numbers; the pages start at 5 (page, contents) pairs
     objects: dict[int, bytes] = {
@@ -99,16 +99,7 @@ def _write_pdf(path: Path, pages: list[tuple[list[str], tuple[float, float, floa
         objects[5 + 2 * i] = (f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 {font} 0 R >>"
                               f" /XObject << /Im1 {image} 0 R >> >> /Contents {6 + 2 * i} 0 R >>").encode()
         objects[6 + 2 * i] = f"<< /Length {len(stream)} >>\nstream\n".encode() + stream + b"\nendstream"
-    out = bytearray(b"%PDF-1.4\n")
-    offsets = []
-    for no in sorted(objects):
-        offsets.append(len(out))
-        out += f"{no} 0 obj\n".encode() + objects[no] + b"\nendobj\n"
-    xref = len(out)
-    out += f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n".encode() + "".join(f"{o:010d} 00000 n \n" for o in offsets).encode()
-    out += f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
-    path.write_bytes(bytes(out))
-    return path
+    return write_objects(path, [objects[no] for no in range(1, len(objects) + 1)])
 
 
 FULL_PAGE = (0.0, 0.0, 595.0, 842.0)
