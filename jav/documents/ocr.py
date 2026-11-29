@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import csv
 import hashlib
+import http.client
 import io
 import json
 import logging
@@ -257,7 +258,8 @@ def azure_words(path: Path, *, pages: str | None = None) -> tuple[list[list[dict
         failure = OcrUnavailableError(f"azure_di: {exc}")
         failure.known_outcome = _calls().Outcome(response=None, model=AZURE_DI_MODEL, cost_usd=Decimal(0))  # type: ignore[attr-defined]
         raise failure from exc
-    except (azure_di.AzureDiError, azure_di.AzureOutcomeUnknown, OSError, ValueError) as exc:
+    except (azure_di.AzureDiError, azure_di.AzureOutcomeUnknown, OSError, ValueError,
+            http.client.HTTPException) as exc:  # 281: an answer the HTTP client could not read, too
         raise OcrUnavailableError(f"azure_di: {exc}") from exc
     save_recognition(found)  # 123: the original, for a verifiable handover to the native reader
     return azure_evidence_words(found)

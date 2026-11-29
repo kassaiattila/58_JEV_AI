@@ -68,15 +68,15 @@ def _redirected(path: Path, place: Path) -> bool:
 def bounded_file(path: Path, bound: int, *, within: Path | None = None) -> bytes:
     """Verify the opened Windows handle as well as the proposed path, both against the file's place (`_place`).
 
-    281: `within` is the resolved folder a walk selected the file in. The walk refused every linked subfolder when it
-    listed the file, but the file is read later, and its place follows the ancestor folders as they are then: a
-    subfolder swapped for a link in between must not lead the read outside the selection."""
+    281: `within` is the resolved folder the file must stay in: the folder a walk selected it in (the walk refused
+    every linked subfolder when it listed the file, but the file is read later, and its place follows the ancestor
+    folders as they are then), or a saved reading's own folder (its objects/, evidence/ … subfolders)."""
     absolute = path.absolute()
     place = _place(absolute)
     if _redirected(absolute, place):
         raise ReadFailure("excluded", "excluded", "Symbolic links and redirected input paths are excluded")
     if within is not None and not place.is_relative_to(within):
-        raise ReadFailure("excluded", "excluded", "Input left the folder it was selected in")
+        raise ReadFailure("excluded", "excluded", "Input lies outside the folder it must stay in")
     with absolute.open("rb") as stream:
         if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
             raise ReadFailure("excluded", "excluded", "Input is not a regular file")
@@ -214,7 +214,14 @@ class Delivery:
     @classmethod
     def load(cls, destination: Path):
         destination = Path(destination)
-        bundle = read_bundle(bounded_file(destination / "bundle.json", 2_000_000))
+        inside = destination.resolve()
+
+        def held(path: Path, bound: int) -> bytes:
+            # 281: the input guard follows a link in a folder above the file (a store under a short name); a saved
+            # reading's own files and subfolders (objects/, evidence/ …) must still lie inside it, as before
+            return bounded_file(path, bound, within=inside)
+
+        bundle = read_bundle(held(destination / "bundle.json", 2_000_000))
         # Only content-addressed references in the validated envelope are read.
         object_sizes = {item.sha256: item.byte_size for item in bundle.manifest.objects}
         if (any(size > DEFAULT_LIMITS.input_bytes for size in object_sizes.values())
@@ -222,9 +229,9 @@ class Delivery:
             raise ValueError("Saved delivery exceeds the local artifact loading bounds")
         evidence_sizes = {r.raw_evidence.sha256: r.raw_evidence.byte_size for r in bundle.results if r.raw_evidence}
         text_keys = {e.locator.text_sha256 for r in bundle.results for e in r.elements if e.locator.kind == "text"}
-        objects = {key: bounded_file(destination / "objects" / key, size) for key, size in object_sizes.items()}
-        evidence = {key: bounded_file(destination / "evidence" / key, size) for key, size in evidence_sizes.items()}
-        texts = {key: bounded_file(destination / "texts" / key, 400_000) for key in text_keys}
+        objects = {key: held(destination / "objects" / key, size) for key, size in object_sizes.items()}
+        evidence = {key: held(destination / "evidence" / key, size) for key, size in evidence_sizes.items()}
+        texts = {key: held(destination / "texts" / key, 400_000) for key in text_keys}
         raster_sizes = {}
         for data in evidence.values():
             for raster in json.loads(data).get("rasters", []):
@@ -237,11 +244,11 @@ class Delivery:
                 raster_sizes[key] = size
         if sum(raster_sizes.values()) + sum(object_sizes.values()) > DEFAULT_LIMITS.expanded_bytes:
             raise ValueError("Saved source and raster bytes exceed the delivery bound")
-        rasters = {key: bounded_file(destination / "rasters" / key, size) for key, size in raster_sizes.items()}
+        rasters = {key: held(destination / "rasters" / key, size) for key, size in raster_sizes.items()}
         # 124: only the recognitions a validated attempt names, each within its stated size
         recognition_sizes = {r.attempt.external_recognition.response_sha256: r.attempt.external_recognition.byte_size
                              for r in bundle.results if r.attempt.external_recognition}
-        recognitions = {key: bounded_file(destination / "recognitions" / key, size)
+        recognitions = {key: held(destination / "recognitions" / key, size)
                         for key, size in recognition_sizes.items()}
         delivery = cls(bundle, objects, evidence, texts, rasters=rasters, recognitions=recognitions)
         delivery.verify()

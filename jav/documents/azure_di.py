@@ -243,7 +243,7 @@ def analyze(path: Path, *, model: str, api_version: str, limits: Limits, pages: 
             raise AzureOutcomeUnknown(f"azure_di: the result could not be read (HTTP {exc.code})") from None
         except AzureOutcomeUnknown:
             raise
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, http.client.HTTPException) as exc:  # 281: or a broken or cut answer
             raise AzureOutcomeUnknown(f"azure_di: the result could not be read ({type(exc).__name__})") from None
         status = answer.get("status")
         if status == "succeeded":

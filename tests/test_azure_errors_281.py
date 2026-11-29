@@ -210,7 +210,32 @@ def test_a_start_whose_address_cannot_be_used_is_refused_and_costs_nothing(scan)
     fake = FakeAzure(post=[http.client.InvalidURL("nonnumeric port: 'x'")])  # raised before any connection
     with patch("urllib.request.urlopen", fake):
         pdf, escalated = _escalate(scan)
-    assert not escalated and _cost_rows() == [("failed", "0", 1)]
+    assert not escalated and _cost_rows() == [("failed", "0", 1)] and len(fake.post_requests) == 1  # not repeated
+
+
+def test_an_http_client_error_out_of_azure_is_an_unavailable_recognition(doc, monkeypatch):
+    """281 (the stage gate): the recognition step wraps every error out of the Azure adapter as an unavailable
+    recognition, also one of the HTTP client that is no OSError, so it gets its call-log row and never escapes."""
+    def broken(*args, **kwargs):
+        raise http.client.BadStatusLine("garbled")
+
+    monkeypatch.setattr(azure_di, "analyze", broken)
+    with pytest.raises(ocr.OcrUnavailableError, match="^azure_di: "):
+        ocr.azure_words(doc)
+
+
+@pytest.mark.parametrize("broken", [lambda: http.client.BadStatusLine("garbled"),
+                                    lambda: http.client.IncompleteRead(b'{"status": "runn', 40),
+                                    lambda: http.client.LineTooLong("header line")],
+                         ids=["bad_status_line", "incomplete_read", "line_too_long"])
+def test_a_result_poll_whose_answer_is_broken_is_uncertain_and_not_repeated(scan, broken):  # noqa: F811
+    """281 (the stage gate): the analysis was accepted before the result is polled; an answer the HTTP client cannot
+    read there (not an OSError) is an unknown outcome as well, kept in the call log and never sent again by itself."""
+    fake = FakeAzure([broken()])
+    with patch("urllib.request.urlopen", fake):
+        pdf, escalated = _escalate(scan)
+    assert not escalated and len(fake.post_requests) == 1
+    assert [s for s, *_ in _invocations()] == ["uncertain"]
 
 
 # --- a key a request header cannot carry ------------------------------------------------------------------------------
