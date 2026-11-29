@@ -126,51 +126,22 @@ Since 2026-10-31 the owner allows one second Claude session to write beside the 
 - **Merging and releasing** is the main session's work: the parallel session leaves its branch green (affected tests, `preflight --skip-pytest`) and names it in its plan; the main session merges it into `main` with its own full test run and release.
 - **The autopilot** belongs to the session that switched it on (`autopilot on --plan <plan> --session "$JAV_CLAUDE_SESSION"` in Git Bash, or the first session that stops after the switch). Another session's stops are not blocked, and its session start only names the autopilot.
 
-### 4.2 Controlled parallel implementation (pilot)
+### 4.2 Controlled parallel implementation (rolled back)
 
-A pilot (the owner's decision of 2026-11-28): within one Claude Code session, the lead may hand at most two Python slices of a stage
-to `jav-implementer` helper agents (`.claude/agents/jav-implementer.md`) that build them at the same time. The steps:
-`.claude/skills/jav-parallel-work/SKILL.md`. What holds them to their part:
+A pilot (the owner's decision of 2026-11-28) let the lead hand at most two Python slices of a stage to implementer
+helper agents that built them at the same time, each in a worktree of its own and held by the role guard to its
+slice's files and a command list, with no key file in the worktree and no API key in its environment. The pilot stage
+ran without a rule broken or a merge conflict, but it was not faster than serial work: every slice still waited for
+the lead's reviews, merge and documents. The owner rolled it back on 2026-11-29.
 
-- **A slice is a file list.** Its manifest (`runs/parallel/<stage branch>/slices/<id>.json` of the main checkout)
-  names the Python files it may change (`touches`) and its tests. `agent_guard.py plan-check` refuses a slice that
-  reaches the user interface, a document, the changelog, the hooks, the merge gate or the data guard, and two slices
-  that may run at once but share a file.
-- **The mode is switched on for one stage branch.** `agent_guard.py on` needs the lead's checkout on that branch with
-  nothing uncommitted, a green plan check, a fresh green `doctor`, and no API key in the environment; the state is in
-  `.claude/parallel/state.json` of the lead's checkout (git-ignored). The guard refuses it in the bypassPermissions
-  mode.
-- **An implementer starts for one issued slice, under the ceiling.** The lead issues a slice (`issue`), and only then
-  may an implementer start for it; a third one at once is refused (`max_implementers` of `configs/dev_gate.json`).
-  Claude Code makes its worktree under the main checkout's `.claude/worktrees/` (git-ignored), from the lead's head
-  (`worktree.baseRef: "head"` in the settings file); there are no directory links in it, and it uses the main
-  checkout's interpreter.
-- **Its first command binds it.** The guard ties the helper to the slice, its worktree and its branch, after checking
-  that the worktree holds no key file and starts from the stage branch's head. Before that, nothing is writable.
-- **Writes and commands from a list.** A bound implementer writes only inside its worktree and its `touches`, and
-  runs only the commands of `implementer` in `configs/dev_gate.json`: the slice's own tests and
-  `preflight --skip-pytest` with the main interpreter, plain git without global options or a skipped hook, read-only
-  commands. No package install, full test run, push, paid flag, `cd` or chained commit. What the guard lets through
-  it also approves, so a background implementer never waits on a permission prompt.
-- **The report is checked.** The implementer ends with the fixed report of its definition; the guard compares it with
-  the worktree (the real head, nothing uncommitted, nothing outside `touches`, no key file, its canary write refused)
-  and refuses it with a numbered list, `implementer.report_refusals` times; then the slice comes back `returned`.
-- **The lead merges.** Each slice is reviewed through the gate with scope `slice` and merged into the stage branch;
-  while the mode is on, the gate also refuses a slice whose changes leave its `touches` (§1). `cleanup` removes a
-  merged slice's worktree and branch, never an unmerged one. Only the lead writes the documents, the changelog and the
-  internal documents, and merges the stage into `main`. A slice's documents, changelog lines and config
-  acceptances follow in the lead's own commit right after the slice's merge, before the stage merges into `main`.
-
-**The owner's condition (2026-11-28):** the key file guard stops a mistake, not a determined attempt. So no
-implementer's worktree holds a key file, and no API key is in the environment it inherits (`JAV_START` counts, as
-its start description can name a key file); the guard checks both at `on`, at `issue`, when an implementer starts,
-when it claims its slice and when it reports, and refuses an implementer's write whose text names the key file.
-What remains, said plainly (the owner's decision of the same day): the worktrees lie inside the main checkout, where
-its key file stays, so test code written on purpose to read it could. The limits are the environment without keys,
-the command list, and the look the lead and the three reviewers take at every slice before it merges.
-
-To switch the pilot off for good: `agent_guard.py off`, then remove the implementer's definition and
-`worktree.baseRef`, and this section with the CLAUDE.md §2.7 exception.
+- **Removed:** the implementer's definition (`.claude/agents/jav-implementer.md`), its skill (`jav-parallel-work`)
+  and the `worktree.baseRef: "head"` setting, which made an implementer's worktree start from the lead's head.
+- **Kept, dormant:** the guard's part of the mode (`plan-check`, `on`, `issue`, `claim`, the implementer's write and
+  command lists in `configs/dev_gate.json`, the check of its report, the `implementer-stop` hook) with its tests, and
+  the gate's slice scope. `agent_guard.py on` refuses while the definition is absent, so no implementer starts; the
+  `doctor` asks for `worktree.baseRef` again once the definition is back.
+- **To try it again:** restore the three removed files and settings, and this section's earlier text with the
+  implementers' rules and the owner's condition on keys, from the commit before the rollback (`c7bfa4b4`).
 
 ## 5. When is a new handoff needed?
 

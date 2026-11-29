@@ -33,7 +33,6 @@ Codex does not load the Claude Code skills; when a procedure applies, read its s
 | a release | `.claude/skills/jav-release/SKILL.md` |
 | a paid measurement or call | `.claude/skills/jav-paid-measurement/SKILL.md` |
 | a change under `ui/` | `.claude/skills/jav-ui-proof/SKILL.md` |
-| parallel implementation (Claude Code only) | `.claude/skills/jav-parallel-work/SKILL.md` |
 
 A merge into `main` needs the verdicts that the Claude Code role guard records from its read-only reviewer. Codex
 cannot produce them, so a Codex session leaves that merge to a Claude Code session or to an owner's override.

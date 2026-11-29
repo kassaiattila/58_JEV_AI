@@ -6,6 +6,10 @@ helper may not write into the repository or its worktrees. When a reviewer finis
 verdict, so the author of the code never writes the verdict that lets the code through. `doctor` proves that the
 guard really runs: a hook that is not registered, or a missing interpreter, would otherwise fail silently.
 
+The parallel mode was rolled back after its pilot: the implementer's definition (`.claude/agents/jav-implementer.md`),
+its skill and the `worktree.baseRef` setting are removed. Its part of the guard stays, dormant: `on` refuses while the
+definition is absent, so the lead never starts an implementer (DEVELOPMENT §4.2 says how to restore it).
+
 Subcommands (the hooks are registered in `.claude/settings.json`, through `scripts/hooks/run_hook.sh`):
 
 - `pre-tool-use` (PreToolUse: Edit, Write, NotebookEdit, Bash, PowerShell, Agent, SubagentHandback) decides by the
@@ -71,6 +75,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]  # the checkout the session runs from (the lead's folder)
 CONFIG = ROOT / "configs" / "dev_gate.json"
 SETTINGS = ROOT / ".claude" / "settings.json"
+# the parallel mode's switch of last resort: rolled back after its pilot, it holds only while this file is restored
+IMPLEMENTER_DEFINITION = ROOT / ".claude" / "agents" / "jav-implementer.md"
 STATE = ROOT / ".claude" / "parallel" / "state.json"
 
 WRITE_TOOLS = frozenset({"Edit", "Write", "NotebookEdit", "MultiEdit"})
@@ -340,7 +346,7 @@ def decide(payload: dict, config: dict) -> tuple[bool, str, str]:
     if agent == IMPLEMENTER:
         return decide_implementer(payload, tool, tool_input, config)
     if tool == "Agent" and tool_input.get("subagent_type") == IMPLEMENTER:  # its start is checked only for the lead
-        return False, "only the lead starts a jav-implementer (the jav-parallel-work skill)", IMPLEMENTER
+        return False, "only the lead starts a jav-implementer (DEVELOPMENT §4.2)", IMPLEMENTER
     if tool in WRITE_TOOLS:
         raw = str(tool_input.get("file_path") or tool_input.get("notebook_path") or "")
         target = resolve_target(raw, payload.get("cwd")) if raw else None
@@ -1004,6 +1010,9 @@ def cmd_on(args: list[str]) -> int:
         return 2
     wanted = int(raw_max)
     problems = []
+    if not IMPLEMENTER_DEFINITION.is_file():
+        problems.append(f"the parallel mode is rolled back: {IMPLEMENTER_DEFINITION.name} is absent; restore it, its skill "
+                        "and worktree.baseRef from git first (docs/guides/DEVELOPMENT.md §4.2)")
     if not 1 <= wanted <= cap:
         problems.append(f"--max must be between 1 and {cap} (max_implementers of configs/dev_gate.json)")
     current = _git_in(ROOT, "branch", "--show-current").stdout.strip()
@@ -1103,8 +1112,8 @@ def cmd_issue(args: list[str]) -> int:
         if left and abandon and status == "running":  # logged once the manifest says so
             log_guard({"agent_type": None}, "slice-abandoned", f"the lead took back slice {slice_id} from "
                       f"implementer {left['agent_id']}", slice_id)
-    print(f"slice {slice_id} issued from {stage} at {base[:12]}. The task lines of its jav-implementer (the "
-          "jav-parallel-work skill):")
+    print(f"slice {slice_id} issued from {stage} at {base[:12]}. The task lines of its jav-implementer "
+          "(DEVELOPMENT §4.2):")
     print(f"- slice: {slice_id}")
     print(f"- claim (your first command): {main_python().as_posix()} {GUARD_IN_CHECKOUT} claim {slice_id}")
     if left:
@@ -1175,8 +1184,8 @@ def start_implementer(payload: dict, tool_input: dict, config: dict) -> tuple[bo
         return False, "no green doctor within doctor_valid_hours: run the doctor before an implementer starts", IMPLEMENTER
     ids = set(_TASK_SLICE.findall(str(tool_input.get("prompt") or "")))
     if len(ids) != 1:
-        return False, ("the implementer's task names exactly one slice, on a line of its own: `- slice: <id>` (the "
-                       "jav-parallel-work skill)"), IMPLEMENTER
+        return False, ("the implementer's task names exactly one slice, on a line of its own: `- slice: <id>` "
+                       "(DEVELOPMENT §4.2)"), IMPLEMENTER
     slice_id = ids.pop()
     stage = state["stage_branch"]
     cap = min(int(state.get("max_implementers") or 0), int(config["max_implementers"]))
@@ -1720,8 +1729,12 @@ def doctor_static() -> list[tuple[bool, str]]:
     checks.append((_hook_registered(settings, "SubagentStop", [IMPLEMENTER], "agent_guard.py implementer-stop"),
                    "SubagentStop runs agent_guard.py implementer-stop for jav-implementer"))
     base_ref = (settings.get("worktree") or {}).get("baseRef")
-    checks.append((base_ref == "head", f"worktree.baseRef = {base_ref} (head: an implementer branches from the lead's "
-                                       "head, not from the remote main)"))
+    if IMPLEMENTER_DEFINITION.is_file():
+        checks.append((base_ref == "head", f"worktree.baseRef = {base_ref} (head: an implementer branches from the "
+                                           "lead's head, not from the remote main)"))
+    else:  # rolled back: no implementer starts (`on` refuses), so no worktree is made for one
+        checks.append((True, f"worktree.baseRef = {base_ref}: not needed, the parallel mode is rolled back (no "
+                             f"{IMPLEMENTER_DEFINITION.name})"))
     deny = set(settings.get("permissions", {}).get("deny", []))
     missing = [rule for rule in REQUIRED_DENY if rule not in deny]
     checks.append((not missing, "deny rules present" + (f" (missing: {', '.join(missing)})" if missing else "")))
