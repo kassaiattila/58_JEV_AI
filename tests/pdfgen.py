@@ -16,17 +16,75 @@ def write_text_pdf(path: Path, lines: list[str]) -> Path:
         "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
         f"<< /Length {len(stream.encode('latin-1'))} >>\nstream\n{stream}\nendstream",
     ]
+    return write_objects(path, [body.encode("latin-1") for body in objects])
+
+
+def write_objects(path: Path, objects: list[bytes]) -> Path:
+    """The PDF file of `objects`, numbered from 1 (object 1 is the catalogue), with its cross-reference table and
+    trailer: the one writer of the hand-built test PDFs."""
     out = bytearray(b"%PDF-1.4\n")
     offsets = []
     for i, body in enumerate(objects, start=1):
         offsets.append(len(out))
-        out += f"{i} 0 obj\n{body}\nendobj\n".encode("latin-1")
+        out += f"{i} 0 obj\n".encode() + body + b"\nendobj\n"
     xref = len(out)
     out += f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n".encode()
     out += "".join(f"{o:010d} 00000 n \n" for o in offsets).encode()
     out += f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
     path.write_bytes(bytes(out))
     return path
+
+
+SCAN_DPI = 150  # the scanned page's picture: an A4 page at 150 DPI (1240 x 1754 pixels)
+
+
+def _scan_picture(lines: list[str]) -> tuple[int, int, bytes]:
+    """A grey A4 page picture with `lines` drawn large and black, as a scanner would give a printed page."""
+    from PIL import Image, ImageDraw, ImageFont
+
+    width, height = round(595 * SCAN_DPI / 72), round(842 * SCAN_DPI / 72)
+    picture = Image.new("L", (width, height), 255)
+    draw, font = ImageDraw.Draw(picture), ImageFont.load_default(size=36)
+    for i, line in enumerate(lines):
+        draw.text((120, 160 + 64 * i), line, fill=0, font=font)
+    return width, height, picture.tobytes()
+
+
+def write_mixed_pdf(path: Path, pages: list[tuple[str, list[str]] | tuple[str, list[str], tuple[int, int]]]) -> Path:
+    """282: a PDF whose pages are either text (`("text", lines)`: Helvetica, a text layer of its own) or scans
+    (`("scan", lines)`: a full-page picture of the lines, no text layer), in the given order. The scans' words are known,
+    so a recognition of them can be measured against `lines`. A page is A4 unless a third item gives its size in points
+    (`("text", lines, (2380, 3368))`). ASCII text only; built by hand, like `write_text_pdf`."""
+    import zlib
+
+    n = len(pages)
+    objects: dict[int, bytes] = {
+        1: b"<< /Type /Catalog /Pages 2 0 R >>",
+        2: f"<< /Type /Pages /Kids [{' '.join(f'{4 + 3 * i} 0 R' for i in range(n))}] /Count {n} >>".encode(),
+        3: b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    }
+    for i, spec in enumerate(pages):
+        kind, lines = spec[0], spec[1]
+        width_pt, height_pt = spec[2] if len(spec) > 2 else (595, 842)
+        page, contents, picture = 4 + 3 * i, 5 + 3 * i, 6 + 3 * i
+        if kind == "scan":
+            width, height, pixels = _scan_picture(lines)
+            data = zlib.compress(pixels)
+            objects[picture] = (f"<< /Type /XObject /Subtype /Image /Width {width} /Height {height} /ColorSpace /DeviceGray"
+                                f" /BitsPerComponent 8 /Filter /FlateDecode /Length {len(data)} >>\nstream\n").encode()
+            objects[picture] += data + b"\nendstream"
+            stream = f"q {width_pt} 0 0 {height_pt} 0 0 cm /Scan Do Q".encode()
+            resources = f"/XObject << /Scan {picture} 0 R >>"
+        elif kind == "text":
+            objects[picture] = b"<< >>"  # keeps the numbering regular
+            stream = (f"BT /F1 11 Tf 14 TL 50 {height_pt - 42} Td " + " ".join(f"({_escape(ln)}) Tj T*" for ln in lines) + " ET").encode("latin-1")
+            resources = "/Font << /F1 3 0 R >>"
+        else:
+            raise ValueError(f"a page is text or scan, not {kind!r}")
+        objects[page] = (f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {width_pt} {height_pt}] /Resources << {resources} >>"
+                         f" /Contents {contents} 0 R >>").encode()
+        objects[contents] = f"<< /Length {len(stream)} >>\nstream\n".encode() + stream + b"\nendstream"
+    return write_objects(path, [objects[number] for number in range(1, len(objects) + 1)])
 
 
 INVOICE_LINES = [

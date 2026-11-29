@@ -90,4 +90,5 @@ def test_the_call_sites_time_through_the_helper() -> None:
             continue
         if n := len(re.findall(r"perf_counter\(", path.read_text(encoding="utf-8"))):
             read[rel] = n
-    assert read == {"jav/documents/ocr.py": 2}  # a page reading's own two-decimal figure in its result
+    # a page reading's own two-decimal figure in its result: it starts with `observability.start()`, its end is here
+    assert read == {"jav/documents/ocr.py": 1}
