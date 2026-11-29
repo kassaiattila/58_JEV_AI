@@ -77,21 +77,20 @@ def _page_words(page: dict, words: list[dict], size: tuple[float, float], limits
 def map_pages(evidence: dict, sizes: list[tuple[float, float]], wanted: list[int],
               limits: ReadLimits) -> tuple[dict[int, list[dict]], dict[int, str]]:
     """The words of every wanted page the recognition fits, and the reason for every other wanted page."""
-    from jav.documents.ocr import azure_evidence_words
+    from jav.documents.ocr import azure_page_words
 
     pages = evidence["pages"]
     numbers = [page.get("page_number") if isinstance(page, dict) else None for page in pages]
     if (any(type(n) is not int or not 1 <= n <= len(sizes) for n in numbers) or len(set(numbers)) != len(numbers)):
         return {}, dict.fromkeys(wanted, "the recognition's pages do not match the document's pages")
-    words, _confidences, _meta = azure_evidence_words(evidence)
     accepted, rejected = {}, {}
     for number in wanted:
         if number not in numbers:
             rejected[number] = "the recognition does not cover this page"
             continue
         index = numbers.index(number)
-        try:
-            accepted[number] = _page_words(pages[index], words[index], sizes[number - 1], limits)
+        try:  # 281: a broken word refuses its own page only
+            accepted[number] = _page_words(pages[index], azure_page_words(pages[index]), sizes[number - 1], limits)
         except ValueError as exc:
             rejected[number] = str(exc)
     return accepted, rejected

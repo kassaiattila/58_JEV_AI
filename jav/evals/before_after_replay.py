@@ -188,16 +188,32 @@ def sample(c: sqlite3.Connection, size: int = SAMPLE_SIZE, *, answered: set[tupl
 
 # --- offline ------------------------------------------------------------------------------------------------------
 
+def _refused(exc: BaseException) -> bool:
+    """Whether a connection refused (`ConnectionRefusedError`) is in the error's chain, as httpx2 wraps it twice."""
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen:
+        if isinstance(current, ConnectionRefusedError):
+            return True
+        seen.add(id(current))
+        current = current.__cause__ or current.__context__
+    return False
+
+
 def _network_closed() -> None:
     """Refuses to replay unless a request through both HTTP libraries the providers use fails before it leaves (the
-    JEV and OpenAI clients use `httpx2`, the Azure and exchange rate requests `urllib`)."""
+    JEV and OpenAI clients use `httpx2`, the Azure and exchange rate requests `urllib`). Only a connection refused at
+    the closed port counts (281): any other failure (a reset or a timeout while the answer was read, a name that could
+    not be looked up) may follow a request that did leave."""
     import httpx2
 
     try:
         with httpx2.Client(timeout=5) as client:
             client.get(_NETWORK_PROBE)
-    except httpx2.HTTPError:
-        pass
+    except httpx2.HTTPError as exc:
+        if not (isinstance(exc, httpx2.ConnectError) and _refused(exc)):
+            raise SnapshotError(f"the network check for httpx2 failed otherwise than at the closed port "
+                                f"({type(exc).__name__}): the replay does not start") from exc
     else:
         raise SnapshotError("the network is open for httpx2: the replay could reach a provider")
     from jav.documents import azure_di
@@ -208,8 +224,15 @@ def _network_closed() -> None:
             open_(urllib.request.Request(_NETWORK_PROBE), timeout=5)  # a fixed https address
         except urllib.error.HTTPError as exc:  # an answer: the request left
             raise SnapshotError(f"the network is open for {name}: the replay could reach a provider") from exc
-        except OSError:  # URLError is one: the connection to the closed port was refused
-            pass
+        except urllib.error.URLError as exc:
+            # 281: only a connection the closed port refused proves the request never left; any other failure (a reset
+            # or a timeout while the answer was read, a name that could not be looked up) may follow a request that did
+            if not isinstance(exc.reason, ConnectionRefusedError):
+                raise SnapshotError(f"the network check for {name} failed otherwise than at the closed port "
+                                    f"({type(exc.reason).__name__}): the replay does not start") from exc
+        except OSError as exc:
+            raise SnapshotError(f"the network check for {name} failed otherwise than at the closed port "
+                                f"({type(exc).__name__}): the replay does not start") from exc
         else:
             raise SnapshotError(f"the network is open for {name}: the replay could reach a provider")
 

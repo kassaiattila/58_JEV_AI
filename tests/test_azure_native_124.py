@@ -171,6 +171,31 @@ def test_a_partly_covering_recognition_leaves_the_other_pages_unread(tmp_path, n
     assert ref.reading.status == "partial" and ref.reading.results[0].recognition.pages == (1,)
 
 
+def test_a_word_that_is_no_finite_number_refuses_only_its_own_page(tmp_path, no_local_ocr):
+    """281: a position that overflows once scaled used to refuse the whole recognition; only its page is refused now."""
+    broken = azure_page(2, ("Broken", 0.3, 0.4, 0.9))
+    broken["words"][0]["polygon"][0] = 1e307
+    ref, delivery, _sha, _digest = read_scan(tmp_path, azure_recognition(SCAN_TEXT, broken), pages=2)
+    result = delivery.bundle.results[0]
+    assert [e.text for e in result.elements if e.text] == ["Declaration 2026"]
+    assert _needs_ocr(result) == ["Azure recognition was not taken over for page 2: a recognised word's position or "
+                                  "confidence is no finite number"]
+    assert ref.reading.status == "partial" and ref.reading.results[0].recognition.pages == (1,)
+
+
+def test_a_broken_page_that_is_not_wanted_does_not_refuse_the_wanted_one():
+    """281: only the wanted pages (those still to read) are converted; a broken word on another page used to refuse the
+    whole recognition."""
+    from jav.documents.readers.external_recognition import map_pages
+    from jav.documents.readers.limits import DEFAULT_LIMITS
+
+    broken = azure_page(2, ("Broken", 0.3, 0.4, 0.9))
+    broken["words"][0]["polygon"][0] = 1e307
+    size = (288.0, 96.0)  # 4 x 1.3333 inches, as `scan_pdf` makes every page
+    accepted, rejected = map_pages(azure_recognition(SCAN_TEXT, broken), [size, size], [1], DEFAULT_LIMITS)
+    assert [w["text"] for w in accepted[1]] == ["Declaration", "2026"] and rejected == {}
+
+
 @pytest.mark.parametrize("recognition,reason", [
     (azure_recognition(SCAN_TEXT, azure_page(2, ("Extra", 0.3, 0.4, 0.9))),
      "the recognition's pages do not match the document's pages"),

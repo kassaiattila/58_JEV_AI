@@ -57,9 +57,8 @@ BACKOFF_S = 30.0
 
 
 def error_text(exc: BaseException, *, limit: int | None = None) -> str:
-    """The stored form of an item or job error: type and message, with secrets masked (075, S04)."""
-    text = applog.redact(f"{type(exc).__name__}: {exc}")
-    return text if limit is None else text[:limit]
+    """The stored form of an item or job error: type and message, with secrets masked (075, S04; `applog.error_line`)."""
+    return applog.error_line(exc, limit=limit)
 
 
 class SourceChanged(RuntimeError):

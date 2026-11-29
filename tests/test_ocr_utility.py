@@ -339,12 +339,14 @@ def test_azure_evidence_words_convert_inches_to_points_and_percent_confidence():
         {"content": "határidő:", "polygon": [1.25, 1.0, 2.0, 1.0, 2.0, 1.15, 1.25, 1.15], "confidence": 0.98},
         {"content": "", "polygon": [2.1, 1.0, 2.2, 1.0, 2.2, 1.1, 2.1, 1.1], "confidence": 0.5},
         {"content": "2025.10.01", "polygon": [2.3, 1.01, 3.1, 1.01, 3.1, 1.15, 2.3, 1.15], "confidence": 0.97},
+        {"content": "HUF", "polygon": [3.2, 1.01, 3.5, 1.01, 3.5, 1.15, 3.2, 1.15], "confidence": None},  # 281: none given
     ]}]}
     pages, confs, meta = ocr.azure_evidence_words(evidence)
-    assert [w["text"] for w in pages[0]] == ["Fizetési", "határidő:", "2025.10.01"] and confs == [99.0, 98.0, 97.0]
+    assert [w["text"] for w in pages[0]] == ["Fizetési", "határidő:", "2025.10.01", "HUF"] and confs == [99.0, 98.0, 97.0]
+    assert pages[0][3]["conf"] == -1.0  # kept on the page, left out of the confidences
     assert pages[0][0]["x0"] == pytest.approx(36.0) and pages[0][0]["top"] == pytest.approx(72.0) and meta["model_id"] == "prebuilt-read"
     layout = pdfmod.build_layout(pages, y_tol=ocr.line_tolerance(pages))
-    assert len(layout) == 1 and layout[0].text.startswith("Fizetési határidő:") and layout[0].text.endswith("2025.10.01")  # one line, gap = cell boundary
+    assert len(layout) == 1 and layout[0].text.startswith("Fizetési határidő:") and layout[0].text.endswith("2025.10.01 HUF")  # one line, gap = cell boundary
 
 
 def test_engine_selection_never_auto_picks_azure(monkeypatch):

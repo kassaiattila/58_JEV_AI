@@ -23,10 +23,11 @@ Subcommands (the hooks are registered in `.claude/settings.json`, through `scrip
   code 2 and is logged to `runs/parallel/guard.log` of the main checkout (best effort: a log that cannot be written
   does not undo a refusal). An input that is not a JSON object, and a failure of the guard, are refused for a helper
   agent and for the lead's start of a `jav-implementer`, and warned about for the lead's other calls. A helper's
-  hand-back is never refused for a failure of the guard: a reviewer's or an implementer's report goes on with a
-  warning, another helper's report is not checked at all, so a helper that has finished is never trapped. A warning ends
-  the process with code 3 (`WARNING_EXIT`), which `run_hook.sh` turns into 1, so the launcher tells it from Python's
-  own exit 1 (a guard that failed before it could decide, a syntax error say), which it refuses for a helper.
+  hand-back is never refused for a failure of the guard or an input it cannot read: a reviewer's or an implementer's
+  report goes on with a warning, another helper's report is not checked at all, so a helper that has finished is never
+  trapped. A warning ends the process with code 3 (`WARNING_EXIT`), which `run_hook.sh` turns into 1, so the launcher
+  tells it from Python's own exit 1 (a guard that failed before it could decide, a syntax error say), which it refuses
+  for a helper, except a helper's hand-back, which goes on.
 - The implementer's final report (SubagentHandback, and `implementer-stop` on SubagentStop for a plain final message)
   must follow plan R's contract C3 and match its worktree: the real head, nothing uncommitted, no change outside the
   slice's `touches`, no key file, the canary write refused. Otherwise the report is refused with a numbered list,
@@ -1901,13 +1902,24 @@ def _names_implementer_start(raw: str) -> bool:
     return at >= 0 and IMPLEMENTER in raw[at:]
 
 
+def _names_handback(raw: str) -> bool:
+    """run_hook.sh's rule for an input it cannot hand to the guard, on the text: exactly one `"tool_name"` key, and
+    it names the hand-back. Quotes inside a string value are escaped, so only a key matches, and a second one (a nested
+    key) leaves the input to the refusals."""
+    return raw.count('"tool_name"') == 1 and any(f'"tool_name":{gap}"{HANDBACK}"' in raw for gap in ("", " "))
+
+
 def _unreadable(raw: str, command: str) -> int:
     """An input the guard cannot read: refused (exit 2) when it comes from a helper agent (it names an `agent_type`),
     as run_hook.sh refuses one without an interpreter; for the lead a visible warning (exit 1), so a broken input
-    never locks the lead out of repairing the installation."""
+    never locks the lead out of repairing the installation. A helper's hand-back goes on with a warning, as the
+    launcher lets it (281: a helper that has finished is never trapped)."""
     helper = '"agent_type"' in raw
     log_guard({"agent_type": "unknown" if helper else None}, "unreadable-input",
               f"{command}: the hook input is not a JSON object", raw[:200])
+    if command == "pre-tool-use" and _names_handback(raw):
+        print("[agent-guard] a helper's report could not be read; it goes on unchecked", file=sys.stderr)
+        return 1
     if command == "pre-tool-use" and (helper or _names_implementer_start(raw)):
         print("[agent-guard] refused: the hook input could not be read; report this to the lead", file=sys.stderr)
         return 2
@@ -1975,7 +1987,8 @@ def main(argv: list[str] | None = None) -> int:
 
 def process_exit(command: str, code: int) -> int:
     """The process's exit code: a warning of the pre-tool-use hook (1) leaves as `WARNING_EXIT`, so the launcher
-    (run_hook.sh) tells it from Python's own exit 1 for an uncaught error, which it refuses for a helper."""
+    (run_hook.sh) tells it from Python's own exit 1 for an uncaught error, which it refuses for a helper, except a
+    helper's hand-back, which goes on."""
     return WARNING_EXIT if command == "pre-tool-use" and code == 1 else code
 
 

@@ -54,6 +54,14 @@ def redact(text: str) -> str:
     return pattern.sub(MASK, text) if pattern is not None and text else text
 
 
+def error_line(exc: BaseException, *, limit: int | None = None) -> str:
+    """An error's class and message on one line, for a stored error or a message: masked first (`redact`), then cut to
+    `limit` characters, so that the cut never leaves part of a secret unmasked (281: one helper for the worker and the
+    Azure client)."""
+    text = redact(f"{type(exc).__name__}: {exc}")
+    return text if limit is None else text[:limit]
+
+
 class SecretFilter(logging.Filter):
     """Masks secrets in the formatted message and in the cached exception and stack text of a record. The record is
     changed in place, so every handler after this one sees the masked form."""

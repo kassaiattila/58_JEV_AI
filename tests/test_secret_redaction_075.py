@@ -96,3 +96,17 @@ def test_worker_error_text_is_masked(fake_secret):
     text = error_text(RuntimeError(f"connect failed: Bearer {fake_secret}"))
     assert text == "RuntimeError: connect failed: Bearer ***"
     assert len(error_text(RuntimeError("x" * 1000), limit=300)) == 300
+
+
+def test_one_error_line_masks_before_it_cuts(fake_secret):
+    """281: the worker's stored error and the Azure client's cause share `applog.error_line`. A secret that straddles
+    the cut is masked first, so no part of it is left in the cut text."""
+    from jav.documents import azure_di
+
+    prefix = "x" * 30
+    exc = RuntimeError(prefix + fake_secret)
+    cut = len("RuntimeError: ") + len(prefix) + 5  # the cut falls inside the secret
+    assert applog.error_line(exc, limit=cut) == ("RuntimeError: " + prefix + "***")[:cut]
+    assert fake_secret[:5] not in applog.error_line(exc, limit=cut)
+    assert applog.error_line(exc) == "RuntimeError: " + prefix + "***"
+    assert azure_di._cause(exc) == applog.error_line(exc, limit=azure_di._CAUSE_CHARS)

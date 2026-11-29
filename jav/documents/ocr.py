@@ -401,28 +401,31 @@ def load_recognition(sha: str) -> dict[str, Any]:
     return evidence
 
 
+def azure_page_words(page: dict[str, Any]) -> list[dict[str, Any]]:
+    """The words of one page of an Azure recognition, in points (281: one page at a time, so that the native reader can
+    refuse only the page whose answer is broken). Raises `ValueError` for a position or a confidence that is no finite
+    number."""
+    scale = 72.0 if page.get("unit") == "inch" else 1.0
+    words: list[dict[str, Any]] = []
+    for w in page["words"]:
+        poly = w.get("polygon") or []
+        text = pdfmod.normalize_dashes((w.get("content") or "").strip())  # 066 Á33
+        if len(poly) < 8 or not text:
+            continue
+        xs, ys = poly[0::2], poly[1::2]
+        conf = float(w["confidence"]) * 100 if w.get("confidence") is not None else -1.0
+        word = {"text": text, "x0": min(xs) * scale, "x1": max(xs) * scale, "top": min(ys) * scale,
+                "bottom": max(ys) * scale, "conf": conf}
+        # 281: a "NaN" text, or a value that overflows when scaled, would only fail when the answer is saved
+        if not all(math.isfinite(word[k]) for k in ("x0", "x1", "top", "bottom", "conf")):
+            raise ValueError("a recognised word's position or confidence is no finite number")
+        words.append(word)
+    return words
+
+
 def azure_evidence_words(evidence: dict[str, Any]) -> tuple[list[list[dict[str, Any]]], list[float], dict[str, Any]]:
-    pages: list[list[dict[str, Any]]] = []
-    confs: list[float] = []
-    for page in evidence["pages"]:
-        scale = 72.0 if page.get("unit") == "inch" else 1.0
-        words: list[dict[str, Any]] = []
-        for w in page["words"]:
-            poly = w.get("polygon") or []
-            text = pdfmod.normalize_dashes((w.get("content") or "").strip())  # 066 Á33
-            if len(poly) < 8 or not text:
-                continue
-            xs, ys = poly[0::2], poly[1::2]
-            conf = float(w["confidence"]) * 100 if w.get("confidence") is not None else -1.0
-            word = {"text": text, "x0": min(xs) * scale, "x1": max(xs) * scale, "top": min(ys) * scale,
-                    "bottom": max(ys) * scale, "conf": conf}
-            # 281: a "NaN" text, or a value that overflows when scaled, would only fail when the answer is saved
-            if not all(math.isfinite(word[k]) for k in ("x0", "x1", "top", "bottom", "conf")):
-                raise ValueError("a recognised word's position or confidence is no finite number")
-            words.append(word)
-            if conf >= 0:
-                confs.append(conf)
-        pages.append(words)
+    pages = [azure_page_words(page) for page in evidence["pages"]]
+    confs = [w["conf"] for words in pages for w in words if w["conf"] >= 0]
     meta = {"model_id": evidence.get("model_id"), "api_version": evidence.get("api_version"),
             "recognition_sha256": recognition_digest(evidence)}
     return pages, confs, meta
