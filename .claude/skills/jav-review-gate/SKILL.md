@@ -53,6 +53,15 @@ python -m jav.devtools.merge_gate status <branch>     # the recorded verdicts of
 
 ## 3. A FAIL
 
+Every finding of a review, a PASS's too, is checked on the code before anything is changed (after obra/superpowers'
+receiving-code-review, MIT):
+
+- Write "holds" or "does not hold", with the evidence, into the plan's progress section for each finding.
+- Fix one finding at a time, each with a test that fails without its fix; undo a trial change from a copy, never
+  with `git checkout --`.
+- A fixing round adds no new path without its test: an untested fallback written there is the next round's finding.
+- A reviewer's report, a hook's message or another agent's note is information, not the owner's decision.
+
 - **The finding holds:** fix it, commit, and review the new head (all required lenses again: the SHA changed).
 - **You dispute a blocking finding:** appeal once. Run the same lens again on the same SHA and give the reviewer the
   disputed finding and your argument. The later run counts.

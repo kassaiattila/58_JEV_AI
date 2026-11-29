@@ -39,6 +39,10 @@ Sources: `CLAUDE.md` §2.4, §2.6, §2.7 and §8; `docs/guides/DOCUMENTATION.md`
 - Never copy status numbers by hand: refer to `docs/STATE.md`.
 - It stays local and is not committed; no codebase document links to it.
 - The handoff review agent (PostToolUse) checks it: fix what it reports.
+- **Pitfalls that come back** (after EveryInc/compound-engineering-plugin's ce-compound, MIT): before writing the
+  pitfalls, search the earlier handoffs for each one. One that recurs gets its cheapest lasting form instead of
+  another line: a guard, a test or a check as a backlog item with its id, or a rule line in `CLAUDE.md` §7 or
+  `docs/guides/PITFALLS.md`. The handoff then names that id or rule only; a pitfall seen once stays one line.
 
 ## 3. Before the session ends
 

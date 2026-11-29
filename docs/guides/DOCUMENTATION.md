@@ -32,6 +32,15 @@ Since 2026-09-30 (the owner's decision) **everything that reaches GitHub is writ
 
    Release history goes into the changelog, in general terms. The link test (`tests/test_doc_links.py`) and the public-text test (`tests/test_public_docs_076.py`) enforce this; `CLAUDE.md` is outside the public-text test because it has to name the internal documents it tells the model to read. The single list of internal paths is `jav/core/doc_scope.py`; `.gitignore` matches it (`tests/test_doc_scope_070.py`), and the daily backup reads it too.
 
+8. **Writing a project skill** (`.claude/skills/<name>/SKILL.md`, and the agents' instruction files; after
+   mattpocock/skills' writing-for-agents, MIT):
+   - the description names one trigger for each case the skill covers, so the model loads it at the right moment;
+   - a pointer says what the material is and when to open it;
+   - every rule lives in one place: the skill names its steps and points back to the rule's source, never copies it;
+   - a prohibition stands only for a hard limit, together with the goal it serves;
+   - a change is tested by running it, not by arguing: the rule test asks a fresh model the same questions, with the
+     answer key kept in a separate file it does not see.
+
 ## 2. Document types
 
 | Document | Group | Location | Purpose | Does NOT contain | Updated when |
