@@ -75,6 +75,47 @@ def test_last_component_that_resolves_elsewhere_is_still_refused(tmp_path, link,
     assert refused.value.code == "excluded"
 
 
+@pytest.mark.parametrize("reached", ["directly", pytest.param("through a junction", marks=windows)])
+def test_parent_step_before_the_last_component_is_refused(tmp_path, link, reached):  # noqa: F811
+    """281 (the R1 gate): resolving only the parent folder would read `incoming/nested/../source.txt` as
+    `incoming/source.txt`; the guard refused every parent step before R1 and still does."""
+    folder = _folder(tmp_path, "incoming")
+    (folder / "nested").mkdir()
+    with pytest.raises(ReadFailure, match=REDIRECTED) as refused:
+        bounded_file(_reached(folder, reached, link) / "nested" / ".." / "source.txt", len(DATA))
+    assert refused.value.code == "excluded"
+
+
+@windows
+def test_walked_subfolder_swapped_for_a_link_before_its_file_is_read_is_refused(tmp_path, monkeypatch):
+    """281 (the R1 gate): the walk refuses a linked subfolder when it lists the files, but they are read later; a
+    subfolder swapped for a junction in between must not lead the read outside the selected folder."""
+    import _winapi
+
+    from jav.documents.readers import pipeline
+
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "inner.txt").write_bytes(b"Synthetic bytes outside the selection")
+    folder = _folder(tmp_path, "incoming")
+    (folder / "sub").mkdir()
+    (folder / "sub" / "inner.txt").write_bytes(b"Synthetic bytes inside the selection")
+    listed, swapped = pipeline.implementation_version, []
+
+    def swap_after_the_walk():  # read_files asks for the version after the walk and before the first read
+        if not swapped:
+            os.rename(folder / "sub", folder / "sub moved away")
+            _winapi.CreateJunction(str(outside), str(folder / "sub"))
+            swapped.append(True)
+        return listed()
+
+    monkeypatch.setattr(pipeline, "implementation_version", swap_after_the_walk)
+    delivery = read_files([folder])
+    acquired = {o.original_name: o.acquisition for o in delivery.bundle.manifest.occurrences}
+    assert swapped and acquired == {"source.txt": "received", "inner.txt": "excluded"}
+    assert b"Synthetic bytes outside the selection" not in delivery.objects.values()
+
+
 @windows
 def test_folder_swapped_while_the_file_is_opened_is_still_refused(tmp_path, link, monkeypatch):  # noqa: F811
     import _winapi

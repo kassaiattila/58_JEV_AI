@@ -59,16 +59,24 @@ def _place(path: Path) -> Path:
 
 
 def _redirected(path: Path, place: Path) -> bool:
-    """A link (symbolic or junction) at `path` itself, or a `path` that resolves elsewhere than `place`."""
-    return path.is_symlink() or path.is_junction() or path.resolve() != place
+    """A link (symbolic or junction) at `path` itself, a parent step anywhere in it (281: resolving the parent folder
+    would otherwise take `a/b/../c` as `a/c`), or a `path` that resolves elsewhere than `place`."""
+    return (".." in path.absolute().parts or path.is_symlink() or path.is_junction()
+            or path.resolve() != place)
 
 
-def bounded_file(path: Path, bound: int) -> bytes:
-    """Verify the opened Windows handle as well as the proposed path, both against the file's place (`_place`)."""
+def bounded_file(path: Path, bound: int, *, within: Path | None = None) -> bytes:
+    """Verify the opened Windows handle as well as the proposed path, both against the file's place (`_place`).
+
+    281: `within` is the resolved folder a walk selected the file in. The walk refused every linked subfolder when it
+    listed the file, but the file is read later, and its place follows the ancestor folders as they are then: a
+    subfolder swapped for a link in between must not lead the read outside the selection."""
     absolute = path.absolute()
     place = _place(absolute)
     if _redirected(absolute, place):
         raise ReadFailure("excluded", "excluded", "Symbolic links and redirected input paths are excluded")
+    if within is not None and not place.is_relative_to(within):
+        raise ReadFailure("excluded", "excluded", "Input left the folder it was selected in")
     with absolute.open("rb") as stream:
         if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
             raise ReadFailure("excluded", "excluded", "Input is not a regular file")
@@ -247,15 +255,19 @@ def read_files(paths: list[Path], *, limits: ReadLimits = DEFAULT_LIMITS, ocr: b
     if recognition is not None and ocr:
         raise ValueError("A taken-over recognition excludes local OCR")
     inputs = []
+    selected_in: dict[Path, Path] = {}  # 281: a walked file -> the resolved folder it was selected in
     for selected in map(Path, paths):
         if selected.is_dir() and not selected.is_symlink():
+            root = selected.resolve()
             for parent, directories, files in os.walk(selected, followlinks=False):
                 for name in sorted(directories):
                     path = Path(parent, name)
                     if _redirected(path, _place(path)):
                         inputs.append(path)
                         directories.remove(name)
-                inputs.extend(Path(parent, name) for name in sorted(files))
+                for name in sorted(files):
+                    inputs.append(Path(parent, name))
+                    selected_in[inputs[-1]] = root
                 limited(len(inputs) > 500, "Folder inventory exceeds the 500-file experiment limit")
         else:
             inputs.append(selected)
@@ -387,7 +399,7 @@ def read_files(paths: list[Path], *, limits: ReadLimits = DEFAULT_LIMITS, ocr: b
 
     for path in inputs:
         try:
-            data = bounded_file(path, limits.input_bytes)
+            data = bounded_file(path, limits.input_bytes, within=selected_in.get(path))
         except (OSError, ReadFailure) as exc:
             failure = exc if isinstance(exc, ReadFailure) else ReadFailure("corrupt", "download_missing", "Input could not be acquired")
             append(path.name, b"", missing=failure)
