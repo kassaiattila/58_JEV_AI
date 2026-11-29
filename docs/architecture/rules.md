@@ -33,8 +33,8 @@ its rule: a pure function whose value for the stored inputs is the stored outcom
 `decision_trace` in the transaction that records its result (`trace.record_in`): the point, its subject (kind and id),
 the run and the case, the inputs the rule read and their fingerprint, the outcome, the rule files and keys it used with
 each file's version and content fingerprint, and the process's calculation snapshot. When the row cannot be written,
-the decision is not written either. `trace.replay(row)` runs the rule again on a row's inputs (the basis of the planned
-preview of a changed rule). A person's decision has its own journal (`jav.core.decisions`), whose state the pages
+the decision is not written either. `trace.replay(row)` runs the rule again on a row's inputs (the basis of the rule
+preview, below). A person's decision has its own journal (`jav.core.decisions`), whose state the pages
 send back against stale edits, so the machine's trace is a table of its own. The modules that register points on import
 are listed in `registrations.DECISION_POINT_MODULES`, so the registry is complete in every process. Points so far:
 `workflow.budget_gate` (a workflow step's estimate per provider against its approved budget, `workflows.budget_gate`;

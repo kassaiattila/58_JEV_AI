@@ -107,7 +107,8 @@ In a report this is followed by an evidence line (raw run, receipt, commit) and 
    backlog item with its id, for the next stage branch, and never goes straight onto `main`. At a close before the
    merge (an owner stop, the session's end), a lasting form committed after the reviews needs every required review
    again; at an owner stop it goes into the plan's progress section instead, for after the answer. The handoff names
-   only that rule or id; a pitfall seen once stays one line.
+   only that rule or id, and the handoff review hook (`.claude/settings.json`) refuses a pitfall the previous handoff
+   has too without one; a pitfall seen once stays one line.
 7. `python -m jav.cli preflight` is green → commit (codebase files only): on the current stage branch before its merge;
    after the merge on the next stage branch, through the review gate (a backlog item until that branch exists); never
    straight onto `main`, and never onto a branch already merged, where it would silently stay out of `main` → handoff with the commit hash (the handoff stays local and is not committed).
