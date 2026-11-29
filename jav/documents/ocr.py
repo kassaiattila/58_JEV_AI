@@ -746,7 +746,8 @@ def ocr_pages(path: str | Path, pages: list[int], *, page_count: int, use_cache:
     (checked before anything else). At most `max_pages` (by default the configured one; the lowest numbers) are
     recognised, the rest are `over_cap`; a page over the pixel limit is `too_large`; both are logged, and when no page could be rendered the
     result is `PageTooLarge`, as for a whole document. The cache entry is the document's key with the recognised page
-    list, written only for a whole result: a refused page depends on the input limits, which are not part of the key."""
+    list (`_page_list_key`), written only for a whole result: a refused page depends on the input limits, which are not
+    part of the key. A cache that cannot be written is logged and the result returned."""
     path = Path(path)
     wanted = sorted(dict.fromkeys(int(p) for p in pages))
     if not wanted:
@@ -758,8 +759,7 @@ def ocr_pages(path: str | Path, pages: list[int], *, page_count: int, use_cache:
     if over_cap:
         log.warning("%s: pages %s are past the %d pages recognised (configs/ocr.json max_pages)", path.name, over_cap, cap)
     eng = engine("native")  # NoOcrEngine when the local engine is missing; never the paid one
-    CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    key = cache_key(path, eng) + f"_p{'-'.join(map(str, taken))}" + (f"_psm{psm}" if psm is not None else "")
+    key = cache_key(path, eng) + _page_list_key(taken) + (f"_psm{psm}" if psm is not None else "")
     cache_file = CACHE_DIR / f"{key}.json"
     cached = _cached_pages(jsonfile.read_tolerant(cache_file), taken, cache_file) if use_cache else None
     if cached is not None:
@@ -781,8 +781,26 @@ def ocr_pages(path: str | Path, pages: list[int], *, page_count: int, use_cache:
     if use_cache and not rendered.too_large:
         entry = {"pages": {str(n): w for n, w in result.pages.items()}, "too_large": [], "signals": result.signals,
                  "engine": eng, "engine_version": result.engine_version}
-        jsonfile.write_atomic(cache_file, entry)  # 265 (AI-04): whole or not at all
+        try:
+            CACHE_DIR.mkdir(parents=True, exist_ok=True)
+            jsonfile.write_atomic(cache_file, entry)  # 265 (AI-04): whole or not at all
+        except OSError as exc:  # the recognition stands; it is only not kept for the next reading
+            log.warning("the recognition of pages %s of %s was not cached: %s", taken, path.name, exc)
     return result
+
+
+# 282: a page list longer than this many characters is named by a digest in its cache entry's file name, so an
+# every-page reading of a long scanned document stays within Windows' name length (255 characters)
+READABLE_PAGE_LIST = 40
+
+
+def _page_list_key(taken: list[int]) -> str:
+    """282: a page list's part of its cache entry's name: the page numbers while short, else the first and last page,
+    the count and a digest of the list (`_cached_pages` checks an entry's pages against the list anyway)."""
+    plain = "-".join(map(str, taken))
+    if len(plain) <= READABLE_PAGE_LIST:
+        return f"_p{plain}"
+    return f"_p{taken[0]}-{taken[-1]}x{len(taken)}-{hashlib.sha256(plain.encode('ascii')).hexdigest()[:16]}"
 
 
 def read_scanned_pages(pdf: PdfText, path: str | Path, *, use_cache: bool = True, max_pages: int | None = None

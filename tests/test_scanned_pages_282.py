@@ -9,6 +9,7 @@ model call, no paid call.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
@@ -489,7 +490,7 @@ def _raises(error: BaseException):
 
 @pytest.mark.parametrize("failure, cause", [("no engine", "NoOcrEngine"), ("engine failed", "OcrEngineFailed"),
                                             ("unreadable", "PdfReaderError"), ("fewer pages", "PagesOutsideDocument"),
-                                            ("cache write", "OSError"), ("version timeout", "TimeoutExpired")])
+                                            ("version timeout", "TimeoutExpired")])
 def test_a_recognition_that_cannot_run_leaves_the_document_as_read_and_names_why(tmp_path, monkeypatch, local_engine,
                                                                                  caplog, failure, cause):
     from jav.documents import isolated_pdf
@@ -506,12 +507,38 @@ def test_a_recognition_that_cannot_run_leaves_the_document_as_read_and_names_why
         monkeypatch.setattr(isolated_pdf, "run", _raises(isolated_pdf.PdfReaderError("PdfiumError: Failed to load")))
     elif failure == "fewer pages":  # the renderer counts fewer pages than the text layer's reader
         monkeypatch.setattr(isolated_pdf, "run", lambda *a, **k: {"outside": [2], "page_count": 1})
-    elif failure == "cache write":
-        monkeypatch.setattr(ocr.jsonfile, "write_atomic", _raises(OSError("the disk is full")))
     else:
         monkeypatch.setattr(ocr, "engine_version", _raises(subprocess.TimeoutExpired(cmd="tesseract", timeout=30)))
     assert ocr.read_scanned_pages(read, mixed) == replace(read, page_recognition_failed=cause)
     assert f"the scanned pages [2] of mixed.pdf were not recognised: {cause}" in caplog.text
+
+
+@pytest.mark.parametrize("failure", ["write", "folder"])
+def test_a_cache_that_cannot_be_kept_keeps_the_recognition(tmp_path, monkeypatch, local_engine, caplog, failure):
+    local_engine.lines = SCANNED
+    mixed = _mixed(tmp_path)
+    if failure == "write":
+        monkeypatch.setattr(ocr.jsonfile, "write_atomic", _raises(OSError("the disk is full")))
+    else:  # the cache folder cannot be made: a file stands where it would be
+        (tmp_path / "blocked").write_text("x", encoding="utf-8")
+        monkeypatch.setattr(ocr, "CACHE_DIR", tmp_path / "blocked" / "cache")
+    merged = ocr.read_scanned_pages(_read(mixed), mixed)
+    assert merged.recognised_pages == [2] and merged.page_recognition_failed is None and "cabling" in merged.text
+    assert "the recognition of pages [2] of mixed.pdf was not cached" in caplog.text
+    assert _cache_files(tmp_path) == []  # nothing kept (the blocked folder never existed)
+
+
+def test_a_long_page_list_is_named_by_a_digest_within_windows_limits(tmp_path, monkeypatch, local_engine):
+    every = list(range(1, 301))  # the input limit's 300 pages, all scans of an every-page reading
+    name = f"{ocr.cache_key(_mixed(tmp_path), 'native')}{ocr._page_list_key(every)}_psm13.json.12345.tmp"
+    assert len(name) <= 255 and ocr._page_list_key(every).startswith("_p1-300x300-")
+    assert ocr._page_list_key(every) != ocr._page_list_key(every[:-1]) and ocr._page_list_key([2, 4]) == "_p2-4"
+    monkeypatch.setattr(ocr, "READABLE_PAGE_LIST", 3)  # "2-3-4" is longer: the digest names it
+    four = _four(tmp_path)
+    first = ocr.ocr_pages(four, [2, 3, 4], page_count=4)
+    digest = hashlib.sha256(b"2-3-4").hexdigest()[:16]
+    assert _cache_files(tmp_path) == [f"{ocr.cache_key(four, 'native')}_p2-4x3-{digest}.json"]
+    assert ocr.ocr_pages(four, [2, 3, 4], page_count=4) == first._replace(cached=True)
 
 
 def test_a_page_left_out_or_without_usable_text_stays_unread(tmp_path, monkeypatch, local_engine):
@@ -693,6 +720,30 @@ def test_a_recognition_that_cannot_run_is_a_to_do_of_both_flows_and_detection_ke
     assert [r["reason"] for r in store.review_open_reasons("document", "d9")] == reasons
 
 
+def test_the_flows_recognise_the_scans_of_the_frozen_copy_they_read(tmp_path, local_engine, flow_store):
+    """The worker reads an item from its frozen copy (`read_path`); the original may have changed or be gone."""
+    from jav.ai.models import FlowState
+    from jav.flows.flow import load_pdf
+    from jav.flows.flow_detect import DetectState, load_pdf as detect_load
+
+    local_engine.lines = SCANNED
+    frozen = _mixed(tmp_path)
+    gone = tmp_path / "moved-away.pdf"
+    state = _declared(load_pdf, FlowState, source_path=str(gone), read_path=str(frozen), needs_review=False,
+                      review_reasons=[])
+    assert "Network cabling 120 metres" in state.lines and state.review_reasons == []
+    detected = _declared(detect_load, DetectState, source_path=str(gone), read_path=str(frozen), review_reasons=[])
+    assert "Patch panels 4 pieces" in detected.lines
+    assert _cache_files(tmp_path) == [f"{ocr.cache_key(frozen, 'native')}_p2.json"]
+
+
+def test_the_flows_keep_the_page_cap(tmp_path, monkeypatch, local_engine, flow_store):
+    local_engine.lines = SCANNED
+    monkeypatch.setitem(ocr._CFG, "max_pages", 1)
+    three = write_mixed_pdf(tmp_path / "three.pdf", [("text", COVER), ("scan", SCANNED), ("scan", SCANNED)])
+    assert _invoice_load(three).review_reasons == ["pdf:pages_without_text:1/3"] and local_engine == [2]
+
+
 def test_a_weak_recognised_page_keeps_its_to_dos_beside_a_page_left_out(tmp_path, local_engine, flow_store):
     local_engine.lines, local_engine.conf = SCANNED, 40
     mixed = write_mixed_pdf(tmp_path / "three.pdf", [("text", COVER), ("scan", SCANNED), ("scan", SCANNED, BIG)])
@@ -736,6 +787,8 @@ def test_the_page_texts_name_the_recognised_scans_of_a_text_document(tmp_path, l
     assert "Network cabling 120 metres" in pages.pages[2] and "Synthetic Supplier Ltd" in pages.pages[1]
     plain = page_text.read_pages(write_mixed_pdf(tmp_path / "plain.pdf", [("text", COVER)]))
     assert plain.ocr_pages == frozenset()
+    marked = page_text.read_pages(_mixed(tmp_path), [r"Network cabling"])  # the recognised scan carries the marking
+    assert 2 in marked.skipped and 2 not in marked.pages and marked.ocr_pages == frozenset()
 
 
 @pytest.mark.slow
