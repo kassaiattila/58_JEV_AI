@@ -58,6 +58,8 @@ FORBIDDEN = {
     "local machine path": re.compile(r"\b[A-Za-z]:[\\/](?:Users|00_DEV)\b|\\\\[\w.-]+\\[\w$.-]+", re.I),
     "backup location": re.compile(r"\bNAS\b"),
     "count of real items": re.compile(r"\b(?:\d+|two|three|four|five|six|seven|eight|nine|ten)\s+real\b", re.I),
+    # 281: the code of a development slice ("slice O1"), which the stage-code pattern does not know
+    "slice code": re.compile(r"\b[Ss]lices? [A-Z]\d{1,2}\b"),
 }
 
 
@@ -122,6 +124,7 @@ def test_public_doc_has_no_internal_information(doc):
         "| 071 the data guard |",
         "# 188-A Measure every golden set",
         "| 209 its rule file | 240 an answer | 265 a parallel session |",
+        "Slice O1: a mistyped OCR engine name.",
     ],
 )
 def test_patterns_catch_internal_information(line):
