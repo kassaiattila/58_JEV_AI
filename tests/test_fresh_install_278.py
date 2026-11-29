@@ -163,6 +163,7 @@ def test_a_pack_gone_since_the_check_still_has_its_source_checked(tmp_path, monk
     with pytest.raises(tessdata.LanguagePackError, match="https"):
         tessdata.fetch(folder, opener=_opener({}, asked))
     assert asked == [] and not pack.exists()
+    assert vanishing.calls == 2  # the check saw it, the loop did not: another order would test something else
 
 
 def _no_engine(*_a, **_k):

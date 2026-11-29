@@ -372,6 +372,35 @@ def test_offline_does_not_start_when_the_httpx2_probe_fails_otherwise_than_at_th
     assert f"({expected[failure]})" in str(raised.value)
 
 
+def test_the_probe_failure_is_masked_and_cut(tmp_path, monkeypatch) -> None:
+    """281: the cause a refusal names goes through the shared error line: a key in it is masked before the cut, and a
+    long one is cut to 200 characters."""
+    import httpx2
+
+    from jav.core import applog
+    from tests.test_secret_redaction_075 import FAKE_KEY
+
+    monkeypatch.setenv("JAV_TEST_API_KEY", FAKE_KEY)
+    applog.reset_secrets()
+    inner = OSError(f"no such host Bearer {FAKE_KEY} " + "y" * 400)
+
+    def failing(self, url, **kwargs):
+        raise _as_the_library_raises(inner)
+
+    _refusing_probes(monkeypatch, but="httpx2")
+    monkeypatch.setattr(httpx2.Client, "get", failing)
+    try:
+        with pytest.raises(before_after.SnapshotError) as raised:
+            with before_after_replay.offline(tmp_path):
+                pass
+    finally:
+        applog.reset_secrets()
+    text = str(raised.value)
+    assert FAKE_KEY not in text and "OSError: no such host Bearer ***" in text
+    cause = text.split("(ConnectError; ", 1)[1].rsplit("): the replay does not start", 1)[0]
+    assert len(cause) == 200 and cause.endswith("y")
+
+
 def test_a_connection_refused_deep_in_the_chain_counts_as_refused() -> None:
     assert before_after_replay._refused(_connect_error(ConnectionRefusedError(10061, "refused")))
     assert not before_after_replay._refused(_connect_error(OSError("no such host")))

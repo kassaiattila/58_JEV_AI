@@ -119,29 +119,35 @@ def _points_to(doc: str, number: str, sub: str | None, item: str | None) -> bool
 LOCAL_STATE = (".claude/autopilot/", "docs/STATE.md")
 
 
-def _missing_documents(text: str, root: Path = ROOT) -> list[str]:
-    """The paths with a folder that `text` names and that do not exist, leaving out internal paths, local state and
-    placeholders. A bare file name is out of scope: a bare name of an internal document (the handoff template) cannot
-    be told from a misspelt one."""
+def _tracked_paths() -> set[str]:
+    out = subprocess.run(["git", "ls-files"], cwd=ROOT, check=True, capture_output=True, text=True, encoding="utf-8")
+    return set(out.stdout.split())
+
+
+def _missing_documents(text: str, tracked: set[str]) -> list[str]:
+    """The paths with a folder that `text` names and that git does not track, leaving out internal paths, local state
+    and placeholders: a file that only exists on this machine would pass here and fail in a fresh checkout. A bare file
+    name is out of scope: a bare name of an internal document (the handoff template) cannot be told from a misspelt
+    one."""
     from jav.core import doc_scope
 
     named = {m for m in NAMED_FILE.findall(text) if "/" in m}
     return sorted(m for m in named if not doc_scope.is_internal(m) and "<" not in m
-                  and not m.startswith(LOCAL_STATE) and not (root / m).is_file())
+                  and not m.startswith(LOCAL_STATE) and m not in tracked)
 
 
 @pytest.mark.parametrize("path", SKILL_FILES + AGENT_FILES, ids=lambda p: p.relative_to(ROOT).as_posix())
 def test_every_document_a_skill_names_exists(path: Path) -> None:
-    assert not _missing_documents(path.read_text(encoding="utf-8"))
+    assert not _missing_documents(path.read_text(encoding="utf-8"), _tracked_paths())
 
 
-def test_the_document_check_reports_a_missing_path_and_spares_local_state(tmp_path) -> None:
-    """In a checkout holding only the design guide, as a fresh one holds no local state."""
-    (tmp_path / "docs" / "guides").mkdir(parents=True)
-    (tmp_path / "docs" / "guides" / "DESIGN.md").write_text("x", encoding="utf-8")
-    text = ("`docs/guides/MISSING.md`, `docs/guides/DESIGN.md`, `docs/STATE.md`, `.claude/autopilot/needs_owner.md`, "
-            "`docs/handoffs/TEMPLATE.md`, `runs/<run>/x.json` and `MISSING.md`")
-    assert _missing_documents(text, tmp_path) == ["docs/guides/MISSING.md"]
+def test_the_document_check_reports_an_untracked_path_and_spares_local_state() -> None:
+    """Against a repository that tracks only the design guide: the development guide, which this one does track, is
+    reported too, so the check reads the set it is given."""
+    text = ("`docs/guides/MISSING.md`, `docs/guides/DESIGN.md`, `docs/guides/DEVELOPMENT.md`, `docs/STATE.md`, "
+            "`.claude/autopilot/needs_owner.md`, `docs/handoffs/TEMPLATE.md`, `runs/<run>/x.json` and `MISSING.md`")
+    assert "docs/guides/DEVELOPMENT.md" in _tracked_paths()
+    assert _missing_documents(text, {"docs/guides/DESIGN.md"}) == ["docs/guides/DEVELOPMENT.md", "docs/guides/MISSING.md"]
 
 
 @pytest.mark.parametrize("path", SKILL_FILES + AGENT_FILES, ids=lambda p: p.relative_to(ROOT).as_posix())
