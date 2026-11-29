@@ -259,10 +259,12 @@ def azure_ready(path: Path) -> None:
         raise AzureBlocked("not_sendable") from exc
 
 
-def azure_words(path: Path, *, pages: str | None = None) -> tuple[list[list[dict[str, Any]]], list[float], dict[str, Any]]:
+def azure_words(path: Path, *, pages: str | None = None, numbered: bool = False
+                ) -> tuple[list[list[dict[str, Any]]], list[float], dict[str, Any]]:
     """The word boxes of an Azure recognition, in points (inch × 72), with confidence on a 0-100 scale (the same
     signals as tesseract), directly over the REST API (`jav/documents/azure_di.py`). The original recognition is kept
-    (123). 279: `pages` is the page range the service analyses and bills."""
+    (123). 279: `pages` is the page range the service analyses and bills. 282: `numbered` adds each answered page's own
+    number to the metadata (`page_numbers`), so a page list's answer is matched to its pages."""
     try:
         found = azure_di.analyze(path, model=AZURE_DI_MODEL, api_version=azure_api_version(), limits=azure_limits(),
                                  pages=pages)
@@ -277,7 +279,10 @@ def azure_words(path: Path, *, pages: str | None = None) -> tuple[list[list[dict
         raise _billed_but_unread(path, "the answer could not be read", exc)  # its chain names the unknown outcome
     try:
         save_recognition(found)  # 123: the original, for a verifiable handover to the native reader
-        return azure_evidence_words(found)
+        words, confs, meta = azure_evidence_words(found)
+        if numbered:
+            meta = {**meta, "page_numbers": [page.get("page_number") for page in found["pages"]]}
+        return words, confs, meta
     # 281: the analysis is billed by now; any failure here (a busy store, a word the reader cannot use) is uncertain
     except Exception as exc:  # noqa: BLE001 - converted with its cause and logged, never swallowed
         raise _billed_but_unread(path, "the recognition could not be kept or read", exc)  # its chain names the unknown outcome
@@ -330,24 +335,43 @@ def azure_recognise(path: Path) -> tuple[list[list[dict[str, Any]]], list[float]
     logged at error level with what it would have held, so a billed call never fails over it).
     279: an installation that switched the provider off is never sent anything (`switched_off`); at most `max_pages`
     pages are read (`azure_page_plan`); a start the service refused costs 0 in the call log."""
-    from jav.core import providers, store
+    ctx = _azure_allowed(path)
+    n_pages, page_range = azure_page_plan(path)
+    sha = _sha256(path)
+    return _azure_call(path, ctx, n_pages=n_pages, page_range=page_range, step_id=f"{AZURE_PROVIDER}:ocr:{sha[:16]}",
+                       request_hash=sha)
+
+
+def _azure_allowed(path: Path) -> Any:
+    """The checks before anything is reserved or sent (075, 265, 279): the provider switched on, a run with an Azure
+    budget, this installation's endpoint and key, a file the service reads. Returns the run's context."""
+    from jav.core import providers
 
     calls = _calls()
     if not providers.enabled(AZURE_PROVIDER):
         raise AzureBlocked("switched_off")
     ctx = calls.current()
-    ledger_run = (ctx.budget_scope if ctx else None) or "jav-ocr"
     if ctx is not None and ctx.budget_scope is not None and not calls.has_budget(ctx.budget_scope, AZURE_PROVIDER):
         raise AzureBlocked("off")
     if ctx is None:  # 265 (code review TOOL-03): outside a run or a budgeted command Azure is never paid for
         raise AzureBlocked("no_budget")
     azure_ready(path)  # 279: no endpoint and key, or a file the service does not read: no reservation, no call-log row
-    n_pages, page_range = azure_page_plan(path)
+    return ctx
+
+
+def _azure_call(path: Path, ctx: Any, *, n_pages: int, page_range: str | None, step_id: str, request_hash: str,
+                numbered: bool = False) -> tuple[list[list[dict[str, Any]]], list[float], dict[str, Any]]:
+    """One Azure analysis through the call log: `n_pages` reserved at the Azure price from the run's Azure budget,
+    `page_range` sent, a ledger row for the physical call; a repeated step (`step_id`) gets the saved answer."""
+    from jav.core import store
+
+    calls = _calls()
+    ledger_run = ctx.budget_scope or "jav-ocr"
 
     def physical() -> calls.Outcome:
         t0 = observability.start()
         try:
-            pages, confs, meta = azure_words(path, pages=page_range)
+            pages, confs, meta = azure_words(path, pages=page_range, numbered=numbered)
         except OcrUnavailableError as exc:
             _ledger_row(store, run_id=ledger_run, step="ocr_azure", provider=AZURE_PROVIDER, model=AZURE_DI_MODEL,
                         input_tokens=None, output_tokens=None, cost_usd=None, seconds=observability.since(t0),
@@ -360,10 +384,10 @@ def azure_recognise(path: Path) -> tuple[list[list[dict[str, Any]]], list[float]
         return calls.Outcome(response={"pages": pages, "confs": confs, "meta": meta}, model=model, cost_usd=cost)
 
     max_cost = (AZURE_USD_PER_PAGE * n_pages).quantize(Decimal("0.000001"), rounding=ROUND_CEILING)
-    sha = _sha256(path)
     try:
-        result = calls.invoke(run_id=ctx.budget_scope or "jav-ocr", step_id=f"{AZURE_PROVIDER}:ocr:{sha[:16]}", provider=AZURE_PROVIDER,
-                              model=AZURE_DI_MODEL, max_cost_usd=max_cost, budget_scope=ctx.budget_scope, request_hash=sha, fn=physical)
+        result = calls.invoke(run_id=ctx.budget_scope or "jav-ocr", step_id=step_id, provider=AZURE_PROVIDER,
+                              model=AZURE_DI_MODEL, max_cost_usd=max_cost, budget_scope=ctx.budget_scope,
+                              request_hash=request_hash, fn=physical)
     except calls.BudgetExceeded as exc:
         raise AzureBlocked("budget_exceeded") from exc
     except calls.UncertainAttempt as exc:
@@ -761,7 +785,7 @@ def ocr_pages(path: str | Path, pages: list[int], *, page_count: int, use_cache:
     eng = engine("native")  # NoOcrEngine when the local engine is missing; never the paid one
     key = cache_key(path, eng) + _page_list_key(taken) + (f"_psm{psm}" if psm is not None else "")
     cache_file = CACHE_DIR / f"{key}.json"
-    cached = _cached_pages(jsonfile.read_tolerant(cache_file), taken, cache_file) if use_cache else None
+    cached = _cached_pages(jsonfile.read_tolerant(cache_file), taken, cache_file, engine=eng) if use_cache else None
     if cached is not None:
         return cached._replace(over_cap=over_cap)
     t0 = observability.start()
@@ -787,6 +811,91 @@ def ocr_pages(path: str | Path, pages: list[int], *, page_count: int, use_cache:
         except OSError as exc:  # the recognition stands; it is only not kept for the next reading
             log.warning("the recognition of pages %s of %s was not cached: %s", taken, path.name, exc)
     return result
+
+
+def page_range(pages: list[int]) -> str:
+    """282: a sorted page list as the service's page range: runs of consecutive pages joined (`[2, 4, 5, 6]` → "2,4-6")."""
+    runs: list[list[int]] = []
+    for n in pages:
+        if runs and n == runs[-1][-1] + 1:
+            runs[-1].append(n)
+        else:
+            runs.append([n])
+    return ",".join(str(r[0]) if len(r) == 1 else f"{r[0]}-{r[-1]}" for r in runs)
+
+
+def azure_recognise_pages(path: str | Path, pages: list[int], *, use_cache: bool = True) -> RecognisedPages:
+    """282: the paid Azure recognition of some pages of a PDF (a text document's weak scanned pages), those pages only.
+    From the cache when the same page list was read before (in a run, a reuse row at 0 USD, as for a whole document);
+    otherwise through the same checks and call log as a whole document (`azure_recognise`): the pages reserved at the
+    Azure price from the run's Azure budget, the page list sent as the service's page range (`page_range`), a step and a
+    request of its own for each page list, so that it is never confused with the whole document's call. The answer's
+    pages are matched by their own numbers; a page the service did not answer is left out of the result, and only a
+    whole result is cached (a cache that cannot be written is logged and the result returned)."""
+    path = Path(path)
+    taken = sorted(dict.fromkeys(int(p) for p in pages))
+    if not taken:
+        raise NoPageListed("no page to recognise")
+    key = cache_key(path, AZURE_PROVIDER) + _page_list_key(taken)
+    cache_file = CACHE_DIR / f"{key}.json"
+    cached = _cached_pages(jsonfile.read_tolerant(cache_file), taken, cache_file, engine=AZURE_PROVIDER) if use_cache else None
+    if cached is not None:
+        _note_azure_reuse(path, key)
+        return cached
+    ctx = _azure_allowed(path)
+    t0 = observability.start()
+    sent = page_range(taken)
+    sha = _sha256(path)
+    words, _confs, meta = _azure_call(path, ctx, n_pages=len(taken), page_range=sent,
+                                      step_id=f"{AZURE_PROVIDER}:ocr:{sha[:16]}{_page_list_key(taken)}",
+                                      request_hash=hashlib.sha256(f"{sha}:{sent}".encode("ascii")).hexdigest(),
+                                      numbered=True)
+    meta = dict(meta)
+    numbers = meta.pop("page_numbers", None) or []
+    answered = {int(n): w for n, w in zip(numbers, words, strict=False) if n is not None and int(n) in taken}
+    if missing := [n for n in taken if n not in answered]:
+        log.warning("Azure did not answer pages %s of %s", missing, path.name)
+    found = [answered[n] for n in sorted(answered)]
+    confs = [w["conf"] for page in found for w in page if w["conf"] >= 0]
+    eng = AZURE_PROVIDER
+    result = RecognisedPages(pages={n: answered[n] for n in sorted(answered)}, too_large=[], over_cap=[],
+                             signals=_signals(confs, found, eng=eng, psm=None, t0=t0, extra=meta), engine=eng,
+                             engine_version=engine_version(eng), config_hash=config_hash(), cached=False)
+    if use_cache and not missing:
+        entry = {"pages": {str(n): w for n, w in result.pages.items()}, "too_large": [], "signals": result.signals,
+                 "engine": eng, "engine_version": result.engine_version}
+        try:
+            CACHE_DIR.mkdir(parents=True, exist_ok=True)
+            jsonfile.write_atomic(cache_file, entry)  # 265 (AI-04): whole or not at all
+        except OSError as exc:  # the recognition stands (and is paid for); it is only not kept for the next reading
+            log.warning("the Azure recognition of pages %s of %s was not cached: %s", taken, path.name, exc)
+    return result
+
+
+def _escalate_pages(path: Path, local: RecognisedPages | None, taken: list[int], *, use_cache: bool
+                    ) -> tuple[RecognisedPages | None, dict[str, Any], str | None]:
+    """282: the escalation rule of a whole scan (`escalation_rule`) applied to a text document's scanned pages: weak
+    local words (or no local engine at all, 279) asked of the paid engine for those pages only, within the run's Azure
+    budget. Returns the recognition that goes on (the local one, the paid one, or None without either), what the
+    decision read (traced with the document's save, as a whole scan's) and the reason a blocked attempt gives."""
+    first = local.signals if local is not None else {}
+    inputs: dict[str, Any] = {"forced": bool(os.environ.get(ENGINE_ENV)), "enabled": bool(ESCALATION.get("enabled")),
+                              "engine": ESCALATION.get("engine"), "attempt": None, "pages": taken,
+                              "first": {"engine": local.engine if local is not None else None,
+                                        "mean_conf": first.get("mean_conf"), "low_conf_ratio": first.get("low_conf_ratio")}}
+    if not escalation_rule(inputs)["attempt"]:
+        return local, inputs, None
+    try:
+        second = azure_recognise_pages(path, taken, use_cache=use_cache)
+    except AzureBlocked as exc:  # 075: the local words go on; the flows raise a to-do for a block that is not the switch
+        inputs["attempt"] = {"blocked": exc.reason}
+        return local, inputs, exc.reason
+    except (OcrUnavailableError, OSError) as exc:  # 121: the call failed or its outcome is unknown
+        log.warning("OCR escalation of pages %s of %s unavailable: %s: %s", taken, path.name, type(exc).__name__, exc)
+        inputs["attempt"] = {"blocked": "unavailable"}
+        return local, inputs, "unavailable"
+    inputs["attempt"] = {"read": set(second.pages) == set(taken), "mean_conf": second.signals.get("mean_conf")}
+    return (second if escalation_rule(inputs)["text"] == "escalated" else local), inputs, None
 
 
 # 282: a page list longer than this many characters is named by a digest in its cache entry's file name, so an
@@ -818,14 +927,39 @@ def read_scanned_pages(pdf: PdfText, path: str | Path, *, use_cache: bool = True
     failed one (`OcrUnavailableError`), a renderer that cannot open a file whose text layer was read
     (`isolated_pdf.PdfReaderError`) or counts fewer pages (`PagesOutsideDocument`), or the local machine's files and
     commands (`OSError`, `subprocess.SubprocessError`) - the document comes back as it was read, its scanned pages
-    unread with their to-do as before 282, and `page_recognition_failed` names the cause (logged too)."""
+    unread with their to-do as before 282, and `page_recognition_failed` names the cause (logged too).
+
+    282 (V3): within the regular page cap (`max_pages` None, the flows' reading) the pages follow a whole scan's
+    escalation rule (`_escalate_pages`): weak local words, or no local engine at all, are asked of the paid engine for
+    those pages only, within the run's Azure budget; `page_recognition` keeps what the decision read (`escalation`), a
+    block's reason (`escalation_blocked`) and, for the paid words, `escalated_from`. The every-page reading (a larger
+    `max_pages`) runs outside a paid run and never escalates."""
     from jav.documents.isolated_pdf import PdfReaderError
 
     scans = list(pdf.pages_without_text)
     if not pdf.has_text_layer or not scans:
         return pdf
+    escalate = max_pages is None
     try:
-        got = ocr_pages(path, scans, page_count=pdf.page_count, use_cache=use_cache, max_pages=max_pages)
+        try:
+            local: RecognisedPages | None = ocr_pages(path, scans, page_count=pdf.page_count, use_cache=use_cache,
+                                                      max_pages=max_pages)
+        except NoOcrEngine:
+            if not escalate:
+                raise
+            local = None  # 279: no local engine; a whole scan's rule may still ask the paid one
+        if local is not None:
+            taken, left_out = sorted(local.pages), set(local.too_large) | set(local.over_cap)
+        else:  # only within the regular cap (`escalate`): the paid engine reads at most as many pages as the local one
+            wanted, cap = sorted(dict.fromkeys(scans)), int(_CFG["max_pages"])
+            taken, left_out = wanted[:cap], set(wanted[cap:])
+        inputs: dict[str, Any] | None = None
+        blocked: str | None = None
+        got = local
+        if escalate and taken:
+            got, inputs, blocked = _escalate_pages(Path(path), local, taken, use_cache=use_cache)
+        if got is None:
+            raise NoOcrEngine("no local OCR engine, and the paid one did not read the scanned pages")
     except (OcrUnavailableError, PdfReaderError, PagesOutsideDocument, OSError, subprocess.SubprocessError) as exc:
         log.warning("the scanned pages %s of %s were not recognised: %s: %s", scans, Path(path).name,
                     type(exc).__name__, exc)
@@ -838,16 +972,23 @@ def read_scanned_pages(pdf: PdfText, path: str | Path, *, use_cache: bool = True
     layout = build_layout(words, page_y_tol={number: tolerance for number in got.pages})
     lines = [ln.text for ln in layout]
     without_text = {n for n in got.pages if not text_layer_ok("\n".join(ln.text for ln in layout if ln.page == n))}
+    recognition = {**got.signals, "engine": got.engine, "engine_version": got.engine_version,
+                   "config_hash": got.config_hash, "cached": got.cached}
+    if inputs is not None:
+        recognition["escalation"] = inputs
+        if blocked is not None:
+            recognition["escalation_blocked"] = blocked
+        if got is not local:
+            recognition["escalated_from"] = local.engine if local is not None else None
     return replace(pdf, text="\n".join(lines), lines=lines, layout=layout, words=words,
-                   pages_without_text=sorted(without_text | set(got.too_large) | set(got.over_cap)),
-                   recognised_pages=sorted(got.pages),
-                   page_recognition={**got.signals, "engine": got.engine, "engine_version": got.engine_version,
-                                     "config_hash": got.config_hash, "cached": got.cached})
+                   pages_without_text=sorted(without_text | left_out), recognised_pages=sorted(got.pages),
+                   page_recognition=recognition)
 
 
-def _cached_pages(cached: Any, taken: list[int], cache_file: Path) -> RecognisedPages | None:
+def _cached_pages(cached: Any, taken: list[int], cache_file: Path, *, engine: str) -> RecognisedPages | None:
     """282: a page list's cache entry as a result, or None when there is none or it is not the whole result of exactly
-    these pages (265, AI-04: a broken entry reads as missing and is recognised again, never failing every later call).
+    these pages by this `engine` (265, AI-04: a broken entry reads as missing and is recognised again, never failing
+    every later call; V3: the key names the engine by its version line, so an entry of another engine is refused too).
     The key holds the settings that change the recognised text and the engine's version; the result reports the
     engine's version line the entry keeps and, as `ocr_pdf` does, the hash of the OCR settings loaded now."""
     if cached is None:
@@ -855,7 +996,7 @@ def _cached_pages(cached: Any, taken: list[int], cache_file: Path) -> Recognised
     pages = cached.get("pages") if isinstance(cached, dict) else None
     if not (isinstance(pages, dict) and set(pages) == {str(n) for n in taken}
             and all(isinstance(w, list) for w in pages.values()) and cached.get("too_large") == []
-            and isinstance(cached.get("signals"), dict) and isinstance(cached.get("engine"), str)
+            and isinstance(cached.get("signals"), dict) and cached.get("engine") == engine
             and isinstance(cached.get("engine_version"), str)):
         log.warning("an unusable cache entry is recognised again: %s", cache_file.name)
         return None
