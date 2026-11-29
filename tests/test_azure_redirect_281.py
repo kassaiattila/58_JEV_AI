@@ -78,31 +78,44 @@ def _url(server: _Server, path: str) -> str:
     return f"http://{host}:{port}{path}"
 
 
-@contextmanager
-def _redirecting() -> Iterator[tuple[_Server, _Server]]:
-    """The resource redirects every request to a second host on plain http."""
+REDIRECTS = (301, 302, 303, 307, 308)
+
+
+def _direct_only() -> None:
     if urllib.request.getproxies().get("http") and not urllib.request.proxy_bypass("127.0.0.1"):
         pytest.skip("an http proxy is set for this machine: the local servers would not be reached directly")
-    with _server(200) as elsewhere, _server(302, {"Location": _url(elsewhere, "/elsewhere")}) as resource:
+
+
+@contextmanager
+def _redirecting(status: int = 302) -> Iterator[tuple[_Server, _Server]]:
+    """The resource redirects every request to a second host on plain http."""
+    _direct_only()
+    with _server(200) as elsewhere, _server(status, {"Location": _url(elsewhere, "/elsewhere")}) as resource:
         yield resource, elsewhere
 
 
-def test_a_redirect_is_an_http_error_and_the_key_reaches_no_other_host():
-    with _redirecting() as (resource, elsewhere):
+@pytest.mark.parametrize("status", REDIRECTS)
+def test_a_redirect_is_an_http_error_and_the_key_reaches_no_other_host(status):
+    with _redirecting(status) as (resource, elsewhere):
         with pytest.raises(urllib.error.HTTPError) as raised:
             azure_di._urlopen(azure_di._request(_url(resource, "/documentintelligence/info"), KEY), timeout=5)
         raised.value.close()
-    assert raised.value.code == 302
+    assert raised.value.code == status
     assert [(method, headers.get(KEY_HEADER)) for method, _, headers in resource.seen] == [("GET", KEY)]
     assert elsewhere.seen == []  # urllib's default opener sends the GET, with the key, to this host
 
 
-def test_a_start_redirected_elsewhere_is_refused_once_and_nothing_follows_it():
-    with _redirecting() as (resource, elsewhere):
-        with pytest.raises(azure_di.AzureDiRefused, match=r"HTTP 302") as raised:
+@pytest.mark.parametrize("status", REDIRECTS)
+def test_a_start_redirected_elsewhere_is_answered_once_and_nothing_follows_it(status):
+    """A redirect of the start is a refusal naming its status, except 303 ("see other": the action was carried out),
+    which may have been billed and is an unknown outcome."""
+    expected = azure_di.AzureOutcomeUnknown if status == 303 else azure_di.AzureDiRefused
+    with _redirecting(status) as (resource, elsewhere):
+        with pytest.raises(expected, match=rf"HTTP {status}") as raised:
             azure_di._start(_url(resource, "/analyze"), b"%PDF-1.4 test", KEY, azure_di.Limits(timeout_s=10),
                             time.monotonic() + 10)
-        raised.value.__cause__.close()
+        if raised.value.__cause__ is not None:
+            raised.value.__cause__.close()
     assert [method for method, _, _ in resource.seen] == ["POST"]  # a redirect is no load refusal: not repeated
     assert elsewhere.seen == []  # urllib's default opener turns the POST into a GET there, with the key
 
@@ -110,12 +123,25 @@ def test_a_start_redirected_elsewhere_is_refused_once_and_nothing_follows_it():
 def test_a_redirect_to_an_address_urllib_cannot_parse_is_still_the_answer_it_is():
     """The answer came: it is a refusal naming the status, not "the request could not be built; nothing was sent"
     (urllib would raise ValueError while reading such a `Location`, had a handler read it)."""
+    _direct_only()
     with _server(302, {"Location": "http://[x/"}) as resource:
         with pytest.raises(azure_di.AzureDiRefused, match=r"HTTP 302") as raised:
             azure_di._start(_url(resource, "/analyze"), b"%PDF-1.4 test", KEY, azure_di.Limits(timeout_s=10),
                             time.monotonic() + 10)
         raised.value.__cause__.close()
     assert [method for method, _, _ in resource.seen] == ["POST"]
+
+
+def test_a_start_answered_with_see_other_is_uncertain_and_never_sent_again(scan):  # noqa: F811
+    fake = FakeAzure(post=[http_error(303, {"Location": "http://elsewhere.example/result"})])
+    with patch("jav.documents.azure_di._urlopen", fake):
+        _pdf, escalated = _escalate(scan)
+    assert not escalated and len(fake.post_requests) == 1
+    assert [status for status, *_ in _invocations()] == ["uncertain"]
+    again = FakeAzure()
+    with patch("jav.documents.azure_di._urlopen", again):
+        _pdf, escalated = _escalate(scan)
+    assert not escalated and not again.requests
 
 
 def test_a_redirected_read_of_the_result_is_an_unknown_outcome_never_sent_again(scan):  # noqa: F811

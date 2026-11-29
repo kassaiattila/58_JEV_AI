@@ -203,6 +203,10 @@ def _start(url: str, body: bytes, key: str, limits: Limits, deadline: float) -> 
         try:
             return _urlopen(request, timeout=max(1.0, deadline - time.monotonic()))
         except urllib.error.HTTPError as exc:
+            if exc.code == 303:  # 281: "see other" answers a request whose action was carried out: it may be billed
+                exc.close()
+                raise AzureOutcomeUnknown("azure_di: the analysis was answered with a pointer elsewhere (HTTP 303); "
+                                          "it may have been accepted") from None
             failure, why = exc, f"the service refused the analysis (HTTP {exc.code})"
             if exc.code not in RETRY_STATUSES or attempt >= limits.retries:
                 raise AzureDiRefused(f"azure_di: {why}") from exc

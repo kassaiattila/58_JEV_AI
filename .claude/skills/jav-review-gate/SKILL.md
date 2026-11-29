@@ -18,8 +18,8 @@ gate) and §2 (the fixing rounds and the review findings). This skill names the 
 ## 1. Fix the head
 
 The verdict is valid for one commit only. Commit everything first; any new commit after a review needs a new review.
-Before a stage's head is fixed, a pitfall of the stage that came back gets its lasting form on the branch: a guard,
-a test, a check or a rule line (`docs/guides/DOCUMENTATION.md` §5, item 6).
+Before a stage's head is fixed, a pitfall of the stage that came back gets its lasting form on the branch
+(`docs/guides/DOCUMENTATION.md` §5, item 6).
 
 ```sh
 git rev-parse <branch>            # the head SHA the reviewers get
