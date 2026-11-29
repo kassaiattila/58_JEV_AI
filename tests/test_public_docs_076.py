@@ -58,6 +58,8 @@ FORBIDDEN = {
     "local machine path": re.compile(r"\b[A-Za-z]:[\\/](?:Users|00_DEV)\b|\\\\[\w.-]+\\[\w$.-]+", re.I),
     "backup location": re.compile(r"\bNAS\b"),
     "count of real items": re.compile(r"\b(?:\d+|two|three|four|five|six|seven|eight|nine|ten)\s+real\b", re.I),
+    # 281: the code of a development slice ("slice O1"), which the stage-code pattern does not know
+    "slice code": re.compile(r"\b[Ss]lices? [A-Z]\d{1,2}[a-z]?\b"),
 }
 
 
@@ -122,6 +124,8 @@ def test_public_doc_has_no_internal_information(doc):
         "| 071 the data guard |",
         "# 188-A Measure every golden set",
         "| 209 its rule file | 240 an answer | 265 a parallel session |",
+        "Slice O1: a mistyped OCR engine name.",
+        "the plan's slice P3b",
     ],
 )
 def test_patterns_catch_internal_information(line):
@@ -145,6 +149,7 @@ def test_patterns_catch_internal_information(line):
         "at most 255 per Choice; above a total of 200 000 000 HUF; within 120 seconds before 100 ms",
         "the review (Settings > Rules), a decision's rule file, plan the release; 15 → 7",
         "| 250 candidates | 120 | # 300 pages at most",
+        "One slice: a commit or a few; commits per slice; the M1 flow",
     ],
 )
 def test_patterns_leave_ordinary_text_alone(line):
