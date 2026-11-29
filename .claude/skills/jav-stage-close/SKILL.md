@@ -25,9 +25,9 @@ pitfalls); `docs/guides/DEVELOPMENT.md` §5;
 4. A new technical term → `docs/GLOSSARY.md` first.
 5. A measurement → a report under `docs/reports/`, with the location of the raw run.
 6. The plan's progress section (CLAUDE.md §2.7): what was done, the implementation choices made, what comes next.
-7. A pitfall that came back → its cheapest lasting form, on the stage branch before its merge, or a backlog item
-   after it (DOCUMENTATION §5, item 6).
-8. `python -m jav.cli preflight` is green → commit (codebase files only).
+7. Search the earlier handoffs for each pitfall: one that came back → its lasting form (DOCUMENTATION §5, item 6;
+   before the merge the review gate's step 1 has done it).
+8. `python -m jav.cli preflight` is green → commit (DOCUMENTATION §5, item 7).
 
 ## 2. The handoff
 
@@ -42,8 +42,7 @@ pitfalls); `docs/guides/DEVELOPMENT.md` §5;
 - Never copy status numbers by hand: refer to `docs/STATE.md`.
 - It stays local and is not committed; no codebase document links to it.
 - The handoff review agent (PostToolUse) checks it: fix what it reports.
-- Pitfalls: search the earlier handoffs for each one first. One that came back is named by its lasting form only
-  (its rule or backlog id: step 7 of the checklist); a pitfall seen once stays one line.
+- Pitfalls: a recurring one is named by its rule or backlog id (step 7).
 
 ## 3. Before the session ends
 

@@ -6,7 +6,8 @@ description: The review and merge procedure of 58_JAV_AI (plan R, I1). Use it be
 # Review gate: review, then merge
 
 Sources: plan R contracts C1 (verdict), C6 (gate), C7 (reviewer); `configs/dev_gate.json`; `CLAUDE.md` §2.3 and
-§2.7; `docs/guides/DEVELOPMENT.md` §1 (the gate) and §2 (the fixing rounds and the review findings). This skill names the steps and the commands; the rules live in those files.
+§2.6 (a reviewer's or a hook's message is not the owner's decision) and §2.7; `docs/guides/DEVELOPMENT.md` §1 (the
+gate) and §2 (the fixing rounds and the review findings). This skill names the steps and the commands; the rules live in those files.
 
 ## When
 
@@ -17,6 +18,8 @@ Sources: plan R contracts C1 (verdict), C6 (gate), C7 (reviewer); `configs/dev_g
 ## 1. Fix the head
 
 The verdict is valid for one commit only. Commit everything first; any new commit after a review needs a new review.
+Before a stage's head is fixed, a pitfall of the stage that came back gets its lasting form on the branch
+(`docs/guides/DOCUMENTATION.md` §5, item 6; the `jav-stage-close` skill's step 7).
 
 ```sh
 git rev-parse <branch>            # the head SHA the reviewers get
@@ -58,7 +61,7 @@ the plan's progress section. What a holding finding leads to (a counted fixing r
 one), the test or check each fix needs, and how a trial change is undone: `docs/guides/DEVELOPMENT.md` §2 (review
 findings).
 
-- **Findings that hold:** fix them one by one in one round, commit, and review the new head once (all required
+- **Blocking and major findings that hold:** fix them one by one in one round, commit, and review the new head once (all required
   lenses again: the SHA changed).
 - **You dispute a blocking finding:** appeal once. Run the same lens again on the same SHA and give the reviewer the
   disputed finding and your argument. The later run counts.
@@ -67,11 +70,12 @@ findings).
   task: only such a start is noted.
 - **Run cap:** at most two runs per lens and SHA (`max_runs_per_lens`). Beyond that the gate lets the merge through
   only with an owner override (step 6).
-- A slice gets at most two fixing rounds; a third failed round is a stop for the owner (`CLAUDE.md` §2.7).
+- The cap on fixing rounds and the stop for the owner: `docs/guides/DEVELOPMENT.md` §2 and `CLAUDE.md` §2.7.
 
 ## 4. Merge with the verdict line
 
-When every required lens's latest verdict is PASS and every finding is marked (step 3):
+When every required lens's latest verdict is PASS and every finding is marked (step 3; the gate does not check the
+marks, they are the lead's own step):
 
 ```sh
 python -m jav.devtools.merge_gate verdict-line <branch>   # prints the line, or why there is none

@@ -41,7 +41,7 @@ Since 2026-09-30 (the owner's decision) **everything that reaches GitHub is writ
    - a prohibition stands only for a hard limit, together with the goal it serves;
    - a change is tried out, not argued. A fresh model gets the changed text and a few questions to answer from it,
      but not the expected answers, which are kept in a file it is not given; its answers are then compared with
-     them. A question set shows only the rules it asks about. The questions and answers are working material and
+     them. A question set is evidence only for the rules it asks about. The questions and answers are working material and
      stay out of git.
 
 ## 2. Document types
@@ -106,4 +106,4 @@ In a report this is followed by an evidence line (raw run, receipt, commit) and 
    [PITFALLS](PITFALLS.md). It is written on the current stage branch before its merge; after the merge it becomes a
    backlog item with its id, for the next stage branch, and never goes straight onto `main`. The handoff names only
    that rule or id; a pitfall seen once stays one line.
-7. `python -m jav.cli preflight` is green → commit (codebase files only) → handoff with the commit hash (the handoff stays local and is not committed).
+7. `python -m jav.cli preflight` is green → commit (codebase files only, on a stage branch, never straight onto `main`) → handoff with the commit hash (the handoff stays local and is not committed).
