@@ -13,9 +13,13 @@
 #   --guard   the role guard: exit 2 (a refusal) for a call made by a helper agent (the input names an
 #             `agent_type`) and for the lead's start of a jav-implementer, so a missing interpreter never lets a
 #             helper through or an implementer start unchecked; exit 1 (a warning) for the lead's other calls, so the
-#             lead can still repair the installation; an input already read (nothing left to tell them apart): exit 2;
+#             lead can still repair the installation, and for a helper's hand-back (SubagentHandback), so a helper
+#             that has finished is never trapped; an input already read (nothing left to tell them apart): exit 2;
 #   otherwise exit 1, which Claude Code shows as a non-blocking hook error.
-# A guard that runs and fails refuses on its own (agent_guard.py: exit 2 for a helper and an implementer's start).
+# A missing hook script is never run: Python would exit 2 by itself, which would read as the guard's refusal of every
+# call, the lead's too; it is handled as a hook that did not decide.
+# A guard that runs and fails refuses on its own (agent_guard.py: exit 2 for a helper and an implementer's start; a
+# helper's hand-back goes on with exit 1, visibly).
 #
 # Usage: sh "$CLAUDE_PROJECT_DIR/scripts/hooks/run_hook.sh" [--guard] <script.py> [arguments...]
 # shell builtins only: every external program costs tens of milliseconds on Windows, on every tool call
@@ -42,22 +46,29 @@ if [ -f "$root/.git" ]; then
   esac
 fi
 found=
-for py in "$root/.venv/Scripts/python.exe" "$root/.venv/bin/python" "$main/.venv/Scripts/python.exe" "$main/.venv/bin/python"; do
-  if [ -x "$py" ]; then
-    if [ "$guard" = no ]; then
-      exec "$py" -X utf8 -S "$dir/$script" "$@"
+missing=
+if [ ! -f "$dir/$script" ]; then
+  missing=yes
+else
+  for py in "$root/.venv/Scripts/python.exe" "$root/.venv/bin/python" "$main/.venv/Scripts/python.exe" "$main/.venv/bin/python"; do
+    if [ -x "$py" ]; then
+      if [ "$guard" = no ]; then
+        exec "$py" -X utf8 -S "$dir/$script" "$@"
+      fi
+      "$py" -X utf8 -S "$dir/$script" "$@"
+      code=$?
+      case "$code" in
+        0|2) exit "$code" ;;
+        3) exit 1 ;;  # the guard's own warning: the lead's call goes on, visibly
+      esac
+      found=$py  # Python's own exit 1 (the guard failed before it decided) or an interpreter that cannot start
+      break
     fi
-    "$py" -X utf8 -S "$dir/$script" "$@"
-    code=$?
-    case "$code" in
-      0|2) exit "$code" ;;
-      3) exit 1 ;;  # the guard's own warning: the lead's call goes on, visibly
-    esac
-    found=$py  # Python's own exit 1 (the guard failed before it decided) or an interpreter that cannot start
-    break
-  fi
-done
-if [ -n "$found" ]; then
+  done
+fi
+if [ -n "$missing" ]; then
+  echo "[hooks] the hook script $dir/$script is missing: the hook $script did not run" >&2
+elif [ -n "$found" ]; then
   echo "[hooks] the interpreter $found ended with exit $code: the hook $script did not decide" >&2
 else
   echo "[hooks] no project Python in $root/.venv or $main/.venv: the hook $script did not run" >&2
@@ -66,6 +77,9 @@ if [ "$guard" = yes ]; then
   input=$(cat)
   case "$input" in
     '') exit 2 ;;  # read already: a helper cannot be told from the lead
+    # a helper that has finished is never trapped; quotes inside a string value are escaped, so only the payload's own
+    # tool name matches
+    *'"tool_name": "SubagentHandback"'*|*'"tool_name":"SubagentHandback"'*) exit 1 ;;
     *'"agent_type"'*) exit 2 ;;
     *'"subagent_type"'*'jav-implementer'*) exit 2 ;;  # no implementer starts unchecked
   esac

@@ -113,7 +113,9 @@ Types: `feat` (new capability), `fix` (bug), `refactor` (no behaviour change), `
   `runs/review/<sha12>/`. When the guard itself fails, a helper's call is refused, and so is the lead's start of a
   jav-implementer (no implementer starts unchecked); the lead's other agent starts and a helper's hand-back (a
   reviewer's or an implementer's) go on, but with exit 1, so the reason is shown, and a log line. The launcher
-  (`scripts/hooks/run_hook.sh`) refuses the same calls when the project's interpreter is missing or cannot start. It also refuses a shell
+  (`scripts/hooks/run_hook.sh`) refuses the same calls, and lets the same go on, when the guard did not decide: the
+  project's interpreter is missing or cannot start, the guard failed before it could decide, or its script is
+  missing; an input already read leaves nothing to tell a helper from the lead, so it is refused. It also refuses a shell
   command, the lead's or a helper's, that names the key file in any case (`.env` or `.env.<name>`; `.env.example`
   holds no key), and a helper's search that could reach it without naming it: a recursive `grep`, `rg` with hidden or
   ignored files, an unquoted pattern that starts with a dot (a search pattern in quotes is not a path). A brace
