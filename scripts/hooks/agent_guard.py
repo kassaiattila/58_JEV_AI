@@ -54,7 +54,7 @@ The guard is a guard against mistakes and convenient shortcuts, not a security b
 program written to get around it (plan R, part 15). The limits are elsewhere: an environment without keys, the deny
 rules of the settings file, the git-level merge gate, and the review of every slice before it merges. The main
 checkout's key file stays where it is, and test code written on purpose to read it could (the owner's decision of
-2026-11-28, DEVELOPMENT §4.2).
+2026-11-28, written in DEVELOPMENT §4.2 until the parallel mode was rolled back; its text is restored with it).
 
 Standard library only: the hooks run before any project package is importable.
 """
@@ -1170,6 +1170,9 @@ def start_implementer(payload: dict, tool_input: dict, config: dict) -> tuple[bo
     one issued slice, the ceiling is not reached, the session is not in the bypassPermissions mode, and the environment
     the implementer inherits holds no API key. The slice becomes `running`, which keeps its place under the ceiling
     until the implementer reports or stops."""
+    if not IMPLEMENTER_DEFINITION.is_file():  # 281: also with a state switched on before the rollback
+        return False, (f"the parallel mode is rolled back: {IMPLEMENTER_DEFINITION.name} is absent "
+                       "(docs/guides/DEVELOPMENT.md §4.2)"), IMPLEMENTER
     if payload.get("permission_mode") == "bypassPermissions":
         return False, "no implementer starts in the bypassPermissions mode: switch the session's mode first", IMPLEMENTER
     names = env_keys(config)

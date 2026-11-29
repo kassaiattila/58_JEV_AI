@@ -106,8 +106,8 @@ Types: `feat` (new capability), `fix` (bug), `refactor` (no behaviour change), `
   ignored files, an unquoted pattern that starts with a dot (a search pattern in quotes is not a path). A brace
   expansion or a program that opens the file itself is not caught: the guard stops a mistake, not a determined
   attempt. The deny rules of `.claude/settings.json` keep the file tools from reading `.env`, the session from writing
-  a verdict, and from starting a helper agent in a worktree of its own through the call (`Agent(isolation:*)`): only
-  the implementer's definition gives it a worktree (§4.2). The same file turns off the
+  a verdict, and from starting a helper agent in a worktree of its own through the call (`Agent(isolation:*)`): no
+  agent gets a worktree of its own now, since the implementer's definition was removed (§4.2). The same file turns off the
   claude-md-management plugin for this project (`enabledPlugins`; the owner's decision: CLAUDE.md holds the standing
   rules only, and that plugin writes session state back into it; `/reload-plugins` applies it in a running session).
   `python scripts/hooks/agent_guard.py doctor` checks the registration, the git

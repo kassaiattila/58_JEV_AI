@@ -37,8 +37,7 @@ Codex does not load the Claude Code skills; when a procedure applies, read its s
 A merge into `main` needs the verdicts that the Claude Code role guard records from its read-only reviewer. Codex
 cannot produce them, so a Codex session leaves that merge to a Claude Code session or to an owner's override.
 
-The parallel mode (DEVELOPMENT §4.2) is Claude Code only: its implementers and their guard run on Claude Code hooks.
-A Codex session is the single writer of its work and starts no implementer; while a Claude Code session has the mode
-on, Codex does not touch that stage branch or its slices.
+The parallel mode with implementer helpers was rolled back after its pilot (DEVELOPMENT §4.2): its guard is dormant,
+and every session, Claude Code or Codex, is the single writer of its work.
 
 Shared development and documentation rules: [DEVELOPMENT.md](docs/guides/DEVELOPMENT.md) and [DOCUMENTATION.md](docs/guides/DOCUMENTATION.md).

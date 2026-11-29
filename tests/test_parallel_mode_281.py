@@ -748,25 +748,31 @@ def test_the_key_variables_cover_every_key_the_project_reads() -> None:
     assert secret <= names, secret - names
 
 
-def test_the_parallel_mode_is_rolled_back_but_its_guard_stays(capsys, monkeypatch) -> None:
-    """The owner's decision after the pilot: the implementer's definition, its skill and worktree.baseRef are gone, the
-    guard's part stays dormant (its stop hook too), and `on` refuses until they are restored."""
+def test_the_parallel_mode_is_rolled_back_but_its_guard_stays() -> None:
+    """The owner's decision after the pilot: the implementer's definition, its skill and worktree.baseRef are gone, and
+    the guard's part stays dormant (its stop hook too). Its refusals are tested on the synthetic checkout below."""
     settings = json.loads((ROOT / ".claude" / "settings.json").read_text(encoding="utf-8"))
     assert "baseRef" not in (settings.get("worktree") or {})
     stops = [g for g in settings["hooks"]["SubagentStop"] if g.get("matcher") == "jav-implementer"]
     assert stops and "agent_guard.py implementer-stop" in stops[0]["hooks"][0]["command"]
     assert not (ROOT / ".claude" / "agents" / "jav-implementer.md").exists()
     assert not (ROOT / ".claude" / "skills" / "jav-parallel-work").exists()
-    spec = importlib.util.spec_from_file_location("agent_guard_rolled_back_281", ROOT / "scripts" / "hooks" / "agent_guard.py")
-    assert spec is not None and spec.loader is not None
-    real = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(real)
-    monkeypatch.setattr(real, "STATE", ROOT / "runs" / "never-written-281" / "state.json")  # a refusal saves nothing
-    assert real.main(["on", "--stage-branch", "any-281"]) == 1
-    out = capsys.readouterr()
-    assert "the parallel mode is rolled back: jav-implementer.md is absent" in out.out + out.err
-    assert not real.STATE.exists()
-    base = [(ok, line) for ok, line in real.doctor_static() if line.startswith("worktree.baseRef")]
+
+
+def test_without_the_implementers_definition_nothing_starts_or_switches_on(mode_on, monkeypatch, capsys, repo) -> None:
+    """Rolled back: no implementer starts, even under a state switched on before the rollback; `on` refuses and saves
+    nothing; the doctor needs no worktree.baseRef."""
+    guard = mode_on
+    _cli(guard, capsys, "issue", "S1")
+    guard.IMPLEMENTER_DEFINITION.unlink()
+    code, _, err = _hook(guard, monkeypatch, capsys, "pre-tool-use", _start("S1"))
+    assert code == 2 and "the parallel mode is rolled back: jav-implementer.md is absent" in err
+    assert _read(repo, "S1")["status"] == "issued"
+    _state(guard, enabled=False)
+    code, out = _cli(guard, capsys, "on", "--stage-branch", STAGE)
+    assert code == 1 and "the parallel mode is rolled back: jav-implementer.md is absent" in out
+    assert json.loads(guard.STATE.read_text(encoding="utf-8"))["enabled"] is False
+    base = [(ok, line) for ok, line in guard.doctor_static() if line.startswith("worktree.baseRef")]
     assert base == [(True, "worktree.baseRef = None: not needed, the parallel mode is rolled back (no "
                            "jav-implementer.md)")]
 

@@ -30,6 +30,7 @@ import json
 import logging
 import os
 import shutil
+import sqlite3
 import statistics
 import subprocess
 import sys
@@ -274,12 +275,25 @@ def _billed_but_unread(path: Path, what: str, exc: Exception) -> OcrUnavailableE
     """281: an error after Azure accepted the analysis, as an unavailable recognition whose outcome is unknown: the call
     log reads it as uncertain (its maximum stays reserved and it is never sent again by itself). Logged with its cause,
     which the error keeps."""
-    log.warning("Azure recognition of %s: %s: %s: %s", Path(path).name, what, type(exc).__name__, exc)
+    # the class only: a message can quote the answer (a confidence that is no number), which is no log's business
+    log.warning("Azure recognition of %s after the analysis was accepted: %s (%s)", Path(path).name, what,
+                type(exc).__name__)
     unknown = azure_di.AzureOutcomeUnknown(f"azure_di: {what} ({type(exc).__name__})")
     unknown.__cause__ = exc
     failure = OcrUnavailableError(str(unknown))
     failure.__cause__ = unknown
     return failure
+
+
+def _ledger_row(store: Any, **row: Any) -> None:
+    """281: a physical Azure call's ledger row. The analysis is billed by now, so a store too busy to write the row
+    must not turn the call into a failure the worker repeats (and pays for again): the row is logged instead, with
+    what it would have held, and the call log keeps the call's own outcome."""
+    try:
+        store.ledger_add(**row)
+    except sqlite3.Error as exc:
+        log.error("the ledger row of an Azure call could not be written (%s): run %s, model %s, cost %s USD, error %s",
+                  type(exc).__name__, row.get("run_id"), row.get("model"), row.get("cost_usd"), row.get("error"))
 
 
 def _calls():
@@ -322,14 +336,14 @@ def azure_recognise(path: Path) -> tuple[list[list[dict[str, Any]]], list[float]
         try:
             pages, confs, meta = azure_words(path, pages=page_range)
         except OcrUnavailableError as exc:
-            store.ledger_add(run_id=ledger_run, step="ocr_azure", provider=AZURE_PROVIDER, model=AZURE_DI_MODEL,
-                             input_tokens=None, output_tokens=None, cost_usd=None, seconds=observability.since(t0),
-                             config_hash=config_hash(), error=type(exc).__name__)
+            _ledger_row(store, run_id=ledger_run, step="ocr_azure", provider=AZURE_PROVIDER, model=AZURE_DI_MODEL,
+                        input_tokens=None, output_tokens=None, cost_usd=None, seconds=observability.since(t0),
+                        config_hash=config_hash(), error=type(exc).__name__)
             raise
         cost = AZURE_USD_PER_PAGE * len(pages)
         model = meta.get("model_id") or AZURE_DI_MODEL
-        store.ledger_add(run_id=ledger_run, step="ocr_azure", provider=AZURE_PROVIDER, model=model, input_tokens=None,
-                         output_tokens=None, cost_usd=float(cost), seconds=observability.since(t0), config_hash=config_hash())
+        _ledger_row(store, run_id=ledger_run, step="ocr_azure", provider=AZURE_PROVIDER, model=model, input_tokens=None,
+                    output_tokens=None, cost_usd=float(cost), seconds=observability.since(t0), config_hash=config_hash())
         return calls.Outcome(response={"pages": pages, "confs": confs, "meta": meta}, model=model, cost_usd=cost)
 
     max_cost = (AZURE_USD_PER_PAGE * n_pages).quantize(Decimal("0.000001"), rounding=ROUND_CEILING)
