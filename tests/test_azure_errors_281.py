@@ -269,6 +269,23 @@ def test_a_result_answer_of_the_wrong_shape_is_uncertain_and_not_repeated(scan, 
     assert MARKER not in caplog.text
 
 
+@pytest.mark.parametrize("error", [MemoryError, RecursionError])
+def test_a_succeeded_result_too_large_to_turn_into_evidence_is_uncertain_and_not_repeated(scan, monkeypatch,  # noqa: F811
+                                                                                          error):
+    """281: the analysis was billed; a result that runs out of memory (or nests too deep) while it becomes evidence is
+    an unknown outcome, never a failure the worker sends and pays again."""
+    def too_large(result):
+        raise error()
+
+    monkeypatch.setattr(azure_di, "evidence", too_large)
+    fake = FakeAzure()
+    with patch("jav.documents.azure_di._urlopen", fake):
+        _, escalated = _escalate(scan)
+        _escalate(scan)
+    assert not escalated and len(fake.post_requests) == 1
+    assert [s for s, *_ in _invocations()] == ["uncertain"]
+
+
 def test_a_result_address_that_cannot_be_read_is_uncertain_and_not_repeated(scan):  # noqa: F811
     """281 (the stage gate's third round): the start was accepted before its result address is read, so an address the
     parser refuses (an unbalanced bracket) is an unknown outcome as well; the key is never sent there."""

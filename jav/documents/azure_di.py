@@ -40,7 +40,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from jav.core.applog import redact
+from jav.core.applog import error_line, redact
 from jav.core.config import AZURE_DI_ENV_VARS
 
 log = logging.getLogger("jav.documents.azure_di")
@@ -138,10 +138,10 @@ def _backoff(attempt: int, limits: Limits) -> float:
 
 def _cause(exc: BaseException) -> str:
     """281: an error's class and message, for an error message or the check's detail. A `URLError` that wraps the
-    socket's error is named by that error. Masked first (`redact`, every known secret value), then cut, so that the cut
-    never leaves part of a secret unmasked. Only for errors raised after the request was built: those carry no key."""
+    socket's error is named by that error. Masked first, then cut (`applog.error_line`). Only for errors raised after the
+    request was built: those carry no key."""
     inner = exc.reason if isinstance(exc, urllib.error.URLError) and isinstance(exc.reason, BaseException) else exc
-    return redact(f"{type(inner).__name__}: {inner}")[:_CAUSE_CHARS]
+    return error_line(inner, limit=_CAUSE_CHARS)
 
 
 def _request(url: str, key: str, body: bytes | None = None) -> urllib.request.Request:
@@ -208,6 +208,9 @@ def _start(url: str, body: bytes, key: str, limits: Limits, deadline: float) -> 
                 raise AzureOutcomeUnknown("azure_di: the analysis was answered with a pointer elsewhere (HTTP 303); "
                                           "it may have been accepted") from None
             failure, why = exc, f"the service refused the analysis (HTTP {exc.code})"
+            if 300 <= exc.code < 400:  # 281: a redirect is never followed, so the key stays with the configured resource
+                why = (f"the service redirected the analysis to another address (HTTP {exc.code}), which is never "
+                       "followed; set the endpoint to the resource's final address")
             if exc.code not in RETRY_STATUSES or attempt >= limits.retries:
                 raise AzureDiRefused(f"azure_di: {why}") from exc
             wait = _retry_after(exc, _backoff(attempt, limits), cap=limits.retry_max_wait_s)
@@ -280,7 +283,8 @@ def analyze(path: Path, *, model: str, api_version: str, limits: Limits, pages: 
         if status == "succeeded":
             try:
                 found = evidence(answer.get("analyzeResult") or {})
-            except (AttributeError, TypeError) as exc:  # 281: a succeeded result of a shape the reader cannot use
+            # 281: a succeeded result of a shape the reader cannot use, or one too large to turn into evidence
+            except (AttributeError, TypeError, RecursionError, MemoryError) as exc:
                 raise AzureOutcomeUnknown(f"azure_di: the succeeded result could not be read ({type(exc).__name__})"
                                           ) from None
             if not found["pages"]:  # 281: billed for the pages it analysed, so never settled at 0 as an empty result

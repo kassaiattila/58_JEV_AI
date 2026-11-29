@@ -123,8 +123,9 @@ def _to_frame(img, n: int) -> bool:
     """Moves `img` to its `n`-th frame (counted from 0, from where Pillow's own frame iterator starts: a PSD's layers
     from 1); False after its last one. Pillow says the end with `EOFError`, which is taken as the end once `n` reaches
     the image's own frame count (or passes it: a flattened PSD declares 0 layers and still has its one composite
-    page); an `EOFError` before that (an animated PNG that holds fewer frames than it declares), like any other error of
-    moving there (a later TIFF directory that is cut off, an unknown compression code), makes the image unreadable."""
+    page); an `EOFError` before that (a frame the image declares and does not hold), like any other error of moving
+    there (a later TIFF directory that is cut off, an unknown compression code; Pillow 13 says `OSError` for an animated
+    PNG that holds fewer frames than it declares), makes the image unreadable."""
     with _decoding():
         try:
             img.seek(getattr(img, "_min_frame", 0) + n)

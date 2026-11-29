@@ -162,6 +162,28 @@ def test_a_decompression_bomb_is_unreadable(entry, where, tmp_path, monkeypatch)
         _read(entry, data, tmp_path)
 
 
+def _apng_declaring_more_frames_than_it_holds() -> bytes:
+    """An animated PNG of two frames whose animation control chunk (acTL) declares three; its checksum is rewritten, so
+    the chunk itself is valid."""
+    data = _bytes(Image.new("L", (8, 8), "white"), "PNG", save_all=True, append_images=[Image.new("L", (8, 8), "black")])
+    at = data.index(b"acTL")
+    length = struct.unpack(">I", data[at - 4:at])[0]
+    body = struct.pack(">I", 3) + data[at + 8:at + 4 + length]  # num_frames 3; num_plays as it was
+    assert struct.unpack(">I", data[at + 4:at + 8])[0] == 2
+    return data[:at - 4] + _chunk(b"acTL", body) + data[at + 4 + length + 4:]
+
+
+@pytest.mark.parametrize("entry", ENTRY_POINTS)
+def test_an_animated_png_with_fewer_frames_than_it_declares_is_unreadable(entry, tmp_path):
+    """281: a real animated PNG at every entry point, beside the stand-in of `_to_frame`'s rule: the frame it declares
+    and does not hold makes the image unreadable. Pillow 13 raises `OSError` ("Truncated File Read") while it looks
+    for that frame, not the `EOFError` the stand-in raises, so the stand-in keeps that branch covered."""
+    data = _apng_declaring_more_frames_than_it_holds()
+    assert Image.open(io.BytesIO(data)).n_frames == 3
+    with pytest.raises(image_input.ImageUnreadable, match=r"^not a readable image: "):
+        _read(entry, data, tmp_path)
+
+
 @pytest.mark.parametrize("entry", ENTRY_POINTS)
 def test_a_broken_png_chunk_is_unreadable(entry, tmp_path):
     with pytest.raises(image_input.ImageUnreadable, match=r"^not a readable image: SyntaxError: broken PNG file"):

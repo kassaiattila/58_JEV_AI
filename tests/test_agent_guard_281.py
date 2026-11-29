@@ -355,7 +355,7 @@ def test_the_head_sha_comes_from_the_task_line_not_from_the_prose(guard, monkeyp
 @pytest.mark.parametrize("agent, tool", [("jav-reviewer", "Bash"), ("general-purpose", "Write"),
                                          ("jav-reviewer", HANDBACK_TOOL), ("general-purpose", HANDBACK_TOOL)])
 @pytest.mark.parametrize("tool_input", ["x", ["a"], 3, "", [], 0, False])  # an empty one is no object either
-def test_a_helpers_call_whose_input_is_not_an_object_is_refused(guard, monkeypatch, capsys, agent, tool,
+def test_a_helpers_call_whose_input_is_not_an_object_is_refused_but_a_report_goes_on(guard, monkeypatch, capsys, agent, tool,
                                                                 tool_input) -> None:
     payload = _call(agent, tool)
     payload["tool_input"] = tool_input
@@ -801,12 +801,10 @@ def test_a_broken_guard_never_traps_another_helpers_hand_back(guard, monkeypatch
 
 
 @pytest.mark.skipif(shutil.which("sh") is None, reason="needs a POSIX shell")
-@pytest.mark.skipif(shutil.which("sh") is None, reason="needs a POSIX shell")
 def test_a_missing_hook_script_without_guard_mode_is_a_plain_hook_error(tmp_path) -> None:
     """281: the hooks registered without --guard (SubagentStop, Stop, SessionStart, PreCompact): Python's own exit 2
     for a missing script used to hold every finished helper and block the lead's stop; it is a plain error now."""
     launcher = _launcher(tmp_path, 2, script=False)
-    (launcher.parent / "agent_guard.py").unlink(missing_ok=True)
     result = subprocess.run(["sh", launcher.as_posix(), "agent_guard.py", "reviewer-stop"], input="{}",
                             capture_output=True, text=True)
     assert result.returncode == 1
@@ -820,6 +818,14 @@ def test_a_helpers_hand_back_goes_on_when_the_guard_did_not_decide(tmp_path, cod
     """281: a finished helper is never trapped by a guard that could not decide (the guard itself does the same),
     in the spaced and the compact form of the hook's input."""
     assert _guarded(_launcher(tmp_path, code), HAND_BACK, compact).returncode == 1
+
+
+@pytest.mark.skipif(shutil.which("sh") is None, reason="needs a POSIX shell")
+@pytest.mark.parametrize("compact", [False, True])
+def test_a_report_that_quotes_the_tool_key_still_goes_on(tmp_path, compact) -> None:
+    """281: the message's own quotes are escaped, so a report that mentions the key is still one key, not two."""
+    payload = {**HAND_BACK, "tool_input": {"message": 'the payload was {"tool_name": "Write"}'}}
+    assert _guarded(_launcher(tmp_path, 1), payload, compact).returncode == 1
 
 
 @pytest.mark.skipif(shutil.which("sh") is None, reason="needs a POSIX shell")
@@ -892,6 +898,10 @@ def _run_raw(guard, monkeypatch, capsys, command: str, raw: str) -> tuple[int, s
     ('{"agent_type": "jav-reviewer", "tool_name": "Write", ', 2),  # a helper's input cut off: refused
     ('["agent_type", "jav-reviewer"]', 2),  # not an object
     ('{"tool_name": "Write", ', 1),  # the lead's: a visible warning, never a lock-out
+    # 281: a helper's report goes on, as the launcher lets it, in both forms; a nested key leaves it to the refusals
+    ('{"agent_type": "Explore", "tool_name": "SubagentHandback", ', 1),
+    ('{"agent_type":"Explore","tool_name":"SubagentHandback",', 1),
+    ('{"agent_type": "Explore", "tool_name": "Write", "tool_input": {"tool_name": "SubagentHandback"', 2),
 ])
 def test_an_unreadable_input_is_refused_for_a_helper_and_warned_about_for_the_lead(guard, monkeypatch, capsys, raw,
                                                                                    expected) -> None:

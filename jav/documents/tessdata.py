@@ -89,10 +89,12 @@ def _download(url: str, target: Path, opener: Opener) -> None:
 
 def fetch(folder: Path, *, opener: Opener = urllib.request.urlopen) -> list[FetchOutcome]:
     """Put every pinned language file that is missing into `folder`: each is downloaded beside its final name and
-    renamed only after its SHA-256 matched. A file already there is checked, never overwritten."""
+    renamed only after its SHA-256 matched. A file already there is checked, never overwritten. The source is checked
+    before the folder is made, so a refused source leaves no empty folder behind (281)."""
     files = pinned()
     if not files:
         raise LanguagePackError("configs/ocr.json names no pinned language packs (tesseract.language_packs.files)")
+    sources = {name: _source(name) for name in files}
     folder.mkdir(parents=True, exist_ok=True)
     outcomes: list[FetchOutcome] = []
     for name, sha in files.items():
@@ -104,7 +106,7 @@ def fetch(folder: Path, *, opener: Opener = urllib.request.urlopen) -> list[Fetc
                 outcomes.append(FetchOutcome(name, "kept_different",
                                              "another file is there; delete it to fetch the pinned one"))
             continue
-        url = _source(name)
+        url = sources[name]
         handle, tmp_name = tempfile.mkstemp(prefix=f".{name}-", suffix=".part", dir=folder)
         os.close(handle)
         tmp = Path(tmp_name)

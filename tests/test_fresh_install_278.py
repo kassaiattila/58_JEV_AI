@@ -119,8 +119,7 @@ def test_a_source_that_is_not_https_is_refused(tmp_path, monkeypatch) -> None:
         tessdata.fetch(folder, opener=_opener({}, asked))
     assert asked == []  # the address that is not https was never asked for
     assert list(workdir.iterdir()) == []  # nothing was written into the working directory
-    # `fetch` makes the folder before it reads the source; nothing was downloaded into it
-    assert not folder.exists() or list(folder.iterdir()) == []
+    assert not folder.exists()  # 281: the source is checked before the folder is made, so no empty folder is left
 
 
 def _no_engine(*_a, **_k):

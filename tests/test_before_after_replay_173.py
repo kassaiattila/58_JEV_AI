@@ -234,18 +234,42 @@ def test_inside_offline_no_request_leaves_and_everything_is_put_back(tmp_path) -
     assert dict(os.environ) == environment and ocr.CACHE_DIR == cache
 
 
+_URLLIB_ENTRIES = {"urllib": (urllib.request, "urlopen"), "the Azure client": (azure_di, "_urlopen")}
+
+
+@pytest.mark.parametrize("entry", list(_URLLIB_ENTRIES))
 @pytest.mark.parametrize("reached", ["answered", "http_error"])
-def test_offline_does_not_start_when_the_azure_client_reaches_the_network(tmp_path, monkeypatch, reached) -> None:
-    """281: the Azure client opens its requests through its own opener. Were that opener not sent to the closed port,
+def test_offline_does_not_start_when_a_urllib_entry_reaches_the_network(tmp_path, monkeypatch, entry, reached) -> None:
+    """281: urllib's own entry and the Azure client's opener are both probed. Were either not sent to the closed port,
     the replay must not start: an answer, or an HTTP error, means the request left. Everything is put back."""
     def reaching(request, timeout):
         if reached == "answered":
             return io.BytesIO(b"{}")
         raise urllib.error.HTTPError(request.full_url, 404, "not found", {}, io.BytesIO(b""))
 
-    monkeypatch.setattr(azure_di, "_urlopen", reaching)
+    monkeypatch.setattr(*_URLLIB_ENTRIES[entry], reaching)
     environment = dict(os.environ)
-    with pytest.raises(before_after.SnapshotError, match="the network is open for the Azure client"):
+    with pytest.raises(before_after.SnapshotError, match=f"the network is open for {entry}"):
+        with before_after_replay.offline(tmp_path):
+            pass
+    assert dict(os.environ) == environment
+
+
+@pytest.mark.parametrize("entry", list(_URLLIB_ENTRIES))
+@pytest.mark.parametrize("failure", [urllib.error.URLError(TimeoutError("timed out")),
+                                     urllib.error.URLError(OSError("no such host")),
+                                     urllib.error.URLError("a reason that is no error"),
+                                     ConnectionResetError("reset while the answer was read")])
+def test_offline_does_not_start_when_the_probe_fails_otherwise_than_at_the_closed_port(tmp_path, monkeypatch, entry,
+                                                                                       failure) -> None:
+    """281: only a connection refused at the closed port proves that nothing left; a timeout, a failed lookup or a
+    reset while the answer was read may follow a request that did."""
+    def failing(request, timeout):
+        raise failure
+
+    monkeypatch.setattr(*_URLLIB_ENTRIES[entry], failing)
+    environment = dict(os.environ)
+    with pytest.raises(before_after.SnapshotError, match=f"the network check for {entry} failed otherwise"):
         with before_after_replay.offline(tmp_path):
             pass
     assert dict(os.environ) == environment

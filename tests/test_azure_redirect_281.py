@@ -81,15 +81,16 @@ def _url(server: _Server, path: str) -> str:
 REDIRECTS = (301, 302, 303, 307, 308)
 
 
-def _direct_only() -> None:
-    if urllib.request.getproxies().get("http") and not urllib.request.proxy_bypass("127.0.0.1"):
-        pytest.skip("an http proxy is set for this machine: the local servers would not be reached directly")
+@pytest.fixture(autouse=True)
+def _direct(monkeypatch) -> None:
+    """The local servers are reached directly even where this machine names an http proxy (281: these tests used to
+    skip there). urllib reads the proxies when an opener is built, and the Azure client builds one for each request."""
+    monkeypatch.setattr(urllib.request, "getproxies", lambda: {})
 
 
 @contextmanager
 def _redirecting(status: int = 302) -> Iterator[tuple[_Server, _Server]]:
     """The resource redirects every request to a second host on plain http."""
-    _direct_only()
     with _server(200) as elsewhere, _server(status, {"Location": _url(elsewhere, "/elsewhere")}) as resource:
         yield resource, elsewhere
 
@@ -116,14 +117,26 @@ def test_a_start_redirected_elsewhere_is_answered_once_and_nothing_follows_it(st
                             time.monotonic() + 10)
         if raised.value.__cause__ is not None:
             raised.value.__cause__.close()
+    if status != 303:  # 281: the message says it was a redirect and how to set the endpoint
+        assert "redirected the analysis" in str(raised.value) and "final address" in str(raised.value)
     assert [method for method, _, _ in resource.seen] == ["POST"]  # a redirect is no load refusal: not repeated
     assert elsewhere.seen == []  # urllib's default opener turns the POST into a GET there, with the key
+
+
+def test_the_local_servers_are_reached_even_where_a_proxy_is_named(monkeypatch):
+    """281: the fixture above, not the machine, decides: a proxy named in the environment is not used."""
+    monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:9")
+    monkeypatch.setenv("http_proxy", "http://127.0.0.1:9")
+    with _redirecting(302) as (resource, _elsewhere):
+        with pytest.raises(urllib.error.HTTPError) as raised:
+            azure_di._urlopen(azure_di._request(_url(resource, "/documentintelligence/info"), KEY), timeout=5)
+        raised.value.close()
+    assert raised.value.code == 302 and len(resource.seen) == 1
 
 
 def test_a_redirect_to_an_address_urllib_cannot_parse_is_still_the_answer_it_is():
     """The answer came: it is a refusal naming the status, not "the request could not be built; nothing was sent"
     (urllib would raise ValueError while reading such a `Location`, had a handler read it)."""
-    _direct_only()
     with _server(302, {"Location": "http://[x/"}) as resource:
         with pytest.raises(azure_di.AzureDiRefused, match=r"HTTP 302") as raised:
             azure_di._start(_url(resource, "/analyze"), b"%PDF-1.4 test", KEY, azure_di.Limits(timeout_s=10),
