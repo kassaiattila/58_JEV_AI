@@ -173,12 +173,14 @@ def engine(want: str | None = None) -> str:
     """`native` | `azure_di`, by the requested engine (parameter > env > config `engine`: one of `ENGINES`) and by
     availability; `NoOcrEngine` if the local one is missing. `azure_di` is PAID: `auto` never picks it. 279: the
     legacy Docker engine is gone; asking for it is an error that says so. 281 (O1): any other name is
-    `UnknownOcrEngine`, so a typo is never read as a missing local engine (which the escalation hands to Azure)."""
+    `UnknownOcrEngine`, so a typo is never read as a missing local engine (which the escalation hands to Azure); the
+    retired `docker` is one too, with its own message."""
     want = want or os.environ.get(ENGINE_ENV) or _CFG["engine"]
     if want == "azure_di":
         return "azure_di"
     if want == "docker":
-        raise NoOcrEngine("the Docker OCR engine (the legacy sidecar's image) was removed in 279; use native or azure_di")
+        raise UnknownOcrEngine("the Docker OCR engine (the legacy sidecar's image) was removed in 279; use native or "
+                               "azure_di")
     if want not in ENGINES:
         raise UnknownOcrEngine(f"unknown OCR engine {want!r}: the allowed values are {', '.join(ENGINES)} (the "
                                f"parameter, {ENGINE_ENV} or configs/ocr.json engine)")
@@ -666,7 +668,8 @@ def ocr_with_escalation(path: str | Path, *, page_count: int | None = None, use_
         first.ocr["escalation_blocked"] = exc.reason
         inputs["attempt"] = {"blocked": exc.reason}
         return first, False
-    except OcrUnavailableError:  # 121: the call failed or its outcome is unknown; before 121 this was silent
+    except OcrUnavailableError as exc:  # 121: the call failed or its outcome is unknown; before 121 this was silent
+        log.warning("OCR escalation of %s unavailable: %s: %s", Path(path).name, type(exc).__name__, exc)  # 281
         first.ocr["escalation_blocked"] = "unavailable"
         inputs["attempt"] = {"blocked": "unavailable"}
         return first, False
@@ -818,6 +821,7 @@ def status() -> dict[str, Any]:
     except OcrUnavailableError as exc:
         out["engine"] = None
         out["error"] = str(exc)
+        out["error_kind"] = type(exc).__name__  # 281: a mistyped engine name is no missing installation
     packs = tessdata.state(tessdata_dir())  # 278: the required ones missing, and pinned ones that differ
     out["tessdata"] = packs["present"]
     out["tessdata_dir"] = packs["folder"]

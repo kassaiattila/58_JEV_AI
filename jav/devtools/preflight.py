@@ -351,6 +351,8 @@ def ocr_status() -> tuple[bool, str]:
 
     s = ocr.status()
     azure = azure_notice(s["azure"])
+    if not s.get("engine") and s.get("error_kind") == "UnknownOcrEngine":  # 281: a typo, not a missing installation
+        return True, f"no OCR engine: {s.get('error')} (correct the engine name; scans are not recognised); {azure}"
     if not s.get("engine"):
         return True, f"no OCR engine: {s.get('error', 'not found')} (install Tesseract 5: docs/guides/SETUP.md section 3); {azure}"
     msg = f"{s['engine']} {s.get('engine_version', '')}".strip()

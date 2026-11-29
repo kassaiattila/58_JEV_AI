@@ -78,7 +78,7 @@ def test_nothing_of_the_legacy_ocr_routes_is_left_in_the_framework():
 def test_the_docker_engine_is_refused_by_name(monkeypatch):
     ocr.engine.cache_clear()
     try:
-        with pytest.raises(ocr.NoOcrEngine, match="removed in 279"):
+        with pytest.raises(ocr.UnknownOcrEngine, match="removed in 279"):  # 281: never read as a missing engine
             ocr.engine("docker")
     finally:
         ocr.engine.cache_clear()
