@@ -15,7 +15,11 @@ Rules:
   into plain grey or RGB pixels, compressed without loss (`FlateDecode`);
 - the camera's orientation mark (EXIF) is applied, so a photo taken sideways is read upright; transparency is laid on
   white;
-- the frames of a TIFF are the pages, up to the input limit's page count (`configs/service.json`).
+- the frames of a TIFF are the pages, up to the input limit's page count (`configs/service.json`);
+- 281: every error Pillow raises while it opens, loads, reads the camera data or moves to a later frame comes out as
+  `ImageUnreadable` (with a short form of the cause), so the worker fails the item at once instead of retrying the same
+  failure: `page_count`, `pdf_bytes` and `pdf_for` raise nothing else for a bad image. Our own page building stays
+  outside that conversion, so a programming error keeps its name.
 
 Reuse (CLAUDE.md §3): new. The legacy sidecar sent images to Azure as they were and had no local route for them; here an
 image takes the PDF route the framework already has.
@@ -25,8 +29,11 @@ from __future__ import annotations
 
 import io
 import os
+import struct
 import tempfile
 import zlib
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -34,6 +41,13 @@ from jav.core import cfg
 
 IMAGE_SUFFIXES = (".jpg", ".jpeg", ".png", ".tif", ".tiff")
 _EXIF_ORIENTATION = 0x0112
+# 281: what Pillow raises for bytes it cannot decode, besides its decompression-bomb error (an `Exception` of its own):
+# a cut-off file or a frame that cannot be loaded (`OSError`, with `UnidentifiedImageError`), a broken PNG chunk or
+# camera data that is no TIFF block (`SyntaxError`), a value out of range (`ValueError`), and, while it moves to a later
+# frame, a directory without dimensions (`TypeError`), an unknown compression code (`KeyError`), a short read
+# (`IndexError`, `struct.error`) or an end before the frame count the image declares (`EOFError`)
+_DECODING_ERRORS = (OSError, SyntaxError, ValueError, TypeError, KeyError, IndexError, EOFError, struct.error)
+_CAUSE_CHARS = 120  # the cause's name and message in the error text, on one line
 
 
 class ImageUnreadable(ValueError):
@@ -79,25 +93,69 @@ def _flat(img) -> _Page:
     return _Page(img.width, img.height, colour, "/FlateDecode", zlib.compress(img.tobytes(), 6))
 
 
-def _pages(data: bytes) -> list[_Page]:
-    from PIL import Image, ImageOps, ImageSequence, UnidentifiedImageError
+def _cause(exc: BaseException) -> str:
+    """The cause of an unreadable image on one short line: its name and message. The message of
+    `UnidentifiedImageError` only names our in-memory buffer (with its address), so it is left out."""
+    from PIL import UnidentifiedImageError
+
+    name = "struct.error" if isinstance(exc, struct.error) else type(exc).__name__
+    message = "" if isinstance(exc, UnidentifiedImageError) else " ".join(str(exc).split())
+    cause = f"{name}: {message}" if message else name
+    return cause if len(cause) <= _CAUSE_CHARS else cause[: _CAUSE_CHARS - 1] + "…"
+
+
+@contextmanager
+def _decoding() -> Iterator[None]:
+    """281: an error Pillow raises inside the block comes out as `ImageUnreadable` ("not a readable image: " and the
+    cause). Only Pillow's own steps run inside it (opening, loading, the camera data, moving to a frame), so an error
+    of our own (in `_flat` or the page building) keeps its name; our own `ImageUnreadable` passes through as it is."""
+    from PIL import Image
 
     try:
+        yield
+    except ImageUnreadable:
+        raise
+    except (Image.DecompressionBombError, *_DECODING_ERRORS) as exc:
+        raise ImageUnreadable(f"not a readable image: {_cause(exc)}") from exc
+
+
+def _to_frame(img, n: int) -> bool:
+    """Moves `img` to its `n`-th frame (counted from 0, from where Pillow's own frame iterator starts: a PSD's layers
+    from 1); False after its last one. Pillow says the end with `EOFError`, which is taken as the end once `n` reaches
+    the image's own frame count (or passes it: a flattened PSD declares 0 layers and still has its one composite
+    page); an `EOFError` before that (an animated PNG that holds fewer frames than it declares), like any other error of
+    moving there (a later TIFF directory that is cut off, an unknown compression code), makes the image unreadable."""
+    with _decoding():
+        try:
+            img.seek(getattr(img, "_min_frame", 0) + n)
+        except EOFError:
+            if n >= getattr(img, "n_frames", 1):
+                return False
+            raise
+    return True
+
+
+def _pages(data: bytes) -> list[_Page]:
+    from PIL import Image, ImageOps
+
+    with _decoding():
         img = Image.open(io.BytesIO(data))
         img.load()
-    except (UnidentifiedImageError, OSError, ValueError) as exc:
-        raise ImageUnreadable(f"not a readable image: {type(exc).__name__}") from exc
+        orientation = img.getexif().get(_EXIF_ORIENTATION, 1) if img.format == "JPEG" else 1
     if img.format == "JPEG":
-        upright = img.getexif().get(_EXIF_ORIENTATION, 1) in (0, 1)
-        if upright and img.mode in ("L", "RGB"):
+        if orientation in (0, 1) and img.mode in ("L", "RGB"):
             return [_Page(img.width, img.height, "/DeviceGray" if img.mode == "L" else "/DeviceRGB", "/DCTDecode", data)]
-        return [_flat(ImageOps.exif_transpose(img))]
-    limit = _max_pages()
+        with _decoding():
+            img = ImageOps.exif_transpose(img)
+        return [_flat(img)]
+    limit = _max_pages()  # the input limit is configuration, not decoding: read outside the conversion
     pages: list[_Page] = []
-    for n, frame in enumerate(ImageSequence.Iterator(img)):
-        if n >= limit:
+    while _to_frame(img, len(pages)):
+        if len(pages) >= limit:
             raise ImageUnreadable(f"the image has more than {limit} frames")
-        pages.append(_flat(ImageOps.exif_transpose(frame.copy())))
+        with _decoding():  # a later frame's pixels are loaded only here, by the copy
+            frame = ImageOps.exif_transpose(img.copy())
+        pages.append(_flat(frame))
     return pages
 
 
