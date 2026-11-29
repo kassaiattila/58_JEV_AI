@@ -271,7 +271,7 @@ def test_azure_is_sent_the_frozen_copy_itself(env, monkeypatch):
     monkeypatch.setenv(azure_di.ENDPOINT_ENV, ENDPOINT)
     monkeypatch.setenv(azure_di.KEY_ENV, "test-key-not-real")
     fake = FakeAzure()
-    with patch("urllib.request.urlopen", fake), patch.object(azure_di.time, "sleep"):
+    with patch("jav.documents.azure_di._urlopen", fake), patch.object(azure_di.time, "sleep"):
         ocr.azure_words(instance)
     assert [r.data for r in fake.post_requests] == [instance.read_bytes()]
     assert _sha(instance.read_bytes()) == digest

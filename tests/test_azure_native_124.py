@@ -33,7 +33,7 @@ def _detect_ocr(source, scope: str = "run-on"):
 
 
 def test_detection_names_the_azure_recognition_whose_text_went_on(weak_scan, keys):  # noqa: F811
-    with patch("urllib.request.urlopen", FakeAzure()):
+    with patch("jav.documents.azure_di._urlopen", FakeAzure()):
         state = _detect_ocr(weak_scan)
     assert "Payable 1000" in state.lines
     assert state.ocr_recognition == ocr.recognition_digest(azure_di.evidence(RESULT["analyzeResult"]))
@@ -295,7 +295,7 @@ def run_native(source, ref, *, budgets: dict, recognition: str | None = None, fa
         source_path=str(source), read_path=str(source), original_name="original.pdf",
         expected_sha256=ref.source_sha256, recipe_hash="a" * 16, engine="gpt", use_cache=False, ocr=True,
         recognition=recognition)
-    with calls.measurement("native-run", budgets), patch("urllib.request.urlopen", fake or FakeAzure()), \
+    with calls.measurement("native-run", budgets), patch("jav.documents.azure_di._urlopen", fake or FakeAzure()), \
             patch.object(azure_di.time, "sleep"):
         _, _, state = app.run(halt_after=flow_native.TERMINALS)
     return state.data

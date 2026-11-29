@@ -200,14 +200,18 @@ def _network_closed() -> None:
         pass
     else:
         raise SnapshotError("the network is open for httpx2: the replay could reach a provider")
-    try:
-        urllib.request.urlopen(_NETWORK_PROBE, timeout=5)  # a fixed https address
-    except urllib.error.HTTPError as exc:  # an answer: the request left
-        raise SnapshotError("the network is open for urllib: the replay could reach a provider") from exc
-    except OSError:  # URLError is one: the connection to the closed port was refused
-        pass
-    else:
-        raise SnapshotError("the network is open for urllib: the replay could reach a provider")
+    from jav.documents import azure_di
+
+    # 281: the Azure client opens its requests through its own opener (it refuses redirects), so it is probed too
+    for name, open_ in (("urllib", urllib.request.urlopen), ("the Azure client", azure_di._urlopen)):
+        try:
+            open_(urllib.request.Request(_NETWORK_PROBE), timeout=5)  # a fixed https address
+        except urllib.error.HTTPError as exc:  # an answer: the request left
+            raise SnapshotError(f"the network is open for {name}: the replay could reach a provider") from exc
+        except OSError:  # URLError is one: the connection to the closed port was refused
+            pass
+        else:
+            raise SnapshotError(f"the network is open for {name}: the replay could reach a provider")
 
 
 def _no_rates(url: str, body: bytes, headers: dict[str, str], timeout: float) -> bytes:

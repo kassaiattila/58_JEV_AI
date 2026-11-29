@@ -42,7 +42,7 @@ def azure_env(tmp_path, monkeypatch):
 
     monkeypatch.setattr(ocr, "ocr_pdf", ocr_pdf)
     fake = FakeAzure()
-    with store.use_store(tmp_path / "w.sqlite"), patch("urllib.request.urlopen", fake), patch.object(azure_di.time, "sleep"):
+    with store.use_store(tmp_path / "w.sqlite"), patch("jav.documents.azure_di._urlopen", fake), patch.object(azure_di.time, "sleep"):
         yield source, fake.post_requests
 
 

@@ -8,9 +8,12 @@ leaves stopped runs out; the queue hands over one given job.
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import shutil
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 import pytest
@@ -22,6 +25,7 @@ from jav.core import store
 from jav.ai import jev as jev_mod
 from jav.runtime import worker
 from jav.core import queue
+from jav.documents import azure_di
 from tests.pdfgen import INVOICE_LINES, write_text_pdf
 
 
@@ -223,7 +227,28 @@ def test_inside_offline_no_request_leaves_and_everything_is_put_back(tmp_path) -
         assert all(os.environ[name] == before_after_replay.PLACEHOLDER_KEY for name in API_KEY_ENV_VARS)
         assert os.environ["HTTPS_PROXY"] == before_after_replay.CLOSED_PROXY
         assert ocr.CACHE_DIR == tmp_path / "ocr-cache"
+        # 281: the Azure client's own opener goes to the closed port too (refused there, not a name lookup that failed)
+        with pytest.raises(urllib.error.URLError) as raised:
+            azure_di._urlopen(urllib.request.Request("https://example.invalid/"), timeout=5)
+        assert isinstance(raised.value.reason, ConnectionRefusedError), raised.value.reason
     assert dict(os.environ) == environment and ocr.CACHE_DIR == cache
+
+
+@pytest.mark.parametrize("reached", ["answered", "http_error"])
+def test_offline_does_not_start_when_the_azure_client_reaches_the_network(tmp_path, monkeypatch, reached) -> None:
+    """281: the Azure client opens its requests through its own opener. Were that opener not sent to the closed port,
+    the replay must not start: an answer, or an HTTP error, means the request left. Everything is put back."""
+    def reaching(request, timeout):
+        if reached == "answered":
+            return io.BytesIO(b"{}")
+        raise urllib.error.HTTPError(request.full_url, 404, "not found", {}, io.BytesIO(b""))
+
+    monkeypatch.setattr(azure_di, "_urlopen", reaching)
+    environment = dict(os.environ)
+    with pytest.raises(before_after.SnapshotError, match="the network is open for the Azure client"):
+        with before_after_replay.offline(tmp_path):
+            pass
+    assert dict(os.environ) == environment
 
 
 def test_random_identifiers_repeat_per_item_inside_a_replay_only() -> None:

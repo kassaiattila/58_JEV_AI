@@ -104,6 +104,10 @@ In a report this is followed by an evidence line (raw run, receipt, commit) and 
    EveryInc/compound-engineering-plugin's ce-compound, MIT). One that recurs gets its cheapest lasting form instead of
    another line in the handoff: a guard, a test, a check, or a rule line in `CLAUDE.md` §7 or
    [PITFALLS](PITFALLS.md). It is written on the current stage branch before its merge; after the merge it becomes a
-   backlog item with its id, for the next stage branch, and never goes straight onto `main`. The handoff names only
-   that rule or id; a pitfall seen once stays one line.
-7. `python -m jav.cli preflight` is green → commit (codebase files only, on a stage branch, never straight onto `main`) → handoff with the commit hash (the handoff stays local and is not committed).
+   backlog item with its id, for the next stage branch, and never goes straight onto `main`. At a close before the
+   merge (an owner stop, the session's end), a lasting form committed after the reviews needs every required review
+   again; at an owner stop it goes into the plan's progress section instead, for after the answer. The handoff names
+   only that rule or id; a pitfall seen once stays one line.
+7. `python -m jav.cli preflight` is green → commit (codebase files only): on the current stage branch before its merge;
+   after the merge on the next stage branch, through the review gate (a backlog item until that branch exists); never
+   straight onto `main`, and never onto a branch already merged, where it would silently stay out of `main` → handoff with the commit hash (the handoff stays local and is not committed).

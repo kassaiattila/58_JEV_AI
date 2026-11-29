@@ -94,7 +94,7 @@ def _system(where: Path, name: str) -> sqlite3.Connection:
 
 
 def set_system(where: Path, name: str, key: str, value: str) -> None:
-    """A switch of a stand-in system: the provider's `delay_s`, the receiver's `lose_reply`."""
+    """A switch of a stand-in system: the provider's `delay_s` and `hold`, the receiver's `lose_reply`."""
     with closing(_system(where, name)) as c, c:
         c.execute("INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                   (key, value))
@@ -112,12 +112,27 @@ def _setting(c: sqlite3.Connection, key: str) -> str | None:
     return row[0] if row else None
 
 
+HOLD_MAX_S = 120.0
+
+
+def _held(where: Path) -> None:
+    """281: while the provider's `hold` switch is "1", a call that has reached it waits (at most `HOLD_MAX_S`), so a
+    test lets it finish once the state it wants to see is there, however slowly a loaded machine starts a worker."""
+    end = time.monotonic() + HOLD_MAX_S
+    while time.monotonic() < end:
+        with closing(_system(where, "provider")) as c:
+            if _setting(c, "hold") != "1":
+                return
+        time.sleep(0.05)
+
+
 def _call_provider(where: Path, case_id: str, items: list[dict[str, Any]]) -> calls.Outcome:
     with closing(_system(where, "provider")) as c, c:
         c.execute("INSERT INTO calls(key, at) VALUES (?,?)", (case_id, time.time()))
         delay = _setting(c, "delay_s")
     if delay is not None:
         time.sleep(float(delay))
+    _held(where)
     crash("pricing_in_flight")
     total = sum((UNIT_PRICE * int(item["qty"]) for item in items), Decimal("0"))
     return calls.Outcome(response={"total": str(total)}, model="invented-pricer-1", cost_usd=BILLED_USD)
