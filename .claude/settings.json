@@ -11,9 +11,6 @@
   "enabledPlugins": {
     "claude-md-management@claude-plugins-official": false
   },
-  "worktree": {
-    "baseRef": "head"
-  },
   "hooks": {
     "SessionStart": [
       {

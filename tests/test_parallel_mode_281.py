@@ -71,6 +71,10 @@ def guard(repo, monkeypatch):
     monkeypatch.setattr(module, "ATTEMPTS", runs / "parallel" / "stop-attempts.json")
     monkeypatch.setattr(module, "CANARY", runs / "parallel" / "canary.json")
     monkeypatch.setattr(module, "STATE", repo / ".claude" / "parallel" / "state.json")
+    definition = repo / ".claude" / "agents" / "jav-implementer.md"  # as before the rollback: the mode can be tried
+    definition.parent.mkdir(parents=True, exist_ok=True)
+    definition.write_text("---\nname: jav-implementer\n---\n", encoding="utf-8")
+    monkeypatch.setattr(module, "IMPLEMENTER_DEFINITION", definition)
     for name in module.load_config()["parallel"]["key_variables"]:
         monkeypatch.delenv(name, raising=False)
     return module
@@ -744,19 +748,33 @@ def test_the_key_variables_cover_every_key_the_project_reads() -> None:
     assert secret <= names, secret - names
 
 
-def test_the_settings_and_the_agent_definition_wire_the_implementer() -> None:
+def test_the_parallel_mode_is_rolled_back_but_its_guard_stays() -> None:
+    """The owner's decision after the pilot: the implementer's definition, its skill and worktree.baseRef are gone, and
+    the guard's part stays dormant (its stop hook too). Its refusals are tested on the synthetic checkout below."""
     settings = json.loads((ROOT / ".claude" / "settings.json").read_text(encoding="utf-8"))
-    assert settings["worktree"]["baseRef"] == "head"
+    assert "baseRef" not in (settings.get("worktree") or {})
     stops = [g for g in settings["hooks"]["SubagentStop"] if g.get("matcher") == "jav-implementer"]
     assert stops and "agent_guard.py implementer-stop" in stops[0]["hooks"][0]["command"]
-    agent = (ROOT / ".claude" / "agents" / "jav-implementer.md").read_text(encoding="utf-8")
-    front = agent.split("---", 2)[1]
-    assert "isolation: worktree" in front and "name: jav-implementer" in front
-    for tool in ("Agent", "PowerShell", "WebFetch", "WebSearch", "NotebookEdit"):
-        assert tool in front.split("disallowedTools:", 1)[1].splitlines()[0]
-    for field in ("- Slice:", "- Branch:", "- Head SHA:", "- Files changed:", "- Tests run:",
-                  "- Preflight (skip pytest):", "- Reuse:", "- Open questions:", "- Notes for the lead:"):
-        assert field in agent  # the report format the guard checks
+    assert not (ROOT / ".claude" / "agents" / "jav-implementer.md").exists()
+    assert not (ROOT / ".claude" / "skills" / "jav-parallel-work").exists()
+
+
+def test_without_the_implementers_definition_nothing_starts_or_switches_on(mode_on, monkeypatch, capsys, repo) -> None:
+    """Rolled back: no implementer starts, even under a state switched on before the rollback; `on` refuses and saves
+    nothing; the doctor needs no worktree.baseRef."""
+    guard = mode_on
+    _cli(guard, capsys, "issue", "S1")
+    guard.IMPLEMENTER_DEFINITION.unlink()
+    code, _, err = _hook(guard, monkeypatch, capsys, "pre-tool-use", _start("S1"))
+    assert code == 2 and "the parallel mode is rolled back: jav-implementer.md is absent" in err
+    assert _read(repo, "S1")["status"] == "issued"
+    _state(guard, enabled=False)
+    code, out = _cli(guard, capsys, "on", "--stage-branch", STAGE)
+    assert code == 1 and "the parallel mode is rolled back: jav-implementer.md is absent" in out
+    assert json.loads(guard.STATE.read_text(encoding="utf-8"))["enabled"] is False
+    base = [(ok, line) for ok, line in guard.doctor_static() if line.startswith("worktree.baseRef")]
+    assert base == [(True, "worktree.baseRef = None: not needed, the parallel mode is rolled back (no "
+                           "jav-implementer.md)")]
 
 
 def _log(guard) -> list[dict]:
@@ -1097,11 +1115,14 @@ def test_the_doctor_checks_the_implementers_stop_hook_and_the_worktree_base(guar
         return ([ok for ok, line in checks if "implementer-stop for jav-implementer" in line],
                 [ok for ok, line in checks if line.startswith("worktree.baseRef")])
 
-    assert two() == ([True], [True])  # the real settings
+    # the real settings, rolled back: the stop hook stays; a restored definition would need worktree.baseRef again
+    assert two() == ([True], [False])
     synthetic = tmp_path / "settings.json"
     synthetic.write_text(json.dumps({"hooks": {}}), encoding="utf-8")
     monkeypatch.setattr(guard, "SETTINGS", synthetic)
     assert two() == ([False], [False])
+    synthetic.write_text(json.dumps({"hooks": {}, "worktree": {"baseRef": "head"}}), encoding="utf-8")
+    assert two() == ([False], [True])
 
 
 # --- the stage review's second round ---------------------------------------------------------------------------------

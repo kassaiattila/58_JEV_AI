@@ -28,8 +28,10 @@ import http.client
 import io
 import json
 import logging
+import math
 import os
 import shutil
+import sqlite3
 import statistics
 import subprocess
 import sys
@@ -258,11 +260,41 @@ def azure_words(path: Path, *, pages: str | None = None) -> tuple[list[list[dict
         failure = OcrUnavailableError(f"azure_di: {exc}")
         failure.known_outcome = _calls().Outcome(response=None, model=AZURE_DI_MODEL, cost_usd=Decimal(0))  # type: ignore[attr-defined]
         raise failure from exc
-    except (azure_di.AzureDiError, azure_di.AzureOutcomeUnknown, OSError, ValueError,
-            http.client.HTTPException) as exc:  # 281: an answer the HTTP client could not read, too
+    except (azure_di.AzureDiError, azure_di.AzureOutcomeUnknown, OSError, ValueError, http.client.InvalidURL) as exc:
         raise OcrUnavailableError(f"azure_di: {exc}") from exc
-    save_recognition(found)  # 123: the original, for a verifiable handover to the native reader
-    return azure_evidence_words(found)
+    except http.client.HTTPException as exc:  # 281: an answer the HTTP client could not read came after sending
+        raise _billed_but_unread(path, "the answer could not be read", exc)  # its chain names the unknown outcome
+    try:
+        save_recognition(found)  # 123: the original, for a verifiable handover to the native reader
+        return azure_evidence_words(found)
+    # 281: the analysis is billed by now; any failure here (a busy store, a word the reader cannot use) is uncertain
+    except Exception as exc:  # noqa: BLE001 - converted with its cause and logged, never swallowed
+        raise _billed_but_unread(path, "the recognition could not be kept or read", exc)  # its chain names the unknown outcome
+
+
+def _billed_but_unread(path: Path, what: str, exc: Exception) -> OcrUnavailableError:
+    """281: an error after Azure accepted the analysis, as an unavailable recognition whose outcome is unknown: the call
+    log reads it as uncertain (its maximum stays reserved and it is never sent again by itself). Logged with its cause,
+    which the error keeps."""
+    # the class only: a message can quote the answer (a confidence that is no number), which is no log's business
+    log.warning("Azure recognition of %s after the analysis was accepted: %s (%s)", Path(path).name, what,
+                type(exc).__name__)
+    unknown = azure_di.AzureOutcomeUnknown(f"azure_di: {what} ({type(exc).__name__})")
+    unknown.__cause__ = exc
+    failure = OcrUnavailableError(str(unknown))
+    failure.__cause__ = unknown
+    return failure
+
+
+def _ledger_row(store: Any, **row: Any) -> None:
+    """281: a physical Azure call's ledger row. The analysis is billed by now, so a store too busy to write the row
+    must not turn the call into a failure the worker repeats (and pays for again): the row is logged instead, with
+    what it would have held, and the call log keeps the call's own outcome."""
+    try:
+        store.ledger_add(**row, config_hash=config_hash())  # the configuration's identity is read from the store, too
+    except sqlite3.Error as exc:
+        log.error("the ledger row of an Azure call could not be written (%s): run %s, model %s, cost %s USD, error %s",
+                  type(exc).__name__, row.get("run_id"), row.get("model"), row.get("cost_usd"), row.get("error"))
 
 
 def _calls():
@@ -283,9 +315,10 @@ def azure_recognise(path: Path) -> tuple[list[list[dict[str, Any]]], list[float]
     (`jav.core.calls.current()`) the pages to be read are reserved at the Azure price from the run's Azure budget
     before the service is called; without an Azure budget, with too little of it, or after an attempt with an unknown
     outcome, the network is never reached (`AzureBlocked`). A repeated item gets the saved answer, not a second paid
-    call. Every physical call also gets a ledger row, on the command-line path too. 279: an installation that switched
-    the provider off is never sent anything (`switched_off`); at most `max_pages` pages are read (`azure_page_plan`); a
-    start the service refused costs 0 in the call log."""
+    call. Every physical call also gets a ledger row, on the command-line path too (281: a row the store refuses is
+    logged at error level with what it would have held, so a billed call never fails over it).
+    279: an installation that switched the provider off is never sent anything (`switched_off`); at most `max_pages`
+    pages are read (`azure_page_plan`); a start the service refused costs 0 in the call log."""
     from jav.core import providers, store
 
     calls = _calls()
@@ -305,14 +338,14 @@ def azure_recognise(path: Path) -> tuple[list[list[dict[str, Any]]], list[float]
         try:
             pages, confs, meta = azure_words(path, pages=page_range)
         except OcrUnavailableError as exc:
-            store.ledger_add(run_id=ledger_run, step="ocr_azure", provider=AZURE_PROVIDER, model=AZURE_DI_MODEL,
-                             input_tokens=None, output_tokens=None, cost_usd=None, seconds=observability.since(t0),
-                             config_hash=config_hash(), error=type(exc).__name__)
+            _ledger_row(store, run_id=ledger_run, step="ocr_azure", provider=AZURE_PROVIDER, model=AZURE_DI_MODEL,
+                        input_tokens=None, output_tokens=None, cost_usd=None, seconds=observability.since(t0),
+                        error=type(exc).__name__)
             raise
         cost = AZURE_USD_PER_PAGE * len(pages)
         model = meta.get("model_id") or AZURE_DI_MODEL
-        store.ledger_add(run_id=ledger_run, step="ocr_azure", provider=AZURE_PROVIDER, model=model, input_tokens=None,
-                         output_tokens=None, cost_usd=float(cost), seconds=observability.since(t0), config_hash=config_hash())
+        _ledger_row(store, run_id=ledger_run, step="ocr_azure", provider=AZURE_PROVIDER, model=model, input_tokens=None,
+                    output_tokens=None, cost_usd=float(cost), seconds=observability.since(t0))
         return calls.Outcome(response={"pages": pages, "confs": confs, "meta": meta}, model=model, cost_usd=cost)
 
     max_cost = (AZURE_USD_PER_PAGE * n_pages).quantize(Decimal("0.000001"), rounding=ROUND_CEILING)
@@ -381,7 +414,12 @@ def azure_evidence_words(evidence: dict[str, Any]) -> tuple[list[list[dict[str, 
                 continue
             xs, ys = poly[0::2], poly[1::2]
             conf = float(w["confidence"]) * 100 if w.get("confidence") is not None else -1.0
-            words.append({"text": text, "x0": min(xs) * scale, "x1": max(xs) * scale, "top": min(ys) * scale, "bottom": max(ys) * scale, "conf": conf})
+            word = {"text": text, "x0": min(xs) * scale, "x1": max(xs) * scale, "top": min(ys) * scale,
+                    "bottom": max(ys) * scale, "conf": conf}
+            # 281: a "NaN" text, or a value that overflows when scaled, would only fail when the answer is saved
+            if not all(math.isfinite(word[k]) for k in ("x0", "x1", "top", "bottom", "conf")):
+                raise ValueError("a recognised word's position or confidence is no finite number")
+            words.append(word)
             if conf >= 0:
                 confs.append(conf)
         pages.append(words)

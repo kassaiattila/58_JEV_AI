@@ -70,8 +70,11 @@ class FakeAzure:
         if "/documentintelligence/info" in request.full_url:
             if isinstance(self.info, BaseException):
                 raise self.info
+            if isinstance(self.info, bytes):  # 281: an answer that is no JSON the encoder could write
+                return Reply(self.info)
             return Reply(json.dumps(self.info if self.info is not None else INFO).encode("utf-8"))
         answer = self.polls.pop(0)
         if isinstance(answer, BaseException):
             raise answer
-        return Reply(json.dumps(answer).encode("utf-8"), 200, {"Retry-After": "0"})
+        body = answer if isinstance(answer, bytes) else json.dumps(answer).encode("utf-8")  # 281: bytes go as they are
+        return Reply(body, 200, {"Retry-After": "0"})

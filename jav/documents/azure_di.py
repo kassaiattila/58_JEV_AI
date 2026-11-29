@@ -224,8 +224,12 @@ def analyze(path: Path, *, model: str, api_version: str, limits: Limits, pages: 
         wait = _retry_after(resp, limits.poll_s)
     # From here the analysis is accepted and may be billed: every failure is an unknown outcome, raised without its
     # transport cause, so that the call log does not read a later connection error as "never sent".
-    op = urllib.parse.urlsplit(operation or "")
-    if op.scheme != "https" or op.hostname != endpoint.hostname:
+    try:
+        op = urllib.parse.urlsplit(operation or "")
+        trusted = op.scheme == "https" and op.hostname == endpoint.hostname
+    except ValueError:  # 281: an address that cannot be read (an unbalanced bracket, say) is no result address either
+        trusted = False
+    if not trusted:
         raise AzureOutcomeUnknown("azure_di: the result address is missing or on another host; the key is not sent there")
     while True:
         if time.monotonic() >= deadline:
@@ -243,13 +247,24 @@ def analyze(path: Path, *, model: str, api_version: str, limits: Limits, pages: 
             raise AzureOutcomeUnknown(f"azure_di: the result could not be read (HTTP {exc.code})") from None
         except AzureOutcomeUnknown:
             raise
-        except (OSError, ValueError, http.client.HTTPException) as exc:  # 281: or a broken or cut answer
+        # 281: or a broken or cut answer, or one too deeply nested to be parsed
+        except (OSError, ValueError, http.client.HTTPException, RecursionError, MemoryError) as exc:
             raise AzureOutcomeUnknown(f"azure_di: the result could not be read ({type(exc).__name__})") from None
+        if not isinstance(answer, dict):  # 281: valid JSON, but no answer object
+            raise AzureOutcomeUnknown(f"azure_di: the result answer is no object ({type(answer).__name__})")
         status = answer.get("status")
         if status == "succeeded":
-            return evidence(answer.get("analyzeResult") or {})
+            try:
+                found = evidence(answer.get("analyzeResult") or {})
+            except (AttributeError, TypeError) as exc:  # 281: a succeeded result of a shape the reader cannot use
+                raise AzureOutcomeUnknown(f"azure_di: the succeeded result could not be read ({type(exc).__name__})"
+                                          ) from None
+            if not found["pages"]:  # 281: billed for the pages it analysed, so never settled at 0 as an empty result
+                raise AzureOutcomeUnknown("azure_di: the succeeded result holds no page")
+            return found
         if status == "failed":
-            code = ((answer.get("error") or {}).get("code")) or "unknown"
+            error = answer.get("error")
+            code = (error.get("code") if isinstance(error, dict) else None) or "unknown"
             raise AzureDiError(f"azure_di: the analysis failed ({code})")
         if status not in ("notStarted", "running"):
             raise AzureOutcomeUnknown(f"azure_di: unexpected analysis status {status!r}")
@@ -312,7 +327,8 @@ def check(*, api_version: str, timeout_s: float = 15.0) -> CheckResult:
             answer = _read_json(resp)
         except (OSError, http.client.HTTPException) as exc:  # the answer broke off while it was read (281: or was cut)
             return _check_failed("unreachable", host, _cause(exc))
-        except (ValueError, AzureOutcomeUnknown) as exc:  # 281: an answer came, but not JSON (or UTF-8), or too large
+        # 281: an answer came, but not JSON (or UTF-8), too large, or too deeply nested
+        except (ValueError, AzureOutcomeUnknown, RecursionError) as exc:
             return _check_failed("bad_answer", host, _cause(exc))
     models = answer.get("customDocumentModels") if isinstance(answer, dict) else None
     if not isinstance(models, dict):
@@ -338,5 +354,11 @@ def evidence(result: dict[str, Any]) -> dict[str, Any]:
         pages.append({"page_number": page.get("pageNumber"), "width": page.get("width"), "height": page.get("height"),
                       "unit": page.get("unit"), "angle": page.get("angle"), "words_present": page.get("words") is not None,
                       "words": words, "lines": [ln.get("content") for ln in page.get("lines") or []]})
-    return {"provider": "azure_di", "content": result.get("content"), "model_id": result.get("modelId"),
-            "api_version": result.get("apiVersion"), "pages": pages}
+    return {"provider": "azure_di", "content": result.get("content"), "model_id": _text(result.get("modelId")),
+            "api_version": _text(result.get("apiVersion")), "pages": pages}
+
+
+def _text(value: Any) -> str | None:
+    """281: an identity the answer names (its model, its API version) is kept only as text: it is written to the call
+    log's columns, where a list or an object would fail to bind, and then fail every recovery of the call."""
+    return value if isinstance(value, str) else None

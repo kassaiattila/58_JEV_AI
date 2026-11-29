@@ -96,10 +96,15 @@ def test_the_lead_writes_and_runs_anything(guard, monkeypatch, capsys, repo) -> 
     assert [e["input_keys"] for e in _log(guard)] == [["description", "prompt", "subagent_type"]]
 
 
-def test_the_lead_cannot_start_an_implementer_outside_the_parallel_mode(guard, monkeypatch, capsys) -> None:
+def test_the_lead_cannot_start_an_implementer_outside_the_parallel_mode(guard, monkeypatch, capsys, tmp_path) -> None:
+    definition = tmp_path / "jav-implementer.md"  # as before the rollback, so the mode-off arm is the one reached
+    definition.write_text("---\nname: jav-implementer\n---\n", encoding="utf-8")
+    monkeypatch.setattr(guard, "IMPLEMENTER_DEFINITION", definition)
+    for name in guard.load_config()["parallel"]["key_variables"]:
+        monkeypatch.delenv(name, raising=False)
     code, _, err = _run(guard, monkeypatch, capsys, "pre-tool-use",
                         _call(None, "Agent", subagent_type="jav-implementer", prompt="p", description="d"))
-    assert code == 2 and "parallel mode" in err
+    assert code == 2 and "starts only in the parallel mode" in err
     assert _log(guard)[-1]["decision"] == "deny"
 
 
@@ -388,7 +393,12 @@ def test_a_start_that_cannot_be_noted_is_shown_and_logged(guard, monkeypatch, ca
     assert _log(guard)[-1]["decision"] == "guard-failed"
 
 
-def test_in_the_parallel_mode_an_implementer_still_needs_its_slice(guard, monkeypatch, capsys) -> None:
+def test_in_the_parallel_mode_an_implementer_still_needs_its_slice(guard, monkeypatch, capsys, tmp_path) -> None:
+    definition = tmp_path / "jav-implementer.md"  # as before the rollback: the mode's own checks are reached
+    definition.write_text("---\nname: jav-implementer\n---\n", encoding="utf-8")
+    monkeypatch.setattr(guard, "IMPLEMENTER_DEFINITION", definition)
+    for name in guard.load_config()["parallel"]["key_variables"]:  # the key check comes first: not this machine's
+        monkeypatch.delenv(name, raising=False)
     guard.STATE.parent.mkdir(parents=True, exist_ok=True)
     guard.STATE.write_text(json.dumps({"enabled": True, "stage_branch": "stage-1", "max_implementers": 2,
                                        "doctor": guard._now().isoformat()}), encoding="utf-8")
