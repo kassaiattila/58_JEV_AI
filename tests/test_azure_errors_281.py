@@ -1,0 +1,394 @@
+"""281 (the gate calibration's findings in released code): Azure Document Intelligence's error paths.
+
+A start that could not be made (`URLError`) is repeated like a throttled one, within the repeats and the waits the
+limits allow, and then settles at cost 0 in the call log, as does one stopped by the time limit; the error keeps its
+cause. The free check of the endpoint and the key tells an answer that is not JSON, or too large, (`bad_answer`) from a
+service that could not be reached (`unreachable`), and keeps the cause in its detail. A key a request header cannot
+carry (a line break, a letter outside Latin-1) is refused before anything is built or sent, and no message, log line or
+error chain ever holds it. The service is a fake (`tests/azure_fake.py`); no network, no paid call.
+"""
+
+from __future__ import annotations
+
+import io
+import logging
+import traceback
+import urllib.error
+from unittest.mock import patch
+
+import pytest
+
+from jav.core import applog, store
+from jav.documents import azure_di, ocr
+from tests.azure_fake import ENDPOINT, HOST, INFO, FakeAzure, Reply, http_error
+from tests.test_azure_standalone_279 import _escalate, _invocations, scan  # noqa: F401 (`scan` is the fixture)
+
+KEY = "test-key-not-real"
+# 281: keys a request header cannot carry. Shorter than the masking helper's shortest secret (`ENV_SECRET_MIN_LEN`),
+# so only the code's own care keeps them out of a message, not the mask; each is looked for by its two halves.
+UNSENDABLE = {"line_break": "Zq7\nWv4", "outside_latin1": "Zq7őWv4"}
+HALVES = ("Zq7", "Wv4")
+SENDABLE_SHORT = "Zq7xWv4"  # a key the header can carry, for an error raised inside the HTTP client
+MARKER = "answer-marker-Kq9Zt"  # a distinctive text in an answer's body, which must never be logged or kept
+
+
+@pytest.fixture
+def keys(monkeypatch):
+    monkeypatch.setenv(azure_di.ENDPOINT_ENV, ENDPOINT)
+    monkeypatch.setenv(azure_di.KEY_ENV, KEY)
+
+
+@pytest.fixture
+def fresh_secrets():
+    """The masking helper reads the secret values once; a test that sets its own key reads them again."""
+    applog.reset_secrets()
+    yield
+    applog.reset_secrets()
+
+
+@pytest.fixture
+def doc(tmp_path):
+    path = tmp_path / "scan.pdf"
+    path.write_bytes(b"%PDF-1.4 a scan")
+    return path
+
+
+@pytest.fixture
+def nothing_sent():
+    """`urlopen` fails the test if it is ever reached: the request must stop before anything leaves this machine."""
+    reached: list = []
+
+    def urlopen(request, timeout=None):
+        reached.append(request)
+        pytest.fail("a request with a key a header cannot carry reached urlopen")
+
+    with patch("urllib.request.urlopen", urlopen):
+        yield reached
+
+
+def _refused() -> urllib.error.URLError:
+    return urllib.error.URLError(ConnectionRefusedError(10061, "the target machine actively refused it"))
+
+
+def _analyze(doc, limits: azure_di.Limits, fake, sleeps: list[float] | None = None) -> dict:
+    """`analyze` against the fake; the waits go into `sleeps` instead of being slept."""
+    waits = sleeps if sleeps is not None else []
+    with patch("urllib.request.urlopen", fake), patch.object(azure_di.time, "sleep", side_effect=waits.append):
+        return azure_di.analyze(doc, model="prebuilt-read", api_version="2024-11-30", limits=limits)
+
+
+def _cost_rows() -> list[tuple]:
+    with store.connect() as c:
+        return [tuple(r) for r in c.execute("SELECT status, cost_usd, cost_known FROM invocations WHERE provider='azure_di'")]
+
+
+def _stored_text() -> str:
+    """Everything the call log and the ledger keep about Azure, as one text."""
+    with store.connect() as c:
+        rows = [*c.execute("SELECT * FROM invocations WHERE provider='azure_di'"),
+                *c.execute("SELECT * FROM ledger WHERE provider='azure_di'")]
+    return " ".join(str(tuple(r)) for r in rows)
+
+
+def _whole_error(exc: BaseException) -> str:
+    """The error as Python prints it: its message and every error it was raised from."""
+    return "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
+
+
+def _holds_key(*texts: str) -> bool:
+    return any(half in text for text in texts for half in HALVES)
+
+
+# --- a start that could not be made -------------------------------------------------------------------------------------
+
+
+def test_a_start_that_could_not_connect_is_repeated_and_then_succeeds(keys, doc):
+    fake, sleeps = FakeAzure(post=[_refused(), _refused()]), []
+    found = _analyze(doc, azure_di.Limits(timeout_s=60, retries=3), fake, sleeps)
+    assert found["provider"] == "azure_di" and found["pages"]
+    assert len(fake.post_requests) == 3 and sleeps[:2] == [1.0, 2.0]
+
+
+def test_a_start_that_could_not_connect_is_repeated_and_paid_once(scan):  # noqa: F811
+    fake = FakeAzure(post=[_refused(), _refused()])
+    with patch("urllib.request.urlopen", fake):
+        pdf, escalated = _escalate(scan)
+    assert escalated and len(fake.post_requests) == 3
+    assert [s for s, *_ in _invocations()] == ["succeeded"]
+
+
+def test_a_start_that_never_connects_is_refused_with_its_cause(keys, doc):
+    fake = FakeAzure(post=[_refused()] * 4)
+    with pytest.raises(azure_di.AzureDiRefused) as raised:
+        _analyze(doc, azure_di.Limits(timeout_s=60, retries=3), fake)
+    assert len(fake.post_requests) == 4  # the first and three repeats
+    assert "could not be reached" in str(raised.value) and "ConnectionRefusedError" in str(raised.value)
+    assert isinstance(raised.value.__cause__, urllib.error.URLError)
+
+
+def test_a_start_whose_connection_fails_with_a_text_reason_names_it(keys, doc):
+    fake = FakeAzure(post=[urllib.error.URLError("no host given")] * 2)
+    with pytest.raises(azure_di.AzureDiRefused) as raised:
+        _analyze(doc, azure_di.Limits(timeout_s=60, retries=1), fake)
+    assert "URLError" in str(raised.value) and "no host given" in str(raised.value)
+
+
+def test_a_start_that_never_connects_costs_nothing(scan):  # noqa: F811
+    fake = FakeAzure(post=[_refused()] * 4)
+    with patch("urllib.request.urlopen", fake):
+        pdf, escalated = _escalate(scan)
+    assert not escalated and len(fake.post_requests) == 4
+    assert _cost_rows() == [("failed", "0", 1)]
+    assert ocr.escalation_review_reasons(pdf.ocr) == ["ocr:escalation_blocked:unavailable"]
+
+
+@pytest.mark.parametrize("failure", [_refused, lambda: http_error(503)], ids=["could_not_connect", "throttled"])
+def test_the_wait_before_a_repeat_never_exceeds_its_limit(keys, doc, failure):
+    fake, sleeps = FakeAzure(post=[failure() for _ in range(5)]), []
+    _analyze(doc, azure_di.Limits(timeout_s=1000, retries=5, retry_max_wait_s=3.0), fake, sleeps)
+    assert len(fake.post_requests) == 6 and sleeps[:5] == [1.0, 2.0, 3.0, 3.0, 3.0]
+
+
+# --- the time limit ---------------------------------------------------------------------------------------------------
+
+
+def test_a_start_that_cannot_connect_before_the_time_limit_is_refused_with_its_cause(keys, doc):
+    fake, sleeps = FakeAzure(post=[_refused()] * 4), []
+    with pytest.raises(azure_di.AzureDiRefused) as raised:
+        _analyze(doc, azure_di.Limits(timeout_s=0.5, retries=3), fake, sleeps)  # the first wait (1 s) is past the limit
+    assert len(fake.post_requests) == 1 and sleeps == []
+    message = str(raised.value)
+    assert "time limit" in message and "could not be reached" in message and "ConnectionRefusedError" in message
+    assert isinstance(raised.value.__cause__, urllib.error.URLError)
+
+
+def test_a_throttled_start_at_the_time_limit_names_the_refusal(keys, doc):
+    fake = FakeAzure(post=[http_error(503)] * 4)
+    with pytest.raises(azure_di.AzureDiRefused) as raised:
+        _analyze(doc, azure_di.Limits(timeout_s=0.5, retries=3), fake)
+    assert "time limit" in str(raised.value) and "HTTP 503" in str(raised.value)
+    assert isinstance(raised.value.__cause__, urllib.error.HTTPError)
+
+
+def test_a_start_stopped_by_the_time_limit_costs_nothing(scan, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(ocr, "_CFG", {**ocr._CFG, "azure_di": {**ocr._CFG["azure_di"], "timeout_s": 0}})
+    fake = FakeAzure(post=[_refused()] * 4)
+    with patch("urllib.request.urlopen", fake):
+        pdf, escalated = _escalate(scan)
+    assert not escalated and len(fake.post_requests) == 1
+    assert _cost_rows() == [("failed", "0", 1)]
+
+
+def test_a_start_whose_answer_was_lost_is_uncertain_not_free(scan):  # noqa: F811
+    # the boundary: only a start that could not be made (URLError) or was refused is known to cost nothing; a time-out
+    # while waiting for the answer comes after the document was sent, so it is neither repeated nor settled at 0
+    fake = FakeAzure(post=[TimeoutError("the read timed out")])
+    with patch("urllib.request.urlopen", fake):
+        pdf, escalated = _escalate(scan)
+    assert not escalated and len(fake.post_requests) == 1
+    assert [s for s, *_ in _invocations()] == ["uncertain"]
+
+
+# --- a key a request header cannot carry ------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("key", UNSENDABLE.values(), ids=UNSENDABLE.keys())
+def test_a_key_a_header_cannot_carry_is_refused_by_the_check_without_printing_it(monkeypatch, caplog, nothing_sent, key):
+    caplog.set_level(logging.WARNING, logger="jav.documents.azure_di")
+    monkeypatch.setenv(azure_di.ENDPOINT_ENV, ENDPOINT)
+    monkeypatch.setenv(azure_di.KEY_ENV, key)
+    found = azure_di.check(api_version="2024-11-30", timeout_s=5)
+    assert (found.ok, found.reason, found.host) == (False, "not_configured", HOST)  # a code the settings card knows
+    assert azure_di.KEY_ENV in (found.detail or "") and "not_configured" in caplog.text
+    assert not _holds_key(found.detail or "", caplog.text, repr(found)) and not nothing_sent
+
+
+@pytest.mark.parametrize("key", UNSENDABLE.values(), ids=UNSENDABLE.keys())
+def test_a_key_a_header_cannot_carry_is_refused_at_the_start_without_printing_it(monkeypatch, caplog, doc, nothing_sent,
+                                                                                  key):
+    caplog.set_level(logging.DEBUG)
+    monkeypatch.setenv(azure_di.ENDPOINT_ENV, ENDPOINT)
+    monkeypatch.setenv(azure_di.KEY_ENV, key)
+    with pytest.raises(azure_di.AzureDiRefused) as raised:  # nothing was sent: the call log settles it at 0
+        azure_di.analyze(doc, model="prebuilt-read", api_version="2024-11-30", limits=azure_di.Limits(timeout_s=60))
+    assert azure_di.KEY_ENV in str(raised.value) and "nothing was sent" in str(raised.value)
+    assert raised.value.__cause__ is None and raised.value.__context__ is None  # no error in its chain holds the key
+    assert not _holds_key(str(raised.value), _whole_error(raised.value), caplog.text) and not nothing_sent
+
+
+@pytest.mark.parametrize("key", UNSENDABLE.values(), ids=UNSENDABLE.keys())
+def test_a_key_a_header_cannot_carry_costs_nothing_and_is_stored_nowhere(scan, monkeypatch, caplog, nothing_sent,  # noqa: F811
+                                                                         key):
+    caplog.set_level(logging.DEBUG)
+    monkeypatch.setenv(azure_di.KEY_ENV, key)
+    pdf, escalated = _escalate(scan)
+    assert not escalated and not nothing_sent
+    assert _cost_rows() == [("failed", "0", 1)]
+    assert ocr.escalation_review_reasons(pdf.ocr) == ["ocr:escalation_blocked:unavailable"]
+    assert not _holds_key(caplog.text, _stored_text(), str(pdf.ocr))
+
+
+def _client_error(key: str) -> list[ValueError]:
+    """The errors the HTTP client raises for a header value it cannot send, with the value in their message."""
+    return [ValueError(f"Invalid header value {key.encode()!r}"),
+            UnicodeEncodeError("latin-1", f"{key} {key}", 3, 4, f"ordinal not in range(256) in {key}")]
+
+
+@pytest.mark.parametrize("error", _client_error(SENDABLE_SHORT), ids=["ValueError", "UnicodeEncodeError"])
+def test_a_request_the_http_client_cannot_build_is_named_by_its_class_only_in_the_check(monkeypatch, caplog, error):
+    caplog.set_level(logging.WARNING, logger="jav.documents.azure_di")
+    monkeypatch.setenv(azure_di.ENDPOINT_ENV, ENDPOINT)
+    monkeypatch.setenv(azure_di.KEY_ENV, SENDABLE_SHORT)
+    with patch("urllib.request.urlopen", side_effect=error):
+        found = azure_di.check(api_version="2024-11-30", timeout_s=5)
+    assert (found.ok, found.reason) == (False, "not_configured")  # no answer came, so it is no bad_answer
+    assert type(error).__name__ in (found.detail or "")
+    assert not _holds_key(found.detail or "", caplog.text)
+
+
+@pytest.mark.parametrize("error", _client_error(SENDABLE_SHORT), ids=["ValueError", "UnicodeEncodeError"])
+def test_a_request_the_http_client_cannot_build_is_named_by_its_class_only_at_the_start(monkeypatch, caplog, doc, error):
+    caplog.set_level(logging.DEBUG)
+    monkeypatch.setenv(azure_di.ENDPOINT_ENV, ENDPOINT)
+    monkeypatch.setenv(azure_di.KEY_ENV, SENDABLE_SHORT)
+    with patch("urllib.request.urlopen", side_effect=error) as urlopen, pytest.raises(azure_di.AzureDiRefused) as raised:
+        azure_di.analyze(doc, model="prebuilt-read", api_version="2024-11-30", limits=azure_di.Limits(timeout_s=60))
+    assert urlopen.call_count == 1  # not repeated: the same request would fail the same way
+    assert type(error).__name__ in str(raised.value) and "nothing was sent" in str(raised.value)
+    assert raised.value.__cause__ is None and raised.value.__context__ is None
+    assert not _holds_key(str(raised.value), _whole_error(raised.value), caplog.text)
+
+
+# --- the free check ---------------------------------------------------------------------------------------------------
+
+
+def _answering(body: bytes):
+    """A fake whose resource details are `body` (200), for answers `FakeAzure` cannot give (not JSON)."""
+    fake = FakeAzure()
+
+    def urlopen(request, timeout=None):
+        if "/documentintelligence/info" in request.full_url:
+            fake.requests.append(request)
+            return Reply(body)
+        return fake(request, timeout)
+
+    return urlopen
+
+
+def _check() -> azure_di.CheckResult:
+    return azure_di.check(api_version="2024-11-30", timeout_s=5)
+
+
+@pytest.mark.parametrize(("body", "cause"), [(b"<html>a captive portal</html>", "JSONDecodeError"),
+                                             (b"\xff\xfe not utf-8", "UnicodeDecodeError")])
+def test_a_check_answered_with_something_other_than_json_is_a_bad_answer(keys, body, cause):
+    with patch("urllib.request.urlopen", _answering(body)):
+        found = _check()
+    assert not found.ok and found.reason == "bad_answer" and found.host == HOST
+    assert found.detail and found.detail.startswith(cause)
+
+
+def test_a_check_answered_with_too_much_is_a_bad_answer(keys, monkeypatch):
+    monkeypatch.setattr(azure_di, "MAX_RESPONSE_BYTES", 8)
+    with patch("urllib.request.urlopen", FakeAzure(info=INFO)):
+        found = _check()
+    assert not found.ok and found.reason == "bad_answer"
+    assert found.detail and found.detail.startswith("AzureOutcomeUnknown") and "larger" in found.detail
+
+
+def test_a_check_answered_without_the_resource_details_is_a_bad_answer_that_says_so(keys):
+    with patch("urllib.request.urlopen", FakeAzure(info={"error": "not a Document Intelligence resource"})):
+        found = _check()
+    assert not found.ok and found.reason == "bad_answer" and "customDocumentModels" in (found.detail or "")
+
+
+@pytest.mark.parametrize(("error", "cause"), [(OSError("no route to host"), "OSError: no route to host"),
+                                              (_refused(), "ConnectionRefusedError"),
+                                              (urllib.error.URLError("no host given"),
+                                               "URLError: <urlopen error no host given>"),
+                                              (TimeoutError("timed out"), "TimeoutError: timed out")],
+                         ids=["os_error", "socket_error", "text_reason", "time_out"])
+def test_a_check_that_reaches_nothing_is_unreachable_and_names_why(keys, error, cause):
+    with patch("urllib.request.urlopen", FakeAzure(info=error)):
+        found = _check()
+    assert not found.ok and found.reason == "unreachable" and cause in (found.detail or "")
+
+
+def test_a_long_cause_is_cut_to_200_characters(keys):
+    with patch("urllib.request.urlopen", FakeAzure(info=OSError("x" * 500))):
+        found = _check()
+    assert found.reason == "unreachable" and found.detail == ("OSError: " + "x" * 500)[:200]
+
+
+def test_a_cause_is_masked_before_it_is_cut(keys, caplog, fresh_secrets):
+    # the key sits across the 200-character cut: masked first, no part of it survives the cut
+    caplog.set_level(logging.WARNING, logger="jav.documents.azure_di")
+    with patch("urllib.request.urlopen", FakeAzure(info=OSError("y" * 185 + KEY))):
+        found = _check()
+    assert found.reason == "unreachable" and "***" in (found.detail or "")
+    assert KEY[:6] not in (found.detail or "") and KEY[:6] not in caplog.text
+
+
+def test_an_error_answer_keeps_its_reason_and_names_its_cause(keys):
+    with patch("urllib.request.urlopen", FakeAzure(info=http_error(401))):
+        found = _check()
+    assert (found.ok, found.reason) == (False, "refused_key") and "401" in (found.detail or "")
+
+
+@pytest.mark.parametrize("answer", [lambda: _answering(f"<html>{MARKER}</html>".encode()),
+                                    lambda: _answering(b"\xff" + MARKER.encode()),
+                                    lambda: FakeAzure(info={"error": MARKER}),
+                                    lambda: _answering(f'{{"customDocumentModels": "{MARKER}"}}'.encode())],
+                         ids=["not_json", "not_utf8", "no_details", "details_not_an_object"])
+def test_an_answers_body_is_neither_logged_nor_kept(keys, caplog, answer):
+    caplog.set_level(logging.DEBUG)
+    with patch("urllib.request.urlopen", answer()):
+        found = _check()
+    assert found.reason == "bad_answer" and found.detail
+    assert MARKER not in found.detail and MARKER not in caplog.text and MARKER not in repr(found)
+
+
+def test_an_error_answers_body_is_neither_logged_nor_kept(keys, caplog):
+    caplog.set_level(logging.DEBUG)
+    body = io.BytesIO(f'{{"error": {{"message": "{MARKER}"}}}}'.encode())
+    refusal = urllib.error.HTTPError(ENDPOINT, 401, "refused", {}, body)  # type: ignore[arg-type]
+    with patch("urllib.request.urlopen", FakeAzure(info=refusal)):
+        found = _check()
+    assert found.reason == "refused_key" and MARKER not in (found.detail or "") and MARKER not in caplog.text
+
+
+def test_a_failed_check_is_logged_with_its_cause_and_never_the_key(keys, caplog):
+    caplog.set_level(logging.WARNING, logger="jav.documents.azure_di")
+    with patch("urllib.request.urlopen", _answering(b"not json")):
+        found = _check()
+    assert "bad_answer" in caplog.text and "JSONDecodeError" in caplog.text
+    assert KEY not in caplog.text and KEY not in (found.detail or "")
+
+
+def test_a_check_without_an_endpoint_and_key_is_logged_with_its_cause(caplog):
+    caplog.set_level(logging.WARNING, logger="jav.documents.azure_di")
+    found = _check()
+    assert (found.ok, found.reason) == (False, "not_configured")
+    assert azure_di.ENDPOINT_ENV in (found.detail or "") and "not_configured" in caplog.text
+
+
+def test_a_check_of_an_address_that_is_not_https_is_logged_with_its_cause(monkeypatch, caplog):
+    caplog.set_level(logging.WARNING, logger="jav.documents.azure_di")
+    monkeypatch.setenv(azure_di.ENDPOINT_ENV, ENDPOINT.replace("https://", "http://"))
+    monkeypatch.setenv(azure_di.KEY_ENV, KEY)
+    with patch("urllib.request.urlopen") as urlopen:
+        found = _check()
+    assert (found.ok, found.reason) == (False, "not_https") and not urlopen.called
+    assert "https" in (found.detail or "") and "not_https" in caplog.text and KEY not in caplog.text
+
+
+def test_a_check_that_passes_has_no_detail(keys):
+    with patch("urllib.request.urlopen", FakeAzure()):
+        found = _check()
+    assert found.ok and found.reason is None and found.detail is None
+
+
+def test_the_check_reason_reaches_the_kept_outcome(scan):  # noqa: F811
+    with patch("urllib.request.urlopen", _answering(b"not json")):
+        found = ocr.check_azure()
+    assert not found["ok"] and found["reason"] == "bad_answer"
