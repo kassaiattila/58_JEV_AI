@@ -268,7 +268,7 @@ class ProcessPack(_Model):
     # 277 (O3): the choices a case starts with (`chosen`), and the packs this one took the place of
     choices: tuple[Choice, ...] = ()
     replaces: tuple[Replaced, ...] = ()
-    _fixed: tuple[str, ...] = PrivateAttr(default=())  # 277 (O3): the resources the chosen options set (`chosen`)
+    _fixed: tuple[str, ...] = PrivateAttr(default=())  # 277 (O3): the resources the pack's options set (`chosen`)
 
     @property
     def version(self) -> str:
@@ -276,8 +276,9 @@ class ProcessPack(_Model):
 
     @property
     def fixed(self) -> tuple[str, ...]:
-        """277 (O3): the resources a narrowed pack's options set: a case's choice, which the process's own values do not
-        go over (`process_settings.effective_resources`); none for a pack as its file has it."""
+        """277 (O3): the resources any option of a narrowed pack's choices set: the chosen option's value, or the file's
+        where the chosen option sets none, which the process's own values do not go over
+        (`process_settings.effective_resources`); none for a pack as its file has it."""
         return self._fixed
 
     def option_resources(self) -> set[str]:
@@ -343,7 +344,9 @@ def chosen(pack: ProcessPack, choices: dict[str, str] | None = None) -> ProcessP
         "wraps": tuple(w for w in pack.wraps if w.step not in left),
         "workflow": pack.workflow if pack.workflow is None or pack.workflow.step not in left else None,
         "choices": (), "replaces": ()})  # the pack as its file has it names what it took the place of
-    narrowed._fixed = tuple(sorted({k for o in options for k in o.resources}))
+    # every option's resources, not only the chosen ones': an own value from before a choice set the resource does not
+    # reach the cases at the default option either (the owner's decision of 2026-11-29), as the settings show
+    narrowed._fixed = tuple(sorted(pack.option_resources()))
     return narrowed
 
 

@@ -7,7 +7,7 @@ description: A release of 58_JAV_AI (CLAUDE.md §2.3 and §2.7, DEVELOPMENT §1)
 
 Sources: `CLAUDE.md` §2.3 (git: what may be merged, tagged and pushed) and §2.7 (what the autopilot may release
 without asking); `docs/guides/DEVELOPMENT.md` §1 (branches and tags, release version, remote) and §3 (before/after);
-the `jav-review-gate` skill. This skill names the steps; the rules live there.
+the `jav-review-gate` skill (the reviews and the merge into `main`). This skill names the steps; the rules live there.
 
 ## Before
 

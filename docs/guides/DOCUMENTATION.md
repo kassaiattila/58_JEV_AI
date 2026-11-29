@@ -30,7 +30,7 @@ Since 2026-09-30 (the owner's decision) **everything that reaches GitHub is writ
    - names no part of the owner's infrastructure: local machine paths, backup locations, mailbox names, the story of the repository's history;
    - lists open security weaknesses only in the [security notes](../SECURITY.md), briefly; the README links there.
 
-   Release history goes into the changelog, in general terms. The link test (`tests/test_doc_links.py`) and the public-text test (`tests/test_public_docs_076.py`) enforce this; `CLAUDE.md` is outside the public-text test because it has to name the internal documents it tells the model to read. The project skills and agents (`.claude/skills/`, `.claude/agents/`) go to GitHub too and may name those documents for the same reason; every other pattern of the public-text test applies to them, the documents they name by a path must exist, and so must the sections they point to after the name of `CLAUDE.md` or of the development, documentation or design guide (`tests/test_project_skills_281.py`). The single list of internal paths is `jav/core/doc_scope.py`; `.gitignore` matches it (`tests/test_doc_scope_070.py`), and the daily backup reads it too.
+   Release history goes into the changelog, in general terms. The link test (`tests/test_doc_links.py`) and the public-text test (`tests/test_public_docs_076.py`) enforce this; `CLAUDE.md` is outside the public-text test because it has to name the internal documents it tells the model to read. The project skills and agents (`.claude/skills/`, `.claude/agents/`) go to GitHub too and may name those documents for the same reason; every other pattern of the public-text test applies to them, the documents they name by a path must be on disk and known to git, tracked or new and not ignored (unless internal or made while the project runs), and the sections they point to after the name of `CLAUDE.md` or of the development, documentation or design guide must exist (`tests/test_project_skills_281.py`). The single list of internal paths is `jav/core/doc_scope.py`; `.gitignore` matches it (`tests/test_doc_scope_070.py`), and the daily backup reads it too.
 
 8. **Writing for the development models** (a project skill `.claude/skills/<name>/SKILL.md`, an agent definition
    `.claude/agents/<name>.md`, `AGENTS.md` and `CLAUDE.md`; after mattpocock/skills' writing-for-agents, MIT):
@@ -107,7 +107,8 @@ In a report this is followed by an evidence line (raw run, receipt, commit) and 
    backlog item with its id, for the next stage branch, and never goes straight onto `main`. At a close before the
    merge (an owner stop, the session's end), a lasting form committed after the reviews needs every required review
    again; at an owner stop it goes into the plan's progress section instead, for after the answer. The handoff names
-   only that rule or id; a pitfall seen once stays one line.
+   only that rule or id, and the handoff review hook (`.claude/settings.json`) refuses a pitfall the previous handoff
+   has too without one; a pitfall seen once stays one line.
 7. `python -m jav.cli preflight` is green → commit (codebase files only): on the current stage branch before its merge;
    after the merge on the next stage branch, through the review gate (a backlog item until that branch exists); never
    straight onto `main`, and never onto a branch already merged, where it would silently stay out of `main` → handoff with the commit hash (the handoff stays local and is not committed).

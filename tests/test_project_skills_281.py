@@ -46,9 +46,9 @@ SKILL_NAMED = re.compile(r"`(jav-[\w-]+)`(?: and `(jav-[\w-]+)`)? (?:project )?s
 
 def _tracked_texts() -> dict[str, str]:
     """Every tracked Markdown file and the hook settings (the internal working documents are not tracked)."""
-    out = subprocess.run(["git", "ls-files", "*.md", ".claude/settings.json"], cwd=ROOT, check=True,
-                         capture_output=True, text=True, encoding="utf-8").stdout.split()
-    return {name: (ROOT / name).read_text(encoding="utf-8") for name in out if (ROOT / name).is_file()}
+    out = subprocess.run(["git", "ls-files", "-z", "*.md", ".claude/settings.json"], cwd=ROOT, check=True,
+                         capture_output=True, text=True, encoding="utf-8").stdout.split("\0")
+    return {name: (ROOT / name).read_text(encoding="utf-8") for name in out if name and (ROOT / name).is_file()}
 
 
 @pytest.mark.parametrize("source", ["AGENTS.md", ".claude/settings.json", "docs/guides/DEVELOPMENT.md"])
@@ -119,29 +119,67 @@ def _points_to(doc: str, number: str, sub: str | None, item: str | None) -> bool
 LOCAL_STATE = (".claude/autopilot/", "docs/STATE.md")
 
 
-def _missing_documents(text: str, root: Path = ROOT) -> list[str]:
-    """The paths with a folder that `text` names and that do not exist, leaving out internal paths, local state and
-    placeholders. A bare file name is out of scope: a bare name of an internal document (the handoff template) cannot
-    be told from a misspelt one."""
+def _known_paths(root: Path = ROOT) -> set[str]:
+    """The files git tracks, and the new files it would take (untracked, not ignored: uncommitted work). Listed with
+    NUL separators, so a path with a space or an accented letter stays whole."""
+    known: set[str] = set()
+    for extra in ([], ["--others", "--exclude-standard"]):
+        out = subprocess.run(["git", "ls-files", "-z", *extra], cwd=root, check=True, capture_output=True,
+                             text=True, encoding="utf-8")
+        known |= {p for p in out.stdout.split("\0") if p}
+    return known
+
+
+def _missing_documents(text: str, known: set[str], root: Path = ROOT) -> list[str]:
+    """The paths with a folder that `text` names and that git does not know or the disk does not hold, leaving out
+    internal paths, local state and placeholders: an ignored file that only exists on this machine would pass a disk
+    check and fail in a fresh checkout. A bare file name is out of scope: a bare name of an internal document (the
+    handoff template) cannot be told from a misspelt one."""
     from jav.core import doc_scope
 
     named = {m for m in NAMED_FILE.findall(text) if "/" in m}
     return sorted(m for m in named if not doc_scope.is_internal(m) and "<" not in m
-                  and not m.startswith(LOCAL_STATE) and not (root / m).is_file())
+                  and not m.startswith(LOCAL_STATE) and (m not in known or not (root / m).is_file()))
 
 
 @pytest.mark.parametrize("path", SKILL_FILES + AGENT_FILES, ids=lambda p: p.relative_to(ROOT).as_posix())
 def test_every_document_a_skill_names_exists(path: Path) -> None:
-    assert not _missing_documents(path.read_text(encoding="utf-8"))
+    assert not _missing_documents(path.read_text(encoding="utf-8"), _known_paths())
 
 
-def test_the_document_check_reports_a_missing_path_and_spares_local_state(tmp_path) -> None:
-    """In a checkout holding only the design guide, as a fresh one holds no local state."""
-    (tmp_path / "docs" / "guides").mkdir(parents=True)
-    (tmp_path / "docs" / "guides" / "DESIGN.md").write_text("x", encoding="utf-8")
-    text = ("`docs/guides/MISSING.md`, `docs/guides/DESIGN.md`, `docs/STATE.md`, `.claude/autopilot/needs_owner.md`, "
-            "`docs/handoffs/TEMPLATE.md`, `runs/<run>/x.json` and `MISSING.md`")
-    assert _missing_documents(text, tmp_path) == ["docs/guides/MISSING.md"]
+def test_the_document_check_reports_an_unknown_or_gone_path_and_spares_local_state() -> None:
+    """Against a repository that knows only the design guide and a gone file: the development guide, which this one
+    does track, is reported (the check reads the set it is given), and so is the known file the disk does not hold."""
+    text = ("`docs/guides/MISSING.md`, `docs/guides/DESIGN.md`, `docs/guides/DEVELOPMENT.md`, `docs/guides/GONE.md`, "
+            "`docs/STATE.md`, `.claude/autopilot/needs_owner.md`, `docs/handoffs/TEMPLATE.md`, `runs/<run>/x.json` and "
+            "`MISSING.md`")
+    assert "docs/guides/DEVELOPMENT.md" in _known_paths()
+    known = {"docs/guides/DESIGN.md", "docs/guides/GONE.md"}
+    assert _missing_documents(text, known) == ["docs/guides/DEVELOPMENT.md", "docs/guides/GONE.md",
+                                               "docs/guides/MISSING.md"]
+
+
+def test_the_known_paths_keep_a_spaced_or_accented_name_whole_and_leave_ignored_files_out(tmp_path) -> None:
+    def git(*args: str) -> None:
+        subprocess.run(["git", *args], cwd=tmp_path, check=True, capture_output=True)
+
+    git("init", "-q")
+    for name in ("a b.md", "naïve.md", ".gitignore", "new.md", "ignored.md"):
+        (tmp_path / name).write_text("ignored.md\n" if name == ".gitignore" else "x", encoding="utf-8")
+    git("add", "a b.md", "naïve.md", ".gitignore")
+    assert _known_paths(tmp_path) == {"a b.md", "naïve.md", ".gitignore", "new.md"}
+
+
+def test_both_handoff_review_prompts_ask_a_recurring_pitfall_for_its_lasting_form() -> None:
+    """The documentation standard (§5, item 6) says the handoff review refuses a pitfall the previous handoff has too
+    unless it names its rule's place or its backlog id; both prompts (a written and an edited handoff) must ask it."""
+    import json
+
+    settings = json.loads((ROOT / ".claude" / "settings.json").read_text(encoding="utf-8"))
+    prompts = [h["prompt"] for group in settings["hooks"]["PostToolUse"] for h in group.get("hooks", [])
+               if h.get("type") == "agent" and "docs/handoffs" in h.get("if", "")]
+    assert len(prompts) == 2
+    assert all("CLAUDE.md §7" in p and re.search(r"\(docs/BACKLOG\.md\);[^;]*ok=false;", p) for p in prompts)
 
 
 @pytest.mark.parametrize("path", SKILL_FILES + AGENT_FILES, ids=lambda p: p.relative_to(ROOT).as_posix())

@@ -250,13 +250,54 @@ def test_a_resource_an_option_sets_is_the_cases_choice_not_the_processs_own_valu
     data["choices"] = [{"id": "frame", "title": "Frame", "default": "file", "options": [
         {"id": "file", "title": "As the file"}, {"id": "other", "title": "Another", "resources": {"letter_frame": "chosen_frame"}}]}]
     pack = _pack(data)
-    own = [{"key": "letter_frame", "value": json.dumps("own_frame"), "setting_id": "s", "version": 1}]
+    own = [{"key": "letter_frame", "value": json.dumps("own_frame"), "setting_id": "s", "version": 1},
+           {"key": "send_mode", "value": json.dumps("own_mode"), "setting_id": "t", "version": 1}]
     monkeypatch.setattr(process_settings, "_active_rows", lambda c, pack_id, kind: own if kind == process_settings.RESOURCE else [])
     with store.use_store(tmp_path / "own.sqlite"):
         assert process_settings.effective_resources(process_packs.chosen(pack, {"frame": "other"}))["letter_frame"] == "chosen_frame"
-        assert process_settings.effective_resources(process_packs.chosen(pack, {}))["letter_frame"] == "own_frame"
+        # the owner's decision of 2026-11-29: an own value from before the choice does not reach the default option's
+        # cases either (the settings view shows the file's value there), nor the pack as its file has it
+        file_value = pack.resources["letter_frame"]
+        assert file_value != "own_frame"
+        assert process_settings.effective_resources(process_packs.chosen(pack, {}))["letter_frame"] == file_value
+        assert process_settings.effective_resources(pack)["letter_frame"] == file_value
+        # a resource no option sets keeps the process's own value, whatever the choice
+        for narrowed in (process_packs.chosen(pack, {}), process_packs.chosen(pack, {"frame": "other"}), pack):
+            assert process_settings.effective_resources(narrowed)["send_mode"] == "own_mode"
     assert process_packs.chosen(pack, {"frame": "other"}).fixed == ("letter_frame",)
+    assert process_packs.chosen(pack, {}).fixed == ("letter_frame",)
     assert pack.option_resources() == {"letter_frame"}
+
+
+def test_an_own_value_from_before_a_choice_set_the_resource_cannot_be_made_active(tmp_path) -> None:
+    """A draft saved before the resource became a choice (a choice refuses a new one) stays a draft."""
+    import json
+
+    from jav.app import process_settings
+    from jav.core import store, versions
+
+    pack_id = "insurance_offer"
+    frame = process_packs.load(pack_id).resources["letter_frame"]
+
+    def draft(c, key: str, value: str) -> None:
+        c.execute("INSERT INTO process_setting_versions(setting_id, version, state, pack_id, kind, key, value, note,"
+                  " made_by, made_by_id, made_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                  (process_settings._id(pack_id, process_settings.RESOURCE, key), 1, versions.DRAFT, pack_id,
+                   process_settings.RESOURCE, key, json.dumps(value), None, "anna", None, "2026-10-01T00:00:00Z"))
+
+    with store.use_store(tmp_path / "old.sqlite"):
+        process_settings.view(pack_id)
+        with store.connect() as c:
+            draft(c, "product", "az_corporate_property")
+            draft(c, "letter_frame", frame)
+        with pytest.raises(process_settings.SettingError, match="chosen when a case starts"):
+            process_settings.activate(pack_id, "product", 1, "anna")
+        # a resource no option sets, on the same pack with choices, still becomes the process's own value
+        by = {r["key"]: r for r in process_settings.activate(pack_id, "letter_frame", 1, "anna")["resources"]}
+        assert by["letter_frame"]["own"] is True and by["letter_frame"]["value"] == frame
+        with store.connect() as c:
+            states = dict(c.execute("SELECT key, state FROM process_setting_versions").fetchall())
+        assert states == {"product": versions.DRAFT, "letter_frame": versions.ACTIVE}
 
 
 # --- 277 (O3c): a sub-case reads the batch a step of its own case keeps ------------------------------------------

@@ -1,8 +1,13 @@
 {
   "meta": {
     "name": "recipe_help",
-    "version": "1.16.0",
+    "version": "1.17.0",
     "changelog": [
+      {
+        "version": "1.17.0",
+        "date": "2026-11-29",
+        "note": "The document recipe's Azure texts name the images too: Azure recognition applies to PDF documents and to JPEG, PNG and TIFF images, and local recognition stays for both when it is switched off."
+      },
       {
         "version": "1.16.0",
         "date": "2026-11-02",
@@ -114,10 +119,10 @@
           }
         },
         "azure_ocr": {
-          "help": "Azure text recognition applies only to PDF documents. It does not read images embedded in Word or Excel files.",
+          "help": "Azure text recognition applies to PDF documents and to JPEG, PNG and TIFF images. It does not read images embedded in Word or Excel files.",
           "options": {
             "on": "A weak PDF scan or image may use Azure recognition within its budget. Word, Excel, TXT and CSV are unaffected.",
-            "off": "Azure recognition is disabled. PDF documents can still use local text recognition; unread images in Word or Excel remain visible gaps."
+            "off": "Azure recognition is disabled. PDF documents and images can still use local text recognition; unread images in Word or Excel remain visible gaps."
           }
         }
       }
