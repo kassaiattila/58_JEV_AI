@@ -39,10 +39,17 @@ X_TOLERANCE = 1.5  # word boundary (pt) - the layout mode's default (3) glues wo
 Y_TOLERANCE = 3.0  # `top` difference of words belonging to one line (pt)
 COLUMN_GAP_CHARS = 2.5  # a gap wider than this many median character widths = column boundary
 COLUMN_GAP_MIN_PT = 10.0
-# 167 (review AI-3): a page without text of its own counts as a scan only when its images cover at least this share of
-# it: a scanned page is one image over the whole page, a logo in a corner is not a scan. On the owner's store
-# (2026-10-17) every page the text test alone flagged had a few characters and no image at all.
-MIN_SCAN_IMAGE_SHARE = 0.30
+
+
+def min_scan_image_share() -> float:
+    """167 (review AI-3): a page without text of its own counts as a scan only when its images cover at least this share
+    of it: a scanned page is one image over the whole page, a logo in a corner is not a scan. On the owner's store
+    (2026-10-17) every page the text test alone flagged had a few characters and no image at all. 282 (the owner's
+    decision of 2026-11-29): a rule of the recognition's config (`configs/ocr.json` `scanned_pages.min_image_share`),
+    read when it applies."""
+    from jav.core import cfg
+
+    return float(cfg.Section("ocr", "scanned_pages")["min_image_share"])
 
 
 class DocumentTooLarge(ValueError):
@@ -97,9 +104,13 @@ class PdfText:
     page_sizes: list[tuple[float, float]] = field(default_factory=list)
     # 167 (review AI-3): the scanned pages (1-based) without text of their own, e.g. behind an electronically signed
     # cover page (the whole document's test alone let them pass unread), and the raw share of each page its images
-    # cover (`isolated_pdf.image_share`)
+    # cover (`isolated_pdf.image_share`). 282: after `ocr.read_scanned_pages`, only the pages still unread.
     pages_without_text: list[int] = field(default_factory=list)
     page_image_shares: list[float] = field(default_factory=list)
+    # 282: the scanned pages of a text document whose words come from the local recognition (`ocr.read_scanned_pages`),
+    # and that recognition's signals (those of `ocr_pdf`, with its engine, version and settings' hash)
+    recognised_pages: list[int] = field(default_factory=list)
+    page_recognition: dict[str, Any] | None = None
 
 
 # PDFs with LaTeX/T1 fonts give the accent as a separate glyph in the text layer ("Bal´azs", "Vev˝o", "U¨gyvitel").
@@ -191,14 +202,16 @@ def _split_cells(line_words: list[dict], gap_pt: float) -> list[CellLayout]:
     return cells
 
 
-def build_layout(pages: list[list[dict]], *, y_tol: float | None = None) -> list[LineLayout]:
+def build_layout(pages: list[list[dict]], *, y_tol: float | None = None, page_y_tol: dict[int, float] | None = None
+                 ) -> list[LineLayout]:
     """Lines and column cells from word boxes (`text`, `x0`, `x1`, `top`, in points), numbered across the document.
 
     Side effect (045): every word dict gets a `line_no` key (the line it went into), so the word layer can be tied to
     the lines. The returned layout does not change because of this.
 
     Shared by text-layer PDFs (pdfplumber words) and OCR (tesseract word boxes converted to points). `y_tol` defaults to
-    the text layer's 3 pt; OCR passes a larger one derived from the median word height (skewed scans)."""
+    the text layer's 3 pt; OCR passes a larger one derived from the median word height (skewed scans). 282: `page_y_tol`
+    gives some pages (1-based) a tolerance of their own: the recognised scans behind a text document."""
     layout: list[LineLayout] = []
     for page_no, words in enumerate(pages, 1):
         words = [w for w in words if w["text"]]
@@ -206,7 +219,8 @@ def build_layout(pages: list[list[dict]], *, y_tol: float | None = None) -> list
             continue
         char_w = statistics.median((w["x1"] - w["x0"]) / max(len(w["text"]), 1) for w in words)
         gap_pt = max(COLUMN_GAP_CHARS * char_w, COLUMN_GAP_MIN_PT)
-        for line_words in _group_lines(words, y_tol if y_tol is not None else Y_TOLERANCE):
+        tol = (page_y_tol or {}).get(page_no, y_tol if y_tol is not None else Y_TOLERANCE)
+        for line_words in _group_lines(words, tol):
             cells = _split_cells(line_words, gap_pt)
             text = "   ".join(c.text for c in cells)
             layout.append(LineLayout(no=len(layout) + 1, page=page_no, text=text, cells=cells))
@@ -231,14 +245,15 @@ def text_layer_ok(text: str) -> bool:
 def pages_without_text(layout: list[LineLayout], page_count: int, image_shares: list[float]) -> list[int]:
     """167 (review AI-3): the scanned pages (1-based) without text of their own: the page's lines fail the text-layer
     test (`text_layer_ok`, the same test as the whole document's: no text, or only a stamp or a page number) AND its
-    images cover at least `MIN_SCAN_IMAGE_SHARE` of it. A blank page, or one with a few characters and no image, is not
-    a scan and does not count."""
+    images cover at least `min_scan_image_share()` of it. A blank page, or one with a few characters and no image, is
+    not a scan and does not count."""
+    share = min_scan_image_share()
     by_page: dict[int, list[str]] = {}
     for ln in layout:
         by_page.setdefault(ln.page, []).append(ln.text)
     return [p for p in range(1, page_count + 1)
             if not text_layer_ok("\n".join(by_page.get(p, [])))
-            and (image_shares[p - 1] if p <= len(image_shares) else 0.0) >= MIN_SCAN_IMAGE_SHARE]
+            and (image_shares[p - 1] if p <= len(image_shares) else 0.0) >= share]
 
 
 def read_pdf(path: str | Path) -> PdfText:
@@ -275,14 +290,18 @@ def read_pdf(path: str | Path) -> PdfText:
 
 
 def read_document(path: str | Path, *, ocr: bool = True, every_page: bool = False) -> PdfText:
-    """Text layer, and if there is none, OCR (from the disk cache if it has run before). The entry point of the evals
-    and the CLI; the flows do the same in two steps (`load_pdf` -> `ocr_pdf`) so that it shows in the contract. 231
+    """Text layer, and if there is none, OCR (from the disk cache if it has run before); 282: a text layer's scanned
+    pages recognised locally (`ocr.read_scanned_pages`). The entry point of the evals and the CLI; the flows do the same
+    in two steps (`load_pdf` -> `ocr_pdf`) so that it shows in the contract. 231
     (U-A2): `every_page` recognises every page, not only the first `max_pages` (`configs/ocr.json`) a processed document
     is recognised on (a condition document's later pages hold its clauses)."""
     pdf = read_pdf(path)
-    if pdf.has_text_layer or not ocr:
+    if not ocr:
         return pdf
-    from jav.documents.ocr import OcrUnavailableError, ocr_pdf
+    from jav.documents.ocr import OcrUnavailableError, ocr_pdf, read_scanned_pages
+
+    if pdf.has_text_layer:  # 282: its scanned pages recognised, as the flows read them
+        return read_scanned_pages(pdf, path)
 
     try:
         return ocr_pdf(path, page_count=pdf.page_count, **({"max_pages": pdf.page_count} if every_page else {}))

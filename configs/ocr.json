@@ -1,8 +1,13 @@
 {
  "meta": {
   "name": "ocr",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "changelog": [
+   {
+    "version": "1.5.0",
+    "date": "2026-11-29",
+    "note": "scanned_pages.min_image_share: the share of a page its images must cover for a page without text of its own to count as a scan (0.30, until now a constant in jav/documents/pdf.py; the owner's decision of 2026-11-29). Such pages of a text document are recognised locally by their own page numbers. It changes no recognised text, so it is not part of the OCR cache key."
+   },
    {
     "version": "1.4.0",
     "date": "2026-11-02",
@@ -44,6 +49,10 @@
  "dpi": 300,
  "grayscale": true,
  "max_pages": 12,
+ "scanned_pages": {
+  "min_image_share": 0.3,
+  "note": "A page of a text document whose own text fails the text-layer test and whose images cover at least this share of it is a scan (jav/documents/pdf.py pages_without_text); it is recognised locally (jav/documents/ocr.py read_scanned_pages). A logo in a corner is not a scan."
+ },
  "cache_dir": "runs/ocr",
  "tesseract": {
   "lang": "hun+eng",

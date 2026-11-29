@@ -37,6 +37,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from dataclasses import replace
 from decimal import ROUND_CEILING, Decimal
 from functools import lru_cache
 from pathlib import Path
@@ -67,6 +68,8 @@ _NOT_OUTPUT: dict[str, tuple[str, ...] | None] = {
     "meta": None,
     "cache_dir": None,
     "escalation": None,
+    # 282: which pages of a text document are scans; the recognition of a page does not depend on it
+    "scanned_pages": None,
     # 278: where a fresh installation fetches the language packs from; the packs themselves are the ones in use
     "tesseract": ("timeout_s", "exe_candidates", "language_packs"),
     # 121: the REST API version is in the engine version instead (`engine_version`), so the earlier texts stay reusable;
@@ -779,6 +782,45 @@ def ocr_pages(path: str | Path, pages: list[int], *, page_count: int, use_cache:
                  "engine": eng, "engine_version": result.engine_version}
         jsonfile.write_atomic(cache_file, entry)  # 265 (AI-04): whole or not at all
     return result
+
+
+def read_scanned_pages(pdf: PdfText, path: str | Path, *, use_cache: bool = True) -> PdfText:
+    """282: the scanned pages behind a text document (`pdf.pages_without_text`, some pages but not all) recognised
+    locally (`ocr_pages`) and taken into the document by their own page numbers. Those pages' words are the
+    recognition's (`recognised_pages`; `page_recognition` holds its signals); the lines are laid out again, each
+    recognised page with the recognition's line tolerance, so the text pages' lines stay as they were; the text source
+    stays the text layer. `pages_without_text` keeps only the pages still unread: not recognised (over the pixel limit,
+    past the page cap) or recognised without usable text (`text_layer_ok`, the same test as a text page's).
+
+    Every page may be a scan when the text layer is only stamps over them (an electronic signature's lines on each
+    page): those pages are recognised too. Any other document comes back as it is: without a text layer (the whole
+    document goes to `ocr_pdf`) or without a scanned page. When the local recognition cannot run (`OcrUnavailableError`) or the
+    renderer cannot open a file whose text layer was read (`isolated_pdf.PdfReaderError`), the document comes back as
+    it is and the reason is logged: its scanned pages stay unread, and their to-do stays, as before 282."""
+    from jav.documents.isolated_pdf import PdfReaderError
+
+    scans = list(pdf.pages_without_text)
+    if not pdf.has_text_layer or not scans:
+        return pdf
+    try:
+        got = ocr_pages(path, scans, page_count=pdf.page_count, use_cache=use_cache)
+    except (OcrUnavailableError, PdfReaderError) as exc:
+        log.warning("the scanned pages %s of %s were not recognised: %s: %s", scans, Path(path).name,
+                    type(exc).__name__, exc)
+        return pdf
+    words = [[dict(w) for w in page] for page in pdf.words]  # copies: the layout numbers the lines of its own words
+    words += [[] for _ in range(pdf.page_count - len(words))]
+    for number, page_words in got.pages.items():
+        words[number - 1] = [dict(w) for w in page_words]
+    tolerance = line_tolerance(list(got.pages.values()))  # as for a whole scan: from the recognised words' height
+    layout = build_layout(words, page_y_tol={number: tolerance for number in got.pages})
+    lines = [ln.text for ln in layout]
+    without_text = {n for n in got.pages if not text_layer_ok("\n".join(ln.text for ln in layout if ln.page == n))}
+    return replace(pdf, text="\n".join(lines), lines=lines, layout=layout, words=words,
+                   pages_without_text=sorted(without_text | set(got.too_large) | set(got.over_cap)),
+                   recognised_pages=sorted(got.pages),
+                   page_recognition={**got.signals, "engine": got.engine, "engine_version": got.engine_version,
+                                     "config_hash": got.config_hash, "cached": got.cached})
 
 
 def _cached_pages(cached: Any, taken: list[int], cache_file: Path) -> RecognisedPages | None:
