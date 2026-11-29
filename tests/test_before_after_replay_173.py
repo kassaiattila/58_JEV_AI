@@ -274,17 +274,38 @@ def test_offline_does_not_start_when_a_urllib_entry_reaches_the_network(tmp_path
     assert dict(os.environ) == environment
 
 
+def _as_urllib_raises(reason: OSError) -> None:
+    """Raises `URLError` as urllib does: while it handles the socket's error, so that error is its context too."""
+    try:
+        raise reason
+    except OSError as err:
+        raise urllib.error.URLError(err)  # urllib's own form, without `from`
+
+
+def _raises(error: BaseException) -> None:
+    raise error
+
+
+URLLIB_FAILURES = {  # how the probe failed, and the cause its refusal must name (none of it in the earlier message)
+    "timeout": (lambda: _as_urllib_raises(TimeoutError("timed out")), "URLError; TimeoutError: timed out"),
+    "lookup": (lambda: _as_urllib_raises(OSError("no such host")), "URLError; OSError: no such host"),
+    "text_reason": (lambda: _raises(urllib.error.URLError("a reason that is no error")),
+                    "URLError: <urlopen error a reason that is no error>"),
+    "reset": (lambda: _raises(ConnectionResetError("reset while the answer was read")),
+              "ConnectionResetError: reset while the answer was read"),
+}
+
+
 @pytest.mark.parametrize("entry", list(_URLLIB_ENTRIES))
-@pytest.mark.parametrize("failure", [urllib.error.URLError(TimeoutError("timed out")),
-                                     urllib.error.URLError(OSError("no such host")),
-                                     urllib.error.URLError("a reason that is no error"),
-                                     ConnectionResetError("reset while the answer was read")])
+@pytest.mark.parametrize("failure", list(URLLIB_FAILURES))
 def test_offline_does_not_start_when_the_probe_fails_otherwise_than_at_the_closed_port(tmp_path, monkeypatch, entry,
                                                                                        failure) -> None:
     """281: only a connection refused at the closed port proves that nothing left; a timeout, a failed lookup or a
-    reset while the answer was read may follow a request that did."""
+    reset while the answer was read may follow a request that did. The refusal names the failure and its cause."""
+    make, expected = URLLIB_FAILURES[failure]
+
     def failing(request, timeout):
-        raise failure
+        make()
 
     _refusing_probes(monkeypatch, but=entry)
     monkeypatch.setattr(*_URLLIB_ENTRIES[entry], failing)
@@ -293,7 +314,7 @@ def test_offline_does_not_start_when_the_probe_fails_otherwise_than_at_the_close
         with before_after_replay.offline(tmp_path):
             pass
     assert dict(os.environ) == environment
-    assert type(failure).__name__ in str(raised.value) or type(failure.reason).__name__ in str(raised.value)
+    assert f"({expected})" in str(raised.value)
 
 
 def _connect_error(cause: BaseException) -> Exception:
@@ -311,7 +332,12 @@ def test_offline_does_not_start_when_the_httpx2_probe_fails_otherwise_than_at_th
     left; a timeout or a reset while the answer was read, or a name that could not be looked up, may not."""
     import httpx2
 
-    errors = {"read_timeout": lambda: httpx2.ReadTimeout("timed out"), "read_error": lambda: httpx2.ReadError("reset"),
+    def wrapped(error: Exception, cause: BaseException) -> Exception:  # as httpcore2 maps a socket error: `from` it
+        error.__cause__ = cause
+        return error
+
+    errors = {"read_timeout": lambda: wrapped(httpx2.ReadTimeout("read"), TimeoutError("timed out")),
+              "read_error": lambda: wrapped(httpx2.ReadError("read"), ConnectionResetError("reset")),
               "remote_protocol": lambda: httpx2.RemoteProtocolError("broken answer"),
               "connect_lookup": lambda: _connect_error(OSError("no such host"))}
 
@@ -325,10 +351,11 @@ def test_offline_does_not_start_when_the_httpx2_probe_fails_otherwise_than_at_th
         with before_after_replay.offline(tmp_path):
             pass
     assert dict(os.environ) == environment
-    # 281: the innermost cause is named, not only the wrapping class
-    expected = {"read_timeout": "ReadTimeout: timed out", "read_error": "ReadError: reset",
-                "remote_protocol": "RemoteProtocolError: broken answer", "connect_lookup": "OSError: no such host"}
-    assert expected[failure] in str(raised.value)
+    # 281: the library's failure (the stage it failed at) and its innermost cause are both named
+    expected = {"read_timeout": "ReadTimeout; TimeoutError: timed out", "read_error": "ReadError; ConnectionResetError: reset",
+                "remote_protocol": "RemoteProtocolError: broken answer",
+                "connect_lookup": "ConnectError; OSError: no such host"}
+    assert f"({expected[failure]})" in str(raised.value)
 
 
 def test_a_connection_refused_deep_in_the_chain_counts_as_refused() -> None:

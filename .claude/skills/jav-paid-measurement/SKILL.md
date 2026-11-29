@@ -6,8 +6,9 @@ description: A paid measurement, or any live call to OpenAI, JEV or Azure, in 58
 # Paid measurement
 
 Sources: `CLAUDE.md` §1 (standing constraints: the budgets, the approved samples), §2.7 (the stops) and §4 (choose
-tools by measurement; measure before and after; the JEV checklist); `docs/guides/DEVELOPMENT.md` §3;
-`docs/guides/COMMANDS.md`; `docs/guides/PITFALLS.md` (JEV); `docs/JEV_PLAYBOOK.md`. This skill names the steps; the
+tools by measurement; measure before and after; the JEV checklist); `docs/guides/DEVELOPMENT.md` §3 (measurements and
+reproducibility); `docs/guides/COMMANDS.md` (the commands and their budget flags); `docs/guides/PITFALLS.md` (JEV);
+`docs/JEV_PLAYBOOK.md` (how a JEV question is written). This skill names the steps; the
 rules live there.
 
 ## Before any paid call

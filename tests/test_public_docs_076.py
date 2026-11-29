@@ -62,7 +62,7 @@ FORBIDDEN = {
     "slice code": re.compile(r"\b[Ss]lices? [A-Z]\d{1,2}[a-z]?\b"),
     # 281: a plan's or a review's bare code closing a parenthesis after a comma ("(the review of 2026-10-29, F07)",
     # "(..., F15, P12)"); the reference flows M1-M3 and a code alone in parentheses ("Standard (S0)", "(F0)") stay allowed
-    "code closing a parenthesis": re.compile(r", (?!M\d\b)[A-Z]\d{1,2}[a-z]?(?:, (?!M\d\b)[A-Z]\d{1,2}[a-z]?)*\)"),
+    "code closing a parenthesis": re.compile(r", (?!M\d\b)[A-Z]\d{1,2}[a-z]?(?:, [A-Z]\d{1,2}[a-z]?)*\)"),
 }
 
 
@@ -133,6 +133,7 @@ def test_public_doc_has_no_internal_information(doc):
         "the basis of the planned preview of a changed rule, P3d). A person's",
         "**An editor's save behaviour (the reassessment of 2026-10-26, F15, P12).**",
         "while a default was in use (the review of 2026-10-29, F07).",
+        "a code before a reference flow (the review, F07, M1)",
     ],
 )
 def test_patterns_catch_internal_information(line):

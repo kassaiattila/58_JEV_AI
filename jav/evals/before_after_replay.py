@@ -190,9 +190,9 @@ def sample(c: sqlite3.Connection, size: int = SAMPLE_SIZE, *, answered: set[tupl
 # --- offline ------------------------------------------------------------------------------------------------------
 
 def _whole_chain(exc: BaseException) -> list[BaseException]:
-    """The error and every one it was raised from or while, a suppressed context too: httpcore2's connection pool
-    re-raises the connect error `from None`, which hides the refusal under it from the printed chain (and from
-    `calls._chain`, which follows the printed chain). A cycle ends the walk."""
+    """The error, then the one it was raised from, else the one it was raised while handling (a suppressed context too):
+    httpcore2's connection pool re-raises the connect error `from None`, which hides the refusal under it from the
+    printed chain (and from `calls._chain`, which follows the printed chain). A cycle ends the walk."""
     chain: list[BaseException] = []
     current: BaseException | None = exc
     while current is not None and all(current is not e for e in chain):
@@ -207,11 +207,13 @@ def _refused(exc: BaseException) -> bool:
 
 
 def _probe_failed(name: str, exc: BaseException) -> SnapshotError:
-    """The refusal to replay after a probe failed otherwise than at the closed port, naming the innermost cause (masked
-    and cut, `applog.error_line`), so the operator sees why (281)."""
+    """The refusal to replay after a probe failed otherwise than at the closed port, naming the failure the library
+    raised (it says at which stage: `ConnectError` while connecting, `ReadError` while the answer was read) and its
+    innermost cause, masked and cut (`applog.error_line`), so the operator sees why (281)."""
     inner = _whole_chain(exc)[-1]
+    cause = applog.error_line(inner, limit=200)
     return SnapshotError(f"the network check for {name} failed otherwise than at the closed port "
-                         f"({applog.error_line(inner, limit=200)}): the replay does not start")
+                         f"({cause if inner is exc else f'{type(exc).__name__}; {cause}'}): the replay does not start")
 
 
 def _network_closed() -> None:

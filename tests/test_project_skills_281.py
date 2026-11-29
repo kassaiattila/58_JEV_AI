@@ -82,8 +82,10 @@ AGENT_FILES = sorted((ROOT / ".claude" / "agents").glob("*.md"))
 NAMED_FILE = re.compile(r"`((?:[\w.-]+/)*[\w.-]+\.(?:md|json))`")
 GUIDES = {"CLAUDE.md": "CLAUDE.md", "DEVELOPMENT": "docs/guides/DEVELOPMENT.md",
           "DOCUMENTATION": "docs/guides/DOCUMENTATION.md", "DESIGN": "docs/guides/DESIGN.md"}
+_ONE = r"§\d+(?:\.\d+)?(?:,? item \d+)?"
+# a guide's name, then its pointers: each may carry a gloss in parentheses, and they may run over a line break
 POINTER = re.compile(r"`?(CLAUDE\.md|docs/guides/(?:DEVELOPMENT|DOCUMENTATION|DESIGN)\.md|DEVELOPMENT|DOCUMENTATION|DESIGN)`?"
-                     r"((?:(?:,| and)? §\d+(?:\.\d+)?(?:,? item \d+)?)+)")
+                     rf"\s+({_ONE}(?:(?:\s*\([^)]*\))?(?:,|\s+and|,\s+and)?\s+{_ONE})*)")
 SECTION = re.compile(r"§(\d+)(?:\.(\d+))?(?:,? item (\d+))?")
 
 
@@ -97,23 +99,35 @@ def _section(doc: str, number: str) -> list[str]:
 
 
 def _points_to(doc: str, number: str, sub: str | None, item: str | None) -> bool:
-    """§N.M is a `### N.M` heading or the M-th numbered point of section N; `item K` the K-th point of it."""
+    """§N.M is the `### N.M` heading where section N has such headings, else its M-th top-level numbered point (a
+    point at the start of a line, not a nested one); `item K` is the K-th top-level point of that part."""
     lines = _section(doc, number)
-    if sub and not any(re.match(rf"###+ {number}\.{sub}\b", line) for line in lines):
-        if not any(re.match(rf"\s*{sub}\. ", line) for line in lines):
+    if sub:
+        heads = [i for i, line in enumerate(lines) if re.match(rf"###+ {number}\.\d+\b", line)]
+        if heads:
+            start = next((i for i in heads if re.match(rf"###+ {number}\.{sub}\b", lines[i])), None)
+            if start is None:
+                return False
+            lines = lines[start:next((i for i in heads if i > start), len(lines))]
+        elif not any(re.match(rf"{sub}\. ", line) for line in lines):
             return False
-    return item is None or any(re.match(rf"\s*{item}\. ", line) for line in lines)
+    return item is None or any(re.match(rf"{item}\. ", line) for line in lines)
+
+
+LOCAL_STATE = (".claude/autopilot/",)  # made while the project runs (the autopilot's question to the owner, say)
 
 
 @pytest.mark.parametrize("path", SKILL_FILES + AGENT_FILES, ids=lambda p: p.relative_to(ROOT).as_posix())
 def test_every_document_a_skill_names_exists(path: Path) -> None:
+    """A path with a folder must exist, unless it is internal or local state. A bare file name is checked only where
+    it is a document at the repository's root: a bare name of an internal document (the handoff template) cannot be
+    told from a misspelt one, so it is out of scope."""
     from jav.core import doc_scope
 
     named = {m for m in NAMED_FILE.findall(path.read_text(encoding="utf-8")) if "/" in m or (ROOT / m).is_file()}
-    missing = sorted(m for m in named if not doc_scope.is_internal(m) and "<" not in m and not (ROOT / m).is_file())
-    # a file git ignores is local state made while the project runs (the autopilot's question to the owner, say)
-    local = {m for m in missing if subprocess.run(["git", "check-ignore", "-q", m], cwd=ROOT).returncode == 0}
-    assert not sorted(set(missing) - local)
+    missing = sorted(m for m in named if not doc_scope.is_internal(m) and "<" not in m
+                     and not m.startswith(LOCAL_STATE) and not (ROOT / m).is_file())
+    assert not missing
 
 
 @pytest.mark.parametrize("path", SKILL_FILES + AGENT_FILES, ids=lambda p: p.relative_to(ROOT).as_posix())
@@ -131,7 +145,22 @@ def test_the_pointer_check_finds_a_wrong_section() -> None:
     assert _points_to("CLAUDE.md", "2", "7", None) and _points_to("docs/guides/DOCUMENTATION.md", "5", None, "7")
     assert not _points_to("CLAUDE.md", "2", "40", None)
     assert not _points_to("docs/guides/DOCUMENTATION.md", "5", None, "40")
-    assert SECTION.findall(POINTER.findall("`CLAUDE.md` §2.3 and §2.6 (x)")[0][1]) == [("2", "3", ""), ("2", "6", "")]
+    # a section with sub-headings: §4.2 is its heading; §4.3 is none, though a numbered point "3." stands in §4
+    assert _points_to("docs/guides/DEVELOPMENT.md", "4", "2", None)
+    assert not _points_to("docs/guides/DEVELOPMENT.md", "4", "3", None)
+    # a section without sub-headings: only a top-level point counts, not a nested "3." of a list inside it
+    assert not _points_to("docs/guides/DEVELOPMENT.md", "3", "3", None)
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("`CLAUDE.md` §2.3 and §2.6 (x)", [("2", "3", ""), ("2", "6", "")]),
+    ("`CLAUDE.md` §2.1 (the start), §2.2 (judgement), §2.6 (the owner) and §8 (writing)",
+     [("2", "1", ""), ("2", "2", ""), ("2", "6", ""), ("8", "", "")]),
+    ("`docs/guides/DEVELOPMENT.md`\n§4 (how a session runs)", [("4", "", "")]),
+    ("(DOCUMENTATION §5, item 6)", [("5", "", "6")]),
+])
+def test_the_pointer_check_reads_every_pointer_after_a_guide(text, expected) -> None:
+    assert SECTION.findall(POINTER.findall(text)[0][1]) == expected
 
 
 @pytest.mark.parametrize("path", SKILL_FILES + AGENT_FILES, ids=lambda p: p.relative_to(ROOT).as_posix())
