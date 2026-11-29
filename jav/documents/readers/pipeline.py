@@ -48,10 +48,26 @@ def implementation_version() -> str:
     return "native-1:" + digest(json_bytes({"sources": sources, "packages": packages}))
 
 
-def bounded_file(path: Path, bound: int) -> bytes:
-    """Verify the opened Windows handle as well as the proposed path."""
+def _place(path: Path) -> Path:
+    """Where `path` lies: its own name in its parent folder, the folder taken resolved.
+
+    An ancestor folder reached through a Windows short (8.3) name or a directory link is the same folder, so it does
+    not count as a redirection (281, R1; the native results' path guard does the same since D2). The last component
+    is not resolved, so a link there, or a name that resolves elsewhere, still differs from this place."""
     absolute = path.absolute()
-    if absolute.is_symlink() or absolute.resolve() != absolute:
+    return absolute.parent.resolve() / absolute.name
+
+
+def _redirected(path: Path, place: Path) -> bool:
+    """A link (symbolic or junction) at `path` itself, or a `path` that resolves elsewhere than `place`."""
+    return path.is_symlink() or path.is_junction() or path.resolve() != place
+
+
+def bounded_file(path: Path, bound: int) -> bytes:
+    """Verify the opened Windows handle as well as the proposed path, both against the file's place (`_place`)."""
+    absolute = path.absolute()
+    place = _place(absolute)
+    if _redirected(absolute, place):
         raise ReadFailure("excluded", "excluded", "Symbolic links and redirected input paths are excluded")
     with absolute.open("rb") as stream:
         if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
@@ -73,7 +89,7 @@ def bounded_file(path: Path, bound: int) -> bytes:
                 final = "\\\\" + final[8:]
             elif final.startswith("\\\\?\\"):
                 final = final[4:]
-            if Path(final) != absolute:
+            if Path(final) != place:
                 raise ReadFailure("excluded", "excluded", "Opened input path changed during acquisition")
         limited(os.fstat(stream.fileno()).st_size > bound, "Input byte limit exceeded")
         data = stream.read(bound + 1)
@@ -236,7 +252,7 @@ def read_files(paths: list[Path], *, limits: ReadLimits = DEFAULT_LIMITS, ocr: b
             for parent, directories, files in os.walk(selected, followlinks=False):
                 for name in sorted(directories):
                     path = Path(parent, name)
-                    if path.is_symlink() or path.resolve() != path.absolute():
+                    if _redirected(path, _place(path)):
                         inputs.append(path)
                         directories.remove(name)
                 inputs.extend(Path(parent, name) for name in sorted(files))
