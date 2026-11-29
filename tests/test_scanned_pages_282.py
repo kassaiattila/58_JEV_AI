@@ -490,7 +490,8 @@ def _raises(error: BaseException):
 
 @pytest.mark.parametrize("failure, cause", [("no engine", "NoOcrEngine"), ("engine failed", "OcrEngineFailed"),
                                             ("unreadable", "PdfReaderError"), ("fewer pages", "PagesOutsideDocument"),
-                                            ("version timeout", "TimeoutExpired")])
+                                            ("version timeout", "TimeoutExpired"),
+                                            ("version missing", "FileNotFoundError")])
 def test_a_recognition_that_cannot_run_leaves_the_document_as_read_and_names_why(tmp_path, monkeypatch, local_engine,
                                                                                  caplog, failure, cause):
     from jav.documents import isolated_pdf
@@ -507,8 +508,10 @@ def test_a_recognition_that_cannot_run_leaves_the_document_as_read_and_names_why
         monkeypatch.setattr(isolated_pdf, "run", _raises(isolated_pdf.PdfReaderError("PdfiumError: Failed to load")))
     elif failure == "fewer pages":  # the renderer counts fewer pages than the text layer's reader
         monkeypatch.setattr(isolated_pdf, "run", lambda *a, **k: {"outside": [2], "page_count": 1})
-    else:
+    elif failure == "version timeout":
         monkeypatch.setattr(ocr, "engine_version", _raises(subprocess.TimeoutExpired(cmd="tesseract", timeout=30)))
+    else:  # a local file error before the recognition (here the engine's version command): an OSError
+        monkeypatch.setattr(ocr, "engine_version", _raises(FileNotFoundError(2, "No such file", "tesseract")))
     assert ocr.read_scanned_pages(read, mixed) == replace(read, page_recognition_failed=cause)
     assert f"the scanned pages [2] of mixed.pdf were not recognised: {cause}" in caplog.text
 
@@ -525,7 +528,8 @@ def test_a_cache_that_cannot_be_kept_keeps_the_recognition(tmp_path, monkeypatch
     merged = ocr.read_scanned_pages(_read(mixed), mixed)
     assert merged.recognised_pages == [2] and merged.page_recognition_failed is None and "cabling" in merged.text
     assert "the recognition of pages [2] of mixed.pdf was not cached" in caplog.text
-    assert _cache_files(tmp_path) == []  # nothing kept (the blocked folder never existed)
+    assert ocr.CACHE_DIR.is_relative_to(tmp_path)  # this case's own cache folder, inside the test's folder
+    assert list(tmp_path.rglob("*.json")) == []  # no cache entry kept anywhere, neither there nor elsewhere
 
 
 def test_a_long_page_list_is_named_by_a_digest_within_windows_limits(tmp_path, monkeypatch, local_engine):
