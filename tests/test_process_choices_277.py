@@ -254,9 +254,37 @@ def test_a_resource_an_option_sets_is_the_cases_choice_not_the_processs_own_valu
     monkeypatch.setattr(process_settings, "_active_rows", lambda c, pack_id, kind: own if kind == process_settings.RESOURCE else [])
     with store.use_store(tmp_path / "own.sqlite"):
         assert process_settings.effective_resources(process_packs.chosen(pack, {"frame": "other"}))["letter_frame"] == "chosen_frame"
-        assert process_settings.effective_resources(process_packs.chosen(pack, {}))["letter_frame"] == "own_frame"
+        # the owner's decision of 2026-11-29: an own value from before the choice does not reach the default option's
+        # cases either (the settings view shows the file's value there), nor the pack as its file has it
+        file_value = pack.resources["letter_frame"]
+        assert file_value != "own_frame"
+        assert process_settings.effective_resources(process_packs.chosen(pack, {}))["letter_frame"] == file_value
+        assert process_settings.effective_resources(pack)["letter_frame"] == file_value
     assert process_packs.chosen(pack, {"frame": "other"}).fixed == ("letter_frame",)
+    assert process_packs.chosen(pack, {}).fixed == ("letter_frame",)
     assert pack.option_resources() == {"letter_frame"}
+
+
+def test_an_own_value_from_before_a_choice_set_the_resource_cannot_be_made_active(tmp_path) -> None:
+    """A draft saved before the resource became a choice (a choice refuses a new one) stays a draft."""
+    import json
+
+    from jav.app import process_settings
+    from jav.core import store, versions
+
+    key, pack_id = "product", "insurance_offer"
+    with store.use_store(tmp_path / "old.sqlite"):
+        process_settings.view(pack_id)
+        with store.connect() as c:
+            c.execute("INSERT INTO process_setting_versions(setting_id, version, state, pack_id, kind, key, value, note,"
+                      " made_by, made_by_id, made_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                      (process_settings._id(pack_id, process_settings.RESOURCE, key), 1, versions.DRAFT, pack_id,
+                       process_settings.RESOURCE, key, json.dumps("az_corporate_property"), None, "anna", None,
+                       "2026-10-01T00:00:00Z"))
+        with pytest.raises(process_settings.SettingError, match="chosen when a case starts"):
+            process_settings.activate(pack_id, key, 1, "anna")
+        with store.connect() as c:
+            assert [r["state"] for r in c.execute("SELECT state FROM process_setting_versions")] == [versions.DRAFT]
 
 
 # --- 277 (O3c): a sub-case reads the batch a step of its own case keeps ------------------------------------------
