@@ -5,7 +5,9 @@ description: The session start of 58_JAV_AI (CLAUDE.md §2.1). Use it at the sta
 
 # Session start: assess first, build afterwards
 
-Sources: `CLAUDE.md` §2.1, §2.2, §2.6, §2.7 and §8; `AGENTS.md`; `docs/guides/DEVELOPMENT.md` §4. This skill names the
+Sources: `CLAUDE.md` §2.1 (the start is an assessment), §2.2 (independent judgement), §2.6 (the owner decides), §2.7
+(the autopilot) and §8 (how to write to the owner); `AGENTS.md` (the Codex entry point); `docs/guides/DEVELOPMENT.md`
+§4 (how a session runs). This skill names the
 steps; the rules live there.
 
 ## 1. Where am I

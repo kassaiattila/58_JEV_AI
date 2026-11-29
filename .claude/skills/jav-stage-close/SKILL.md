@@ -5,9 +5,9 @@ description: Closing a stage or a session in 58_JAV_AI (CLAUDE.md §2.4). Use it
 
 # Closing a stage or a session
 
-Sources: `CLAUDE.md` §2.4, §2.6, §2.7 and §8; `docs/guides/DOCUMENTATION.md` §5 (the checklist, recurring
-pitfalls); `docs/guides/DEVELOPMENT.md` §5;
-`docs/handoffs/TEMPLATE.md`. This skill names the steps; the rules live there.
+Sources: `CLAUDE.md` §2.4 (the handoff), §2.6 (the owner's decisions), §2.7 (the stops for the owner) and §8 (how
+to write to the owner); `docs/guides/DOCUMENTATION.md` §5 (the checklist, recurring pitfalls);
+`docs/guides/DEVELOPMENT.md` §5 (when a handoff is due); `docs/handoffs/TEMPLATE.md` (the handoff's sections). This skill names the steps; the rules live there.
 
 ## When a handoff is due
 
@@ -25,8 +25,7 @@ pitfalls); `docs/guides/DEVELOPMENT.md` §5;
 4. A new technical term → `docs/GLOSSARY.md` first.
 5. A measurement → a report under `docs/reports/`, with the location of the raw run.
 6. The plan's progress section (CLAUDE.md §2.7): what was done, the implementation choices made, what comes next.
-7. Search the earlier handoffs for each pitfall: one that came back gets its lasting form (DOCUMENTATION §5, item 6:
-   on the stage branch before its merge, a backlog item after it, and what a close before the merge does).
+7. Search the earlier handoffs for each pitfall: one that came back gets its lasting form (DOCUMENTATION §5, item 6).
 8. `python -m jav.cli preflight` is green → commit (codebase files only; which branch, before and after the merge:
    DOCUMENTATION §5, item 7).
 

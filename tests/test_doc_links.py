@@ -16,7 +16,7 @@ from jav.core import doc_scope
 ROOT = Path(__file__).resolve().parents[1]
 PUBLIC_DOCS = sorted(
     p.relative_to(ROOT).as_posix()
-    for p in [ROOT / "README.md", ROOT / "CLAUDE.md", *(ROOT / "docs").rglob("*.md")]
+    for p in [ROOT / "README.md", ROOT / "CLAUDE.md", ROOT / "CHANGELOG.md", *(ROOT / "docs").rglob("*.md")]
     if p.is_file() and p.name != "STATE.md" and not doc_scope.is_internal(p.relative_to(ROOT).as_posix())
 )
 INTERNAL_ENTRY_DOCS = ["docs/INDEX.md", "docs/plans/070/PLAN.md", "docs/reports/2026-09-27-readme-tortenet.md"]
