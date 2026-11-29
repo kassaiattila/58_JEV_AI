@@ -258,11 +258,28 @@ def azure_words(path: Path, *, pages: str | None = None) -> tuple[list[list[dict
         failure = OcrUnavailableError(f"azure_di: {exc}")
         failure.known_outcome = _calls().Outcome(response=None, model=AZURE_DI_MODEL, cost_usd=Decimal(0))  # type: ignore[attr-defined]
         raise failure from exc
-    except (azure_di.AzureDiError, azure_di.AzureOutcomeUnknown, OSError, ValueError,
-            http.client.HTTPException) as exc:  # 281: an answer the HTTP client could not read, too
+    except (azure_di.AzureDiError, azure_di.AzureOutcomeUnknown, OSError, ValueError, http.client.InvalidURL) as exc:
         raise OcrUnavailableError(f"azure_di: {exc}") from exc
-    save_recognition(found)  # 123: the original, for a verifiable handover to the native reader
-    return azure_evidence_words(found)
+    except http.client.HTTPException as exc:  # 281: an answer the HTTP client could not read came after sending
+        raise _billed_but_unread(path, "the answer could not be read", exc)  # its chain names the unknown outcome
+    try:
+        save_recognition(found)  # 123: the original, for a verifiable handover to the native reader
+        return azure_evidence_words(found)
+    # 281: the analysis is billed by now; any failure here (a busy store, a word the reader cannot use) is uncertain
+    except Exception as exc:  # noqa: BLE001 - converted with its cause and logged, never swallowed
+        raise _billed_but_unread(path, "the recognition could not be kept or read", exc)  # its chain names the unknown outcome
+
+
+def _billed_but_unread(path: Path, what: str, exc: Exception) -> OcrUnavailableError:
+    """281: an error after Azure accepted the analysis, as an unavailable recognition whose outcome is unknown: the call
+    log reads it as uncertain (its maximum stays reserved and it is never sent again by itself). Logged with its cause,
+    which the error keeps."""
+    log.warning("Azure recognition of %s: %s: %s: %s", Path(path).name, what, type(exc).__name__, exc)
+    unknown = azure_di.AzureOutcomeUnknown(f"azure_di: {what} ({type(exc).__name__})")
+    unknown.__cause__ = exc
+    failure = OcrUnavailableError(str(unknown))
+    failure.__cause__ = unknown
+    return failure
 
 
 def _calls():

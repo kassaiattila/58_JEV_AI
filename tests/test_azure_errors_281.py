@@ -13,6 +13,7 @@ from __future__ import annotations
 import http.client
 import io
 import logging
+import sqlite3
 import traceback
 import urllib.error
 from unittest.mock import patch
@@ -213,15 +214,72 @@ def test_a_start_whose_address_cannot_be_used_is_refused_and_costs_nothing(scan)
     assert not escalated and _cost_rows() == [("failed", "0", 1)] and len(fake.post_requests) == 1  # not repeated
 
 
-def test_an_http_client_error_out_of_azure_is_an_unavailable_recognition(doc, monkeypatch):
+@pytest.mark.parametrize("error, unknown", [(http.client.BadStatusLine("garbled"), True),
+                                            (http.client.InvalidURL("bad address"), False)], ids=["after_sending", "not_sent"])
+def test_an_http_client_error_out_of_azure_is_an_unavailable_recognition(doc, monkeypatch, error, unknown):
     """281 (the stage gate): the recognition step wraps every error out of the Azure adapter as an unavailable
-    recognition, also one of the HTTP client that is no OSError, so it gets its call-log row and never escapes."""
+    recognition, also one of the HTTP client that is no OSError, so it gets its call-log row and never escapes. Such
+    an error, but for an address that could not be built, came after sending: the call log reads it as uncertain."""
+    from jav.core import calls
+
     def broken(*args, **kwargs):
-        raise http.client.BadStatusLine("garbled")
+        raise error
 
     monkeypatch.setattr(azure_di, "analyze", broken)
-    with pytest.raises(ocr.OcrUnavailableError, match="^azure_di: "):
+    with pytest.raises(ocr.OcrUnavailableError, match="^azure_di: ") as raised:
         ocr.azure_words(doc)
+    assert (calls.outcome_unknown(raised.value), calls.never_sent(raised.value)) == (unknown, not unknown)
+
+
+WRONG_SHAPES = {
+    "null": None, "list": [], "text": "running", "number": 7,
+    "result_list": {"status": "succeeded", "analyzeResult": ["a"]},
+    "pages_number": {"status": "succeeded", "analyzeResult": {"pages": 3}},
+    "page_text": {"status": "succeeded", "analyzeResult": {"pages": ["a"]}},
+    "words_text": {"status": "succeeded", "analyzeResult": {"pages": [{"words": "ab"}]}},
+    # read by the adapter, then not by the recognition step: the local handling after the billed analysis
+    "confidence_text": {"status": "succeeded", "analyzeResult": {"pages": [{"unit": "inch", "words": [
+        {"content": "Payable", "polygon": [1, 1, 2, 1, 2, 2, 1, 2], "confidence": "high"}]}]}},
+}
+
+
+@pytest.mark.parametrize("answer", WRONG_SHAPES.values(), ids=WRONG_SHAPES.keys())
+def test_a_result_answer_of_the_wrong_shape_is_uncertain_and_not_repeated(scan, answer):  # noqa: F811
+    """281 (the stage gate's second round): the analysis was accepted and may be billed before its result is read; a
+    result answer of a shape nothing can read is an unknown outcome, never a failure the worker sends and pays again."""
+    fake = FakeAzure([answer])
+    with patch("urllib.request.urlopen", fake):
+        _, escalated = _escalate(scan)
+        _escalate(scan)  # the same scan again: the uncertain attempt is never sent a second time
+    assert not escalated and len(fake.post_requests) == 1
+    assert [s for s, *_ in _invocations()] == ["uncertain"]
+
+
+def test_a_failed_analysis_whose_error_is_no_object_is_still_a_definite_failure(doc, keys):
+    fake = FakeAzure([{"status": "failed", "error": "InvalidRequest"}])
+    with pytest.raises(azure_di.AzureDiError, match=r"the analysis failed \(unknown\)"):
+        _analyze(doc, azure_di.Limits(timeout_s=60, retries=1), fake)
+
+
+def test_a_recognition_that_cannot_be_kept_after_the_analysis_is_uncertain_and_not_repeated(scan, monkeypatch,  # noqa: F811
+                                                                                          caplog):
+    """281 (the stage gate's second round): the original recognition is kept after the service answered, so a busy
+    store there must not make the billed analysis a failure to repeat; it is uncertain, with its ledger row."""
+    def busy(evidence):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(ocr, "save_recognition", busy)
+    caplog.set_level(logging.WARNING, logger="jav.documents.ocr")
+    fake = FakeAzure()
+    with patch("urllib.request.urlopen", fake):
+        _, escalated = _escalate(scan)
+        _escalate(scan)
+    assert not escalated and len(fake.post_requests) == 1
+    assert [s for s, *_ in _invocations()] == ["uncertain"]
+    assert "OperationalError" in caplog.text
+    with store.connect() as c:
+        rows = c.execute("SELECT error FROM ledger WHERE provider='azure_di' AND step='ocr_azure'").fetchall()
+    assert [r["error"] for r in rows] == ["OcrUnavailableError"]
 
 
 @pytest.mark.parametrize("broken", [lambda: http.client.BadStatusLine("garbled"),

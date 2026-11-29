@@ -245,11 +245,18 @@ def analyze(path: Path, *, model: str, api_version: str, limits: Limits, pages: 
             raise
         except (OSError, ValueError, http.client.HTTPException) as exc:  # 281: or a broken or cut answer
             raise AzureOutcomeUnknown(f"azure_di: the result could not be read ({type(exc).__name__})") from None
+        if not isinstance(answer, dict):  # 281: valid JSON, but no answer object
+            raise AzureOutcomeUnknown(f"azure_di: the result answer is no object ({type(answer).__name__})")
         status = answer.get("status")
         if status == "succeeded":
-            return evidence(answer.get("analyzeResult") or {})
+            try:
+                return evidence(answer.get("analyzeResult") or {})
+            except (AttributeError, TypeError) as exc:  # 281: a succeeded result of a shape the reader cannot use
+                raise AzureOutcomeUnknown(f"azure_di: the succeeded result could not be read ({type(exc).__name__})"
+                                          ) from None
         if status == "failed":
-            code = ((answer.get("error") or {}).get("code")) or "unknown"
+            error = answer.get("error")
+            code = (error.get("code") if isinstance(error, dict) else None) or "unknown"
             raise AzureDiError(f"azure_di: the analysis failed ({code})")
         if status not in ("notStarted", "running"):
             raise AzureOutcomeUnknown(f"azure_di: unexpected analysis status {status!r}")

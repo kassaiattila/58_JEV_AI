@@ -52,7 +52,8 @@ This page is one part of the [architecture](../ARCHITECTURE.md); the overview li
    repeated, a refused start settled at 0, a free check of the endpoint and key with `ocr --check-azure`, and with no
    local engine Azure stands in within the run's budget). The call goes through the
    call log (`azure_recognise`): in a worker run the page count is reserved from the run's Azure budget (recipe switch
-   `azure_ocr`); an analysis Azure accepted but whose result was lost is an uncertain call. A blocked or failed escalation leaves
+   `azure_ocr`); an analysis Azure accepted whose result was then lost, unreadable or not kept is an uncertain call, never
+   sent again by itself. A blocked or failed escalation leaves
    the local text and, unless the recipe switch is off, a to-do (`ocr:escalation_blocked:*`: budget, uncertain earlier attempt,
    Azure not set up on this machine or the file not sendable, failed call). The original Azure recognition (word polygons, page size, unit, angle)
    is kept once in the store, under the sha256 of its canonical JSON (`ocr.save_recognition`, artifact kind
