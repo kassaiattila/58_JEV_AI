@@ -62,3 +62,72 @@ def test_the_local_recognition_reads_the_synthetic_scan(tmp_path, monkeypatch):
     found = set(read.text.split())
     expected = {w for line in SCANNED for w in line.split()}
     assert len(found & expected) >= 0.8 * len(expected), sorted(expected - found)
+
+
+# --- V1: some pages rendered and recognised -----------------------------------------------------------------------
+
+
+class _Page:
+    def __init__(self, size: tuple[float, float]) -> None:
+        self.size, self.closed = size, False
+
+    def get_size(self) -> tuple[float, float]:
+        return self.size
+
+    def render(self, *, scale: float, grayscale: bool):
+        from PIL import Image
+
+        picture = Image.new("L", (4, 4), 255)
+        return type("Rendered", (), {"to_pil": lambda _self: picture})()
+
+    def close(self) -> None:
+        self.closed = True
+
+
+def test_a_page_over_the_pixel_limit_refuses_only_itself(tmp_path):
+    from jav.documents import isolated_pdf
+
+    doc = [_Page((595.0, 842.0)), _Page((5950.0, 8420.0)), _Page((595.0, 842.0))]
+    result = isolated_pdf._render_some(doc, [3, 2, 1, 3], out_dir=str(tmp_path), scale=300 / 72, grayscale=True,
+                                       max_megapixels=40.0)
+    assert result["numbers"] == [3, 1] and result["too_large"] == [[2, 5950.0, 8420.0]]
+    assert [Path(p).name for p in result["pages"]] == ["p-3.png", "p-1.png"]
+    assert all(page.closed for page in doc)
+    with pytest.raises(ValueError, match="outside"):
+        isolated_pdf._render_some(doc, [4], out_dir=str(tmp_path), scale=1.0, grayscale=True, max_megapixels=40.0)
+
+
+def test_only_the_listed_pages_are_rendered_with_their_own_numbers(tmp_path):
+    mixed = write_mixed_pdf(tmp_path / "four.pdf", [("text", COVER), ("scan", SCANNED), ("text", COVER), ("scan", SCANNED)])
+    out = tmp_path / "png"
+    out.mkdir()
+    pngs, too_large = ocr.render_some_pages(mixed, out, [4, 2])
+    assert sorted(pngs) == [2, 4] and too_large == []
+    assert sorted(p.name for p in out.iterdir()) == ["p-2.png", "p-4.png"]
+
+
+def test_a_page_list_needs_a_page(tmp_path):
+    with pytest.raises(ValueError, match="no page"):
+        ocr.ocr_pages(_mixed(tmp_path), [])
+
+
+@pytest.mark.slow
+@pytest.mark.skipif(os.name != "nt", reason="Measured Windows reader boundary")
+@needs_local_ocr_models
+def test_the_scan_pages_of_a_text_pdf_are_recognised_locally_with_their_numbers(tmp_path, monkeypatch):
+    """Only the listed page is recognised, with its own number; the paid engine is never asked, even when it is the
+    configured one; a second call comes from the page list's own cache entry."""
+    monkeypatch.setattr(ocr, "CACHE_DIR", tmp_path / "cache")
+    monkeypatch.setenv(ocr.ENGINE_ENV, "azure_di")
+    monkeypatch.setattr(ocr, "azure_recognise", lambda *a, **k: pytest.fail("the paid engine was asked"))
+    mixed = _mixed(tmp_path)
+    first = ocr.ocr_pages(mixed, [2])
+    assert sorted(first["pages"]) == [2] and first["too_large"] == [] and not first["cached"]
+    assert first["engine"] == "native" and first["signals"]["pages_ocr"] == 1
+    found = {w["text"] for w in first["pages"][2]}
+    expected = {w for line in SCANNED for w in line.split()}
+    assert len(found & expected) >= 0.8 * len(expected), sorted(expected - found)
+    assert all(0 <= w["x0"] < w["x1"] <= 595 and 0 <= w["top"] < w["bottom"] <= 842 for w in first["pages"][2])
+    again = ocr.ocr_pages(mixed, [2])
+    assert again["cached"] and again["pages"] == first["pages"]
+    assert [f.name for f in (tmp_path / "cache").iterdir()] == [f"{ocr.cache_key(mixed, 'native')}_p2.json"]

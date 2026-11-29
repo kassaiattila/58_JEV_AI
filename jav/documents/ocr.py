@@ -667,6 +667,62 @@ def ocr_pdf(
     return _to_pdftext(path, data, cached=False)
 
 
+def render_some_pages(path: str | Path, out_dir: Path, pages: list[int], *, dpi: int = DPI
+                      ) -> tuple[dict[int, Path], list[int]]:
+    """282: the images of some pages (1-based numbers; at most the configured `max_pages`), rendered in the isolated
+    PDF reader: ({page number: PNG}, [pages over the pixel limit]). Over the reader's time or memory limit
+    `PdfRenderLimit`; a page over the pixel limit refuses only itself."""
+    from jav.documents import isolated_pdf
+
+    max_mp = pdfmod.input_limits().max_page_megapixels
+    try:
+        result = isolated_pdf.run(isolated_pdf.render_pages, kind="render", path=str(path), out_dir=str(out_dir), dpi=dpi,
+                                  max_pages=int(_CFG["max_pages"]), grayscale=bool(_CFG.get("grayscale", True)),
+                                  max_megapixels=max_mp, pages=list(pages))
+    except isolated_pdf.PdfReaderLimit as exc:
+        raise PdfRenderLimit(str(exc)) from exc
+    return ({int(n): Path(p) for n, p in zip(result["numbers"], result["pages"])},
+            [int(row[0]) for row in result["too_large"]])
+
+
+def ocr_pages(path: str | Path, pages: list[int], *, use_cache: bool = True, psm: int | None = None) -> dict[str, Any]:
+    """282: the local recognition of some pages of a PDF (the scanned pages behind a text document), by their own page
+    numbers. Free and local: the paid engine is never asked here. Returns
+    {"pages": {page number: [word boxes in points]}, "too_large": [page numbers not recognised], "signals": {...},
+    "engine", "engine_version", "cached"}; the signals are those of `ocr_pdf`, over the recognised pages. Its own cache
+    entry: the document's key with the page list."""
+    path = Path(path)
+    wanted = sorted(dict.fromkeys(int(p) for p in pages))[: int(_CFG["max_pages"])]
+    if not wanted:
+        raise ValueError("no page to recognise")
+    eng = engine("native")  # NoOcrEngine when the local engine is missing; never the paid one
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    key = cache_key(path, eng) + f"_p{'-'.join(map(str, wanted))}" + (f"_psm{psm}" if psm is not None else "")
+    cache_file = CACHE_DIR / f"{key}.json"
+    cached = jsonfile.read_tolerant(cache_file) if use_cache else None
+    if isinstance(cached, dict) and isinstance(cached.get("pages"), dict):
+        return {**cached, "pages": {int(n): w for n, w in cached["pages"].items()}, "cached": True}
+    t0 = time.perf_counter()
+    words_by_page: dict[int, list[dict[str, Any]]] = {}
+    all_conf: list[float] = []
+    with tempfile.TemporaryDirectory(prefix="jav_ocr_") as tmp:
+        tmp_dir = Path(tmp)
+        pngs, too_large = render_some_pages(path, tmp_dir, wanted)
+        for number, png in sorted(pngs.items()):
+            words, confs = parse_tsv(_run_tesseract(png, tmp_dir / png.stem, psm=psm, eng=eng))
+            words_by_page[number] = words
+            all_conf.extend(confs)
+    data = {"pages": words_by_page, "too_large": too_large, "engine": eng, "engine_version": engine_version(eng),
+            "config_hash": config_hash(),
+            "signals": {**confidence_signals(all_conf), "words": sum(len(w) for w in words_by_page.values()),
+                        "pages_ocr": len(words_by_page), "dpi": DPI,
+                        "psm": psm if psm is not None else int(_TESS["psm"]),
+                        "seconds": round(time.perf_counter() - t0, 2)}}
+    if use_cache:
+        jsonfile.write_atomic(cache_file, {**data, "pages": {str(n): w for n, w in words_by_page.items()}})
+    return {**data, "cached": False}
+
+
 def _backfill_words(path: Path, cached: dict[str, Any], cache_file: Path, *, psm: int | None, eng: str) -> dict[str, Any]:
     """048: a pre-045 cache entry has no word or page-size data, so such a document had no word layer (no boxes, no
     paging to the fields in the UI). The local engine is free and deterministic: we rerun it and write the word data
