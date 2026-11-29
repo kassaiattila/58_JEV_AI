@@ -10,6 +10,7 @@ model call, no paid call.
 from __future__ import annotations
 
 import json
+import math
 import os
 from pathlib import Path
 
@@ -127,6 +128,21 @@ def test_only_the_listed_pages_are_rendered_with_their_own_numbers(tmp_path):
     assert {n: p.name for n, p in rendered.images.items()} == {4: "p-4.png", 2: "p-2.png"}
     assert rendered.too_large == [3] and rendered.over_cap == []
     assert sorted(p.name for p in out.iterdir()) == ["p-2.png", "p-4.png"]
+
+
+@pytest.mark.parametrize("grey", [True, False])
+def test_the_listed_pages_are_rendered_at_the_recognitions_resolution_and_colour(tmp_path, monkeypatch, grey):
+    """The word boxes are given in points from the recognition's resolution (`parse_tsv`), so the image must have
+    exactly that resolution: an A4 page at 300 dpi is 2480 x 3509 pixels (the renderer rounds up)."""
+    from PIL import Image
+
+    monkeypatch.setitem(ocr._CFG, "grayscale", grey)
+    out = tmp_path / "png"
+    out.mkdir()
+    rendered = ocr.render_some_pages(_mixed(tmp_path), out, [2])
+    with Image.open(rendered.images[2]) as picture:
+        assert picture.size == (math.ceil(595 * ocr.DPI / 72), math.ceil(842 * ocr.DPI / 72)) == (2480, 3509)
+        assert (picture.mode == "L") is grey
 
 
 def test_the_page_cap_leaves_the_rest_listed(tmp_path, monkeypatch):
