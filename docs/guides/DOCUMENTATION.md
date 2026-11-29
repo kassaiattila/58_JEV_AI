@@ -106,4 +106,6 @@ In a report this is followed by an evidence line (raw run, receipt, commit) and 
    [PITFALLS](PITFALLS.md). It is written on the current stage branch before its merge; after the merge it becomes a
    backlog item with its id, for the next stage branch, and never goes straight onto `main`. The handoff names only
    that rule or id; a pitfall seen once stays one line.
-7. `python -m jav.cli preflight` is green → commit (codebase files only, on a stage branch, never straight onto `main`) → handoff with the commit hash (the handoff stays local and is not committed).
+7. `python -m jav.cli preflight` is green → commit (codebase files only): on the current stage branch before its merge;
+   after the merge on the next stage branch, through the review gate (a backlog item until that branch exists); never
+   straight onto `main`, and never onto a branch already merged, where it would silently stay out of `main` → handoff with the commit hash (the handoff stays local and is not committed).
