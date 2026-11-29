@@ -45,14 +45,32 @@ def _seconds(fn: Callable[[], object]) -> float:
 
 
 def _grows_at_most_linearly(run: Callable[[object], object], make: Callable[[int], object], size: int) -> None:
-    """281: the short input is timed again after the long one and the better time counts. In the full suite, a burst of
-    work in a neighbouring test process slowed only the short timing, so quadratic work once passed for linear
-    (`test_the_growth_check_tells_quadratic_work_from_linear_work`, twice on one head)."""
+    """281: each input is timed twice, in turn, and the better time counts. In the full suite, a burst of work in a
+    neighbouring test process slowed only the short timing, so quadratic work once passed for linear
+    (`test_the_growth_check_tells_quadratic_work_from_linear_work`, twice on one head); a burst during the long timing
+    would fail a linear check the same way."""
     short, long = make(size), make(size * FACTOR)
     small = _seconds(lambda: run(short))
     big = _seconds(lambda: run(long))
     small = min(small, _seconds(lambda: run(short)))
+    big = min(big, _seconds(lambda: run(long)))
     assert big <= SLACK * FACTOR * small, f"size {size}: {small:.6f} s, size {size * FACTOR}: {big:.6f} s"
+
+
+@pytest.mark.parametrize("timings, quadratic", [
+    ((0.03, 0.64, 0.01, 0.64), True),  # a burst slowed the first short timing: still quadratic (64 times)
+    ((0.01, 0.30, 0.01, 0.08), False),  # a burst slowed the first long timing: still linear (8 times)
+])
+def test_the_growth_check_keeps_the_better_of_two_timings(monkeypatch, timings, quadratic) -> None:
+    """The stage review of 281 (tests lens): the second timings decide, so a burst in either first timing changes
+    nothing; without them the first case passes for linear and the second fails."""
+    given = iter(timings)
+    monkeypatch.setitem(globals(), "_seconds", lambda fn: next(given))
+    if quadratic:
+        with pytest.raises(AssertionError, match="size 200"):
+            _grows_at_most_linearly(lambda text: text, lambda n: "1" * n, 200)
+    else:
+        _grows_at_most_linearly(lambda text: text, lambda n: "1" * n, 200)
 
 
 def test_the_growth_check_tells_quadratic_work_from_linear_work():

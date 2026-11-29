@@ -15,15 +15,19 @@ Subcommands (the hooks are registered in `.claude/settings.json`, through `scrip
   `jav-implementer`: writes only inside its own worktree and its slice's `touches`, after its first command bound it
   to the slice; Bash only on the implementer's list; what the guard lets through it also approves, so a background
   implementer never waits on a permission prompt. Any other helper: no Edit, Write or NotebookEdit inside the
-  repository or its worktrees. A refusal exits with code 2 and is logged to `runs/parallel/guard.log` of the main
-  checkout (best effort: a log that cannot be written does not undo a refusal). An input that is not a JSON object is
-  refused for a helper agent and warned about for the lead.
+  repository or its worktrees, and no start of a `jav-implementer` (only the lead starts one). A refusal exits with
+  code 2 and is logged to `runs/parallel/guard.log` of the main checkout (best effort: a log that cannot be written
+  does not undo a refusal). An input that is not a JSON object, and a failure of the guard, are refused for a helper
+  agent and for the lead's start of a `jav-implementer`, and warned about for the lead's other calls. A warning ends
+  the process with code 3 (`WARNING_EXIT`), which `run_hook.sh` turns into 1, so the launcher tells it from Python's
+  own exit 1 (a guard that failed before it could decide, a syntax error say), which it refuses for a helper.
 - The implementer's final report (SubagentHandback, and `implementer-stop` on SubagentStop for a plain final message)
   must follow plan R's contract C3 and match its worktree: the real head, nothing uncommitted, no change outside the
   slice's `touches`, no key file, the canary write refused. Otherwise the report is refused with a numbered list,
   `implementer.report_refusals` times; then it goes, and the slice is `returned`.
 - The parallel mode (the lead's commands): `plan-check <stage branch>`, `on --stage-branch <branch> [--max N]`, `off`,
-  `status`, `issue <slice>`, `cleanup <slice>`; the implementer's `claim <slice>` (its first command; the hook binds it,
+  `status`, `issue <slice> [--abandon]` (`--abandon` takes back a running slice whose implementer the lead has seen
+  end), `cleanup <slice>`; the implementer's `claim <slice>` (its first command; the hook binds it,
   the command prints the slice) and `status`. Slice manifests: `runs/parallel/<stage branch>/slices/<slice>.json` of
   the main checkout (contract C2); the state: `.claude/parallel/state.json` of the lead's checkout (contract C9). The
   owner's condition (DECISIONS 281): no key file in an implementer's worktree and no API key in the environment
@@ -335,6 +339,8 @@ def decide(payload: dict, config: dict) -> tuple[bool, str, str]:
         return True, "", ""
     if agent == IMPLEMENTER:
         return decide_implementer(payload, tool, tool_input, config)
+    if tool == "Agent" and tool_input.get("subagent_type") == IMPLEMENTER:  # its start is checked only for the lead
+        return False, "only the lead starts a jav-implementer (the jav-parallel-work skill)", IMPLEMENTER
     if tool in WRITE_TOOLS:
         raw = str(tool_input.get("file_path") or tool_input.get("notebook_path") or "")
         target = resolve_target(raw, payload.get("cwd")) if raw else None
@@ -654,6 +660,7 @@ _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")  # a slice or a stage branch: 
 _TASK_SLICE = re.compile(r"(?im)^\W*slice\b\W*([A-Za-z0-9][A-Za-z0-9_.-]*)\s*$")  # the task line `- slice: <id>`
 _WILDCARD = re.compile(r"[*?\[]")
 _PARALLEL_ON = re.compile(r"agent_guard\.py['\"]?\s+on\b")
+WARNING_EXIT = 3  # a warning of the pre-tool-use hook, as the process ends (`process_exit`)
 UNCHECKED_ENDS = ("report-not-checked", "stop-not-checked", "implementer-stop-after-unchecked-report")
 REPORT_HEADING = "## Implementer report"
 REPORT_FIELDS = ("Slice", "Branch", "Head SHA", "Files changed", "Tests run", "Preflight (skip pytest)", "Reuse",
@@ -1050,10 +1057,12 @@ def cmd_status(args: list[str]) -> int:
 
 def cmd_issue(args: list[str]) -> int:
     """Contract C5: a slice becomes `issued`, so one implementer may start for it, from the stage branch's head."""
-    if len(args) != 1:
-        print("usage: agent_guard.py issue <slice>", file=sys.stderr)
+    abandon = "--abandon" in args
+    rest = [a for a in args if a != "--abandon"]
+    if len(rest) != 1:
+        print("usage: agent_guard.py issue <slice> [--abandon]", file=sys.stderr)
         return 2
-    slice_id = args[0]
+    slice_id = rest[0]
     config = load_config()
     state = read_state()
     stage = state.get("stage_branch")
@@ -1070,24 +1079,30 @@ def cmd_issue(args: list[str]) -> int:
         status = manifest.get("status")
         agent_id = str(manifest.get("agent_id") or "")
         restart = status == "running" and not agent_id  # a start that never bound
-        unchecked = status == "running" and bool(agent_id) and any(_guard_log_has(agent_id, d) for d in UNCHECKED_ENDS)
+        unchecked = status == "running" and bool(agent_id) and (
+            abandon or any(_guard_log_has(agent_id, d) for d in UNCHECKED_ENDS))
         if status not in ("planned", "returned") and not restart and not unchecked:
             return _print_problems(f"issue {slice_id}", [f"slice {slice_id} is {status}: only a planned or returned "
                                                          "slice, a start that never bound, or one whose implementer "
-                                                         "ended unchecked, is issued"])
+                                                         "ended unchecked, is issued (`--abandon` takes back a running "
+                                                         "slice whose implementer you have seen end)"])
         waiting = [d for d in manifest.get("depends_on") or [] if manifests.get(d, {}).get("status") != "merged"]
         if waiting:
             return _print_problems(f"issue {slice_id}", [f"slice {slice_id} waits for {', '.join(waiting)} to merge"])
         base = branch_head(stage)
         if base is None:
             return _print_problems(f"issue {slice_id}", [f"the stage branch {stage} does not exist"])
-        left = {k: manifest.get(k) for k in ("agent_id", "worktree", "branch")} if unchecked else None
+        named = unchecked or (status == "returned" and bool(manifest.get("worktree")))
+        left = {k: manifest.get(k) for k in ("agent_id", "worktree", "branch")} if named else None
         if left:  # its worktree and branch stay for the lead: named in the manifest, not tracked any more
             manifest.setdefault("abandoned", []).append(left)
         for key in ("agent_id", "worktree", "branch", "head", "bound_at", "reported_at", "returned_reason"):
             manifest.pop(key, None)
         manifest.update(status="issued", base=base, issued_at=_now().isoformat(timespec="seconds"))
         save_manifest(stage, manifest)
+        if left and abandon and status == "running":  # logged once the manifest says so
+            log_guard({"agent_type": None}, "slice-abandoned", f"the lead took back slice {slice_id} from "
+                      f"implementer {left['agent_id']}", slice_id)
     print(f"slice {slice_id} issued from {stage} at {base[:12]}. The task lines of its jav-implementer (the "
           "jav-parallel-work skill):")
     print(f"- slice: {slice_id}")
@@ -1612,8 +1627,11 @@ def _keep_report(stage: str, slice_id: str, message: str, *, late: bool = False)
     kept beside it, never over it."""
     reports = RUNS / "parallel" / stage / "reports"
     reports.mkdir(parents=True, exist_ok=True)
-    name = f"{slice_id}-late-{_now().strftime('%Y%m%dT%H%M%S')}.md" if late else f"{slice_id}.md"
-    (reports / name).write_text(message or "", encoding="utf-8", newline="\n")
+    stamp = _now().strftime("%Y%m%dT%H%M%S")
+    target = reports / (f"{slice_id}-late-{stamp}.md" if late else f"{slice_id}.md")
+    if not late and target.exists():  # the report of an earlier run of a slice issued again
+        target.replace(reports / f"{slice_id}-earlier-{stamp}.md")
+    target.write_text(message or "", encoding="utf-8", newline="\n")
 
 
 def implementer_handback(payload: dict) -> int:
@@ -1853,6 +1871,12 @@ def _payload() -> tuple[dict | None, str]:
     return (data if isinstance(data, dict) else None), raw
 
 
+def _names_implementer_start(raw: str) -> bool:
+    """Whether a raw hook input starts a jav-implementer (the launcher's own test, run_hook.sh)."""
+    at = raw.find('"subagent_type"')
+    return at >= 0 and IMPLEMENTER in raw[at:]
+
+
 def _unreadable(raw: str, command: str) -> int:
     """An input the guard cannot read: refused (exit 2) when it comes from a helper agent (it names an `agent_type`),
     as run_hook.sh refuses one without an interpreter; for the lead a visible warning (exit 1), so a broken input
@@ -1860,7 +1884,7 @@ def _unreadable(raw: str, command: str) -> int:
     helper = '"agent_type"' in raw
     log_guard({"agent_type": "unknown" if helper else None}, "unreadable-input",
               f"{command}: the hook input is not a JSON object", raw[:200])
-    if command == "pre-tool-use" and helper:
+    if command == "pre-tool-use" and (helper or _names_implementer_start(raw)):
         print("[agent-guard] refused: the hook input could not be read; report this to the lead", file=sys.stderr)
         return 2
     print(f"[agent-guard] {command}: the hook input could not be read; nothing was checked", file=sys.stderr)
@@ -1882,7 +1906,16 @@ def main(argv: list[str] | None = None) -> int:
         if payload is None:
             return _unreadable(raw, command)
         if command == "pre-tool-use":
-            return pre_tool_use(payload)
+            try:
+                return pre_tool_use(payload)
+            except Exception as exc:  # noqa: BLE001 - a guard that fails never lets a helper or an implementer start
+                starts = _names_implementer_start(raw)
+                log_guard(payload, "guard-failed", f"the guard failed: {exc}", IMPLEMENTER if starts else "")
+                if payload.get("agent_type") or starts:
+                    print(f"[agent-guard] the guard failed ({exc}); the call is refused", file=sys.stderr)
+                    return 2
+                print(f"[agent-guard] the guard failed ({exc}); the lead's call goes on unchecked", file=sys.stderr)
+                return 1
         if command == "log-event":
             return log_event(payload)
         stop = reviewer_stop if command == "reviewer-stop" else implementer_stop
@@ -1911,10 +1944,16 @@ def main(argv: list[str] | None = None) -> int:
             print(f"[agent-guard] {command}: {exc}", file=sys.stderr)
             return 1
     print("usage: agent_guard.py pre-tool-use | reviewer-stop | implementer-stop | log-event | doctor [--canary | "
-          "--check] | plan-check <stage> | on --stage-branch <branch> [--max N] | off | status | issue <slice> | "
+          "--check] | plan-check <stage> | on --stage-branch <branch> [--max N] | off | status | issue <slice> [--abandon] | "
           "cleanup <slice> | claim <slice>", file=sys.stderr)
     return 2
 
 
+def process_exit(command: str, code: int) -> int:
+    """The process's exit code: a warning of the pre-tool-use hook (1) leaves as `WARNING_EXIT`, so the launcher
+    (run_hook.sh) tells it from Python's own exit 1 for an uncaught error, which it refuses for a helper."""
+    return WARNING_EXIT if command == "pre-tool-use" and code == 1 else code
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(process_exit(sys.argv[1] if len(sys.argv) > 1 else "", main()))

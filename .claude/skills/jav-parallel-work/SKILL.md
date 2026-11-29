@@ -72,10 +72,12 @@ The guard checks the implementer's report against its worktree (the real head, n
 G status                 # each slice: status, branch, canary
 ```
 
-The report is saved under `runs/parallel/<stage branch>/reports/<id>.md`. A slice that comes back `returned` names
+The report is saved under `runs/parallel/<stage branch>/reports/<id>.md` (an earlier run's report of a slice
+issued again is kept as `<id>-earlier-<time>.md`). A slice that comes back `returned` names
 its reason in its manifest: change the manifest, or do the work yourself, then `G issue <id>` again. A slice left
 `running` because the guard could not check its implementer's end (`report-not-checked`, `stop-not-checked`): look at
 its report and worktree, then `G issue <id>`; it names the earlier worktree and branch, which you remove by hand.
+A running slice whose implementer you have seen end with no line in the guard log: `G issue <id> --abandon`.
 
 ## 5. Review and merge into the stage branch
 

@@ -1195,18 +1195,109 @@ def test_a_guard_log_that_cannot_be_read_keeps_the_slice_running_at_the_stop(mod
     assert _read(repo, "S1")["status"] == "running"
 
 
+@pytest.mark.parametrize("end", ["report-not-checked", "stop-not-checked", "abandon"])
 def test_a_slice_whose_implementer_ended_unchecked_may_be_issued_again(mode_on, monkeypatch, capsys, repo,
-                                                                       tmp_path) -> None:
+                                                                       tmp_path, end) -> None:
     guard = mode_on
     worktree = _bound(guard, monkeypatch, capsys, repo)
     code, out = _cli(guard, capsys, "issue", "S1")
-    assert code == 1 and "slice S1 is running" in out  # a bound implementer still at work
+    assert code == 1 and "slice S1 is running" in out and "--abandon" in out  # a bound implementer still at work
     real_config = guard.CONFIG
-    _broken_config(guard, monkeypatch, tmp_path)
-    assert _hook(guard, monkeypatch, capsys, "pre-tool-use", _handback(worktree, "a report"))[0] == 1
-    monkeypatch.setattr(guard, "CONFIG", real_config)
-    code, out = _cli(guard, capsys, "issue", "S1")
+    if end != "abandon":  # the guard fails while it judges the implementer's end
+        _broken_config(guard, monkeypatch, tmp_path)
+        if end == "report-not-checked":
+            assert _hook(guard, monkeypatch, capsys, "pre-tool-use", _handback(worktree, "a report"))[0] == 1
+        else:
+            stop = {"hook_event_name": "SubagentStop", "agent_type": "jav-implementer", "agent_id": "i1",
+                    "session_id": "s1", "last_assistant_message": "done"}
+            assert _hook(guard, monkeypatch, capsys, "implementer-stop", stop)[0] == 1
+        assert _log(guard)[-1]["decision"] == end
+        monkeypatch.setattr(guard, "CONFIG", real_config)
+    args = ["issue", "S1", "--abandon"] if end == "abandon" else ["issue", "S1"]
+    code, out = _cli(guard, capsys, *args)
     assert code == 0 and "left by the earlier implementer i1" in out and str(worktree) in out
     manifest = _read(repo, "S1")
     assert manifest["status"] == "issued" and "agent_id" not in manifest
     assert manifest["abandoned"] == [{"agent_id": "i1", "worktree": str(worktree), "branch": "worktree-agent-i1"}]
+    if end == "abandon":
+        assert _log(guard)[-1]["decision"] == "slice-abandoned"
+
+
+def test_a_returned_slice_issued_again_names_what_it_leaves_and_keeps_both_reports(mode_on, monkeypatch, capsys,
+                                                                                    repo) -> None:
+    guard = mode_on
+    worktree = _bound(guard, monkeypatch, capsys, repo)
+    _canary(guard, monkeypatch, capsys, worktree)
+    head = _git(worktree, "rev-parse", "HEAD")
+    message = _report(head, questions="jav/b.py must change too")  # no commit, a reason: returned
+    assert _hook(guard, monkeypatch, capsys, "pre-tool-use", _handback(worktree, message))[0] == 0
+    assert _read(repo, "S1")["status"] == "returned"
+    code, out = _cli(guard, capsys, "issue", "S1")
+    assert code == 0 and "left by the earlier implementer i1" in out
+    assert _read(repo, "S1")["abandoned"][0]["branch"] == "worktree-agent-i1"
+    reports = repo / "runs" / "parallel" / STAGE / "reports"
+    guard._keep_report(STAGE, "S1", "the second run's report")
+    assert (reports / "S1.md").read_text(encoding="utf-8") == "the second run's report"
+    earlier = list(reports.glob("S1-earlier-*.md"))
+    assert len(earlier) == 1 and earlier[0].read_text(encoding="utf-8") == message
+
+
+@pytest.mark.parametrize("status", ["issued", "reported", "reviewed", "merged"])
+def test_abandon_takes_back_only_a_running_slice(mode_on, monkeypatch, capsys, repo, status) -> None:
+    guard = mode_on
+    _bound(guard, monkeypatch, capsys, repo)
+    _patch_manifest(repo, "S1", status=status, head="a" * 40)
+    before = _read(repo, "S1")
+    code, out = _cli(guard, capsys, "issue", "S1", "--abandon")
+    assert code == 1 and f"slice S1 is {status}" in out
+    assert _read(repo, "S1") == before and _log(guard)[-1]["decision"] != "slice-abandoned"
+
+
+def test_abandon_on_a_returned_slice_logs_no_take_back(mode_on, monkeypatch, capsys, repo) -> None:
+    guard = mode_on
+    _bound(guard, monkeypatch, capsys, repo)
+    _patch_manifest(repo, "S1", status="returned")
+    assert _cli(guard, capsys, "issue", "S1", "--abandon")[0] == 0
+    assert _read(repo, "S1")["abandoned"][0]["agent_id"] == "i1"  # named, as for any returned slice
+    assert "slice-abandoned" not in [e["decision"] for e in _log(guard)]
+
+
+def test_off_goes_through_with_a_manifest_it_cannot_read(mode_on, capsys, repo) -> None:
+    guard = mode_on
+    _manifest(repo, "S1", ["jav/a.py", "tests/test_a_281.py"], ["tests/test_a_281.py"]).write_text("{", "utf-8")
+    code, out = _cli(guard, capsys, "off")
+    assert code == 0 and "warning" in out
+    assert json.loads(guard.STATE.read_text(encoding="utf-8"))["enabled"] is False
+
+
+def test_only_the_lead_starts_an_implementer(mode_on, monkeypatch, capsys, repo) -> None:
+    guard = mode_on
+    _cli(guard, capsys, "issue", "S1")
+    helper = _start("S1", agent_type="Explore", agent_id="x1")
+    code, _, err = _hook(guard, monkeypatch, capsys, "pre-tool-use", helper)
+    assert code == 2 and "only the lead starts a jav-implementer" in err
+    assert _read(repo, "S1")["status"] == "issued"
+
+
+def test_an_unreadable_input_that_starts_an_implementer_is_refused(guard, monkeypatch) -> None:
+    raw = '{"tool_name": "Agent", "tool_input": {"subagent_type": "jav-implementer", "prompt": "p"'  # cut off
+    monkeypatch.setattr(sys, "stdin", io.StringIO(raw))
+    assert guard.main(["pre-tool-use"]) == 2
+    monkeypatch.setattr(sys, "stdin", io.StringIO('{"tool_name": "Agent", "tool_input": {"subagent_type": "Explore"'))
+    assert guard.main(["pre-tool-use"]) == 1  # the lead's other start goes on, visibly
+
+
+@pytest.mark.parametrize("payload, expected", [
+    ({"tool_name": "Bash", "tool_input": {"command": "git status"}, "agent_type": "jav-reviewer"}, 2),
+    ({"tool_name": "Agent", "tool_input": {"subagent_type": "jav-implementer", "prompt": "p"}}, 2),
+    ({"tool_name": "Bash", "tool_input": {"command": "git status"}}, 1),
+])
+def test_an_unexpected_failure_of_the_hook_refuses_a_helper_and_an_implementers_start(guard, monkeypatch, capsys,
+                                                                                      payload, expected) -> None:
+    def broken(_payload):
+        raise RuntimeError("an unexpected failure")
+
+    monkeypatch.setattr(guard, "pre_tool_use", broken)
+    code, _, err = _hook(guard, monkeypatch, capsys, "pre-tool-use", payload)
+    assert code == expected and "an unexpected failure" in err
+    assert _log(guard)[-1]["decision"] == "guard-failed"

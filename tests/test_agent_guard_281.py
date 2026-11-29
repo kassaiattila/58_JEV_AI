@@ -700,6 +700,67 @@ def test_the_launcher_runs_the_main_checkouts_python_from_a_linked_worktree(tmp_
     assert result.stdout.startswith("ran: -X utf8 -S ") and "agent_guard.py pre-tool-use" in result.stdout
 
 
+HELPER_CALL = {"agent_type": "Explore", "tool_name": "Write"}
+IMPLEMENTER_START = {"tool_name": "Agent", "tool_input": {"subagent_type": "jav-implementer", "prompt": "p"}}
+LEAD_CALL = {"tool_name": "Write"}
+
+
+@pytest.mark.skipif(shutil.which("sh") is None, reason="needs a POSIX shell")
+@pytest.mark.parametrize("reads, code, payload, expected", [
+    # the guard decided: its codes pass on, a warning (3) as 1
+    (True, 0, HELPER_CALL, 0), (True, 2, HELPER_CALL, 2), (True, 2, LEAD_CALL, 2), (True, 3, LEAD_CALL, 1),
+    (True, 3, HELPER_CALL, 1),  # a helper's hand-back the guard could not check goes on, visibly
+    # the guard did not decide: Python's own exit 1 (a syntax error, say) or an interpreter that cannot start
+    (False, 1, HELPER_CALL, 2), (False, 1, IMPLEMENTER_START, 2), (False, 1, LEAD_CALL, 1),
+    (False, 103, HELPER_CALL, 2), (False, 103, IMPLEMENTER_START, 2), (False, 103, LEAD_CALL, 1),
+    (True, 1, LEAD_CALL, 2), (True, 103, LEAD_CALL, 2),  # the input was read: a helper cannot be told from the lead
+])
+def test_the_launcher_passes_the_guards_codes_on_and_refuses_a_helper_when_it_did_not_decide(tmp_path, reads, code,
+                                                                                            payload, expected) -> None:
+    """The stage review of R5 (failures and tests lenses): an interpreter that cannot start (a virtual environment whose
+    base Python is gone), or a guard that fails before it decides (Python's own exit 1), used to hand its code to Claude
+    Code, which lets a helper's call through; the guard's own codes must still pass on unchanged."""
+    main = tmp_path / "proj"
+    fake = main / ".venv" / "bin" / "python"
+    fake.parent.mkdir(parents=True)
+    fake.write_text("#!/bin/sh\n" + ("cat > /dev/null\n" if reads else "") + f"exit {code}\n", encoding="utf-8")
+    fake.chmod(0o755)
+    checkout = tmp_path / "proj_worktrees" / "wt"
+    (checkout / "scripts" / "hooks").mkdir(parents=True)
+    shutil.copy(ROOT / "scripts" / "hooks" / "run_hook.sh", checkout / "scripts" / "hooks" / "run_hook.sh")
+    (checkout / ".git").write_text(f"gitdir: {(main / '.git' / 'worktrees' / 'wt').as_posix()}\n", encoding="utf-8")
+    result = subprocess.run(["sh", (checkout / "scripts" / "hooks" / "run_hook.sh").as_posix(), "--guard",
+                             "agent_guard.py", "pre-tool-use"], input=json.dumps(payload), capture_output=True,
+                            text=True)
+    assert result.returncode == expected
+    assert (f"ended with exit {code}" in result.stderr) is (code not in (0, 2, 3))
+
+
+@pytest.mark.parametrize("command, code, expected", [
+    ("pre-tool-use", 1, 3), ("pre-tool-use", 0, 0), ("pre-tool-use", 2, 2), ("implementer-stop", 1, 1),
+    ("reviewer-stop", 1, 1),
+])
+def test_a_warning_of_the_pre_tool_use_hook_leaves_with_its_own_code(command, code, expected) -> None:
+    spec = importlib.util.spec_from_file_location("agent_guard_exit_281", ROOT / "scripts" / "hooks" / "agent_guard.py")
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert module.process_exit(command, code) == expected
+
+
+def test_the_guard_process_ends_a_lead_warning_with_its_own_code(tmp_path) -> None:
+    """End to end, in a copy of the guard outside the repository: the lead's unreadable input is a warning, and the
+    process leaves with code 3, which the launcher passes on as 1."""
+    (tmp_path / "scripts" / "hooks").mkdir(parents=True)
+    (tmp_path / "configs").mkdir()
+    shutil.copy(ROOT / "scripts" / "hooks" / "agent_guard.py", tmp_path / "scripts" / "hooks" / "agent_guard.py")
+    shutil.copy(ROOT / "configs" / "dev_gate.json", tmp_path / "configs" / "dev_gate.json")
+    result = subprocess.run([sys.executable, "-X", "utf8", "-S", str(tmp_path / "scripts" / "hooks" / "agent_guard.py"),
+                             "pre-tool-use"], input="not an object", capture_output=True, text=True, cwd=tmp_path)
+    assert result.returncode == 3 and "could not be read" in result.stderr
+    assert (tmp_path / "runs" / "parallel" / "guard.log").exists()  # its log, not the repository's
+
+
 def _run_raw(guard, monkeypatch, capsys, command: str, raw: str) -> tuple[int, str, str]:
     monkeypatch.setattr(sys, "stdin", io.StringIO(raw))
     code = guard.main([command])
