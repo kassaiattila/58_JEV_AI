@@ -55,7 +55,7 @@ def read_source(source_path: str, read_path: str | None) -> tuple[PdfText, str, 
     from jav.documents.pdf import read_pdf
 
     path = read_path or source_path
-    pdf = read_scanned_pages(read_pdf(path), path)
+    pdf = read_scanned_pages(read_pdf(path), path, escalate=True)  # 282 (V3): a weak page within the run's Azure budget
     coverage = text_layer_coverage_reasons(pdf.page_count, pdf.pages_without_text) if pdf.has_text_layer else []
     if pdf.has_text_layer and pdf.page_recognition_failed:  # 282: why the pages stayed unread, as a whole scan says it
         coverage.append(f"ocr:unavailable:{pdf.page_recognition_failed}")

@@ -428,12 +428,9 @@ def test_the_scanned_page_is_taken_into_the_document_by_its_own_number(tmp_path,
     assert merged.lines == [ln.text for ln in merged.layout] and merged.text == "\n".join(merged.lines)
     assert [w["text"] for w in merged.words[1]] == [w for line in SCANNED for w in line.split()]
     assert merged.words[0] == before.words[0]
-    local = ocr.ocr_pages(mixed, [2], page_count=2).signals
-    escalation = {"forced": True, "enabled": bool(ocr.ESCALATION.get("enabled")), "engine": ocr.ESCALATION.get("engine"),
-                  "attempt": None, "pages": [2],
-                  "first": {"engine": "native", "mean_conf": local["mean_conf"], "low_conf_ratio": local["low_conf_ratio"]}}
-    assert merged.page_recognition == {**local, "engine": "native", "engine_version": "tesseract 0.0 stand-in",
-                                       "config_hash": ocr.config_hash(), "cached": False, "escalation": escalation}
+    assert merged.page_recognition == {**ocr.ocr_pages(mixed, [2], page_count=2).signals, "engine": "native",
+                                       "engine_version": "tesseract 0.0 stand-in", "config_hash": ocr.config_hash(),
+                                       "cached": False}  # without `escalate` (the flows' reading) nothing is decided
 
 
 def test_the_read_document_is_not_changed(tmp_path, local_engine):
@@ -830,11 +827,11 @@ def _azure_lines(page: int) -> list[str]:
     return [*AZURE_LINES, f"Azure read page {page} in full"]
 
 
-def _azure_page_words(page: int) -> list[dict]:
-    """The fake service's words of `_azure_lines(page)`, in inches, with a high confidence."""
+def _azure_page_words(page: int, confidence: float = 0.99) -> list[dict]:
+    """The fake service's words of `_azure_lines(page)`, in inches, by default with a high confidence."""
     return [{"content": word, "polygon": [0.5 + 1.2 * j, 1.0 + 0.4 * i, 1.6 + 1.2 * j, 1.0 + 0.4 * i,
                                           1.6 + 1.2 * j, 1.2 + 0.4 * i, 0.5 + 1.2 * j, 1.2 + 0.4 * i],
-             "confidence": 0.99, "span": {"offset": 0, "length": len(word)}}
+             "confidence": confidence, "span": {"offset": 0, "length": len(word)}}
             for i, line in enumerate(_azure_lines(page)) for j, word in enumerate(line.split())]
 
 
@@ -848,7 +845,8 @@ def _page_list(query: str) -> list[int]:
 
 class _PagedAzure:
     """The fake service (`tests/azure_fake.py`) answering the pages each analysis asks for, by their own numbers (in
-    reverse order, so the answer is matched by number); `drop` leaves pages out of the answer."""
+    reverse order, so the answer is matched by number); `drop` leaves pages out of the answer, `extra` adds answered
+    pages with these numbers (None: a page without a number), `confidence` is its words' confidence."""
 
     def __init__(self) -> None:
         from tests.azure_fake import FakeAzure
@@ -856,6 +854,8 @@ class _PagedAzure:
         self.fake = FakeAzure(polls=[])
         self.asked: list[list[int]] = []
         self.drop: set[int] = set()
+        self.extra: list = []
+        self.confidence = 0.99
 
     def __call__(self, request, timeout=None):
         import urllib.parse
@@ -867,8 +867,9 @@ class _PagedAzure:
             self.fake.polls[:] = [{"status": "running"}, {"status": "succeeded", "analyzeResult": {
                 "apiVersion": "2024-11-30", "modelId": "prebuilt-read", "content": " ".join(AZURE_LINES),
                 "pages": [{"pageNumber": n, "angle": 0, "width": 8.27, "height": 11.69, "unit": "inch",
-                           "words": _azure_page_words(n), "lines": [{"content": line} for line in _azure_lines(n)]}
-                          for n in reversed(pages) if n not in self.drop]}}]
+                           "words": _azure_page_words(n if isinstance(n, int) else 0, self.confidence),
+                           "lines": [{"content": line} for line in _azure_lines(n if isinstance(n, int) else 0)]}
+                          for n in [*reversed(pages), *self.extra] if n not in self.drop]}}]
         return self.fake(request, timeout)
 
 
@@ -890,6 +891,11 @@ def paid_pages(tmp_path, monkeypatch, local_engine, flow_store):
     service = _PagedAzure()
     with patch("jav.documents.azure_di._urlopen", service), patch.object(azure_di.time, "sleep"):
         yield service
+
+
+def _flows_read(path: Path, **kwargs) -> pdf.PdfText:
+    """The flows' reading of a text document's scanned pages (`pdf_input.read_source`): with the escalation."""
+    return ocr.read_scanned_pages(pdf.read_pdf(path), path, escalate=True, **kwargs)
 
 
 def _budget(scope: str, usd: str = "0.05"):
@@ -952,17 +958,21 @@ def test_the_detection_flow_reuses_the_paid_pages_at_no_cost(tmp_path, paid_page
     assert sorted(_rows("SELECT cost_usd, cached FROM ledger WHERE provider='azure_di'")) == [
         (0.0, 1), (float(ocr.AZURE_USD_PER_PAGE), 0)]
     with calls.use_run(budget_scope=None):  # outside a budgeted run the cached pages are read, and nothing is written
-        again = pdf.read_document(mixed)
+        again = _flows_read(mixed)
     assert again.page_recognition["engine"] == "azure_di" and again.page_recognition["cached"]
     assert paid_pages.asked == [[2]]
+    assert sorted(_rows("SELECT cost_usd, cached FROM ledger WHERE provider='azure_di'")) == [
+        (0.0, 1), (float(ocr.AZURE_USD_PER_PAGE), 0)]
 
 
 def test_the_answer_is_matched_to_the_pages_by_their_own_numbers(tmp_path, paid_pages):
     five = write_mixed_pdf(tmp_path / "five.pdf", [("text", COVER), ("scan", SCANNED), ("text", COVER),
                                                    ("scan", SCANNED), ("scan", SCANNED)])
     with _budget("run-on"):
-        merged = pdf.read_document(five)
+        merged = _flows_read(five)
     assert paid_pages.asked == [[2, 4, 5]] and merged.recognised_pages == [2, 4, 5]
+    (max_cost, cost, note), = _rows("SELECT max_cost_usd, cost_usd, note FROM invocations")
+    assert Decimal(max_cost) == Decimal(cost) == 3 * ocr.AZURE_USD_PER_PAGE and note is None  # three reserved, three paid
     for page in (2, 4, 5):  # each page gets its own page's answer, though the service answered in reverse order
         assert [ln.text for ln in merged.layout if ln.page == page] == _azure_lines(page)
     assert [ln.text for ln in merged.layout if ln.page == 3] == [ln.text for ln in merged.layout if ln.page == 1]
@@ -972,7 +982,7 @@ def test_an_answer_missing_a_page_keeps_the_local_words(tmp_path, paid_pages, ca
     paid_pages.drop = {3}
     three = write_mixed_pdf(tmp_path / "three.pdf", [("text", COVER), ("scan", SCANNED), ("scan", SCANNED)])
     with _budget("run-on"):
-        merged = pdf.read_document(three)
+        merged = _flows_read(three)
     assert paid_pages.asked == [[2, 3]] and merged.page_recognition["engine"] == "native"
     assert merged.page_recognition["escalation"]["attempt"]["read"] is False
     assert "escalated_from" not in merged.page_recognition and AZURE_LINE not in merged.text
@@ -1035,7 +1045,7 @@ def test_detection_raises_and_keeps_a_blocked_escalation(tmp_path, paid_pages):
     assert [r["reason"] for r in store.review_open_reasons("document", "d3")] == ["ocr:escalation_blocked:budget_exceeded"]
 
 
-@pytest.mark.parametrize("change", ["strong local words", "escalation off", "engine forced", "every page"])
+@pytest.mark.parametrize("change", ["strong local words", "escalation off", "engine forced"])
 def test_azure_is_not_asked_when_the_rule_does_not_ask_it(tmp_path, monkeypatch, paid_pages, local_engine, change):
     if change == "strong local words":
         local_engine.conf = 96  # mean 0.96, no weak word: over the escalation's thresholds
@@ -1045,12 +1055,23 @@ def test_azure_is_not_asked_when_the_rule_does_not_ask_it(tmp_path, monkeypatch,
         monkeypatch.setenv(ocr.ENGINE_ENV, "native")
     mixed = _mixed(tmp_path)
     with _budget("run-on"):
-        merged = pdf.read_document(mixed, every_page=change == "every page")
+        merged = _flows_read(mixed)
     assert not paid_pages.fake.post_requests and merged.page_recognition["engine"] == "native"
-    if change == "every page":  # the every-page reading never escalates: nothing is decided
-        assert "escalation" not in merged.page_recognition
-    else:
-        assert merged.page_recognition["escalation"]["attempt"] is None
+    assert merged.page_recognition["escalation"]["attempt"] is None
+
+
+@pytest.mark.parametrize("every_page", [False, True])
+def test_the_documents_reader_never_escalates(tmp_path, paid_pages, every_page):
+    """The evals' and the every-page reading's reader stays local, as for a whole scan, even in a budgeted run."""
+    with _budget("run-on"):
+        merged = pdf.read_document(_mixed(tmp_path), every_page=every_page)
+    assert not paid_pages.fake.post_requests and merged.page_recognition["engine"] == "native"
+    assert "escalation" not in merged.page_recognition and merged.recognised_pages == [2]
+
+
+def test_an_escalation_past_the_regular_page_cap_is_refused(tmp_path, paid_pages):
+    with pytest.raises(ValueError, match="within the regular page cap"):
+        ocr.read_scanned_pages(_read(_mixed(tmp_path)), _mixed(tmp_path), max_pages=300, escalate=True)
 
 
 def test_without_a_local_engine_azure_reads_the_scanned_pages(tmp_path, monkeypatch, paid_pages):
@@ -1081,7 +1102,7 @@ def test_a_paid_recognition_that_cannot_be_cached_stands(tmp_path, monkeypatch, 
     mixed = _mixed(tmp_path)
     monkeypatch.setattr(ocr.jsonfile, "write_atomic", write)
     with _budget("run-on"):
-        merged = pdf.read_document(mixed)
+        merged = _flows_read(mixed)
     assert merged.page_recognition["engine"] == "azure_di" and AZURE_LINE in merged.text
     assert "the Azure recognition of pages [2] of mixed.pdf was not cached" in caplog.text
 
@@ -1129,10 +1150,90 @@ def test_without_a_local_engine_azure_reads_no_more_pages_than_the_cap(tmp_path,
 def test_a_reading_without_the_cache_neither_reads_nor_writes_the_paid_pages_entry(tmp_path, paid_pages):
     mixed = _mixed(tmp_path)
     with _budget("run-a"):
-        ocr.read_scanned_pages(_read(mixed), mixed, use_cache=False)
+        _flows_read(mixed, use_cache=False)
     assert paid_pages.asked == [[2]] and _cache_files(tmp_path) == []  # nothing kept, the local pages' entry neither
     with _budget("run-b"):
-        ocr.read_scanned_pages(_read(mixed), mixed)  # writes the entries
+        _flows_read(mixed)  # writes the entries
     with _budget("run-c"):
-        again = ocr.read_scanned_pages(_read(mixed), mixed, use_cache=False)
+        again = _flows_read(mixed, use_cache=False)
     assert paid_pages.asked == [[2], [2], [2]] and not again.page_recognition["cached"]  # the entry was not read
+
+
+def test_a_paid_answer_weaker_than_the_local_words_does_not_replace_them(tmp_path, paid_pages, local_engine):
+    """The local words are weak by the escalation's threshold (0.80 < 0.93), yet better than the paid answer (0.50)."""
+    local_engine.conf, paid_pages.confidence = 80, 0.5
+    with _budget("run-on"):
+        state = _invoice_load(_mixed(tmp_path))
+    assert paid_pages.asked == [[2]] and "Network cabling 120 metres" in state.lines
+    assert state.ocr_engine == "native" and not state.ocr_escalated and state.review_reasons == []
+    assert state.ocr_escalation["attempt"] == {"read": True, "mean_conf": 0.5}
+    assert ocr.escalation_rule(state.ocr_escalation)["text"] == "local"
+    assert _rows("SELECT cost_usd FROM ledger WHERE provider='azure_di'") == [(float(ocr.AZURE_USD_PER_PAGE),)]  # paid
+
+
+def test_a_local_file_error_of_the_paid_pages_keeps_the_local_words(tmp_path, monkeypatch, paid_pages, caplog):
+    def vanished(path):
+        raise FileNotFoundError(2, "No such file", str(path))
+
+    monkeypatch.setattr(ocr, "azure_ready", vanished)
+    with _budget("run-on"):
+        state = _invoice_load(_mixed(tmp_path))
+    assert not paid_pages.asked and "Network cabling 120 metres" in state.lines
+    assert state.ocr_escalation["attempt"] == {"blocked": "unavailable"}
+    assert state.review_reasons == ["ocr:low_confidence:0.40", "ocr:low_conf_words:1.00",
+                                    "ocr:escalation_blocked:unavailable"]
+    assert "OCR escalation of pages [2] of mixed.pdf unavailable: FileNotFoundError" in caplog.text
+
+
+def test_an_empty_page_list_is_a_named_error_before_anything_is_sent(tmp_path, paid_pages):
+    with _budget("run-on"), pytest.raises(ocr.NoPageListed):
+        ocr.azure_recognise_pages(_mixed(tmp_path), [])
+    assert not paid_pages.asked and _rows("SELECT COUNT(*) FROM invocations") == [(0,)]
+
+
+@pytest.mark.parametrize("extra", [[9], [None]])
+def test_an_answered_page_not_asked_or_without_a_number_is_ignored(tmp_path, paid_pages, extra):
+    paid_pages.extra = extra
+    with _budget("run-on"):
+        merged = _flows_read(_mixed(tmp_path))
+    assert merged.recognised_pages == [2] and merged.page_recognition["engine"] == "azure_di"
+    assert [ln.text for ln in merged.layout if ln.page == 2] == _azure_lines(2)
+    assert not any(ln.text == _azure_lines(0)[-1] or ln.page > 2 for ln in merged.layout)
+
+
+def test_an_answered_page_number_that_is_no_number_is_an_uncertain_outcome(tmp_path, paid_pages, caplog):
+    paid_pages.extra = ["two"]
+    with _budget("run-on"):
+        state = _invoice_load(_mixed(tmp_path))
+    assert state.ocr_escalation["attempt"] == {"blocked": "unavailable"} and state.ocr_engine == "native"
+    assert "ocr:escalation_blocked:unavailable" in state.review_reasons
+    assert "after the analysis was accepted" in caplog.text  # billed, its outcome unknown: never sent again by itself
+
+
+@pytest.mark.parametrize("block, reason", [("small budget", "budget_exceeded"), ("not configured", "not_configured")])
+def test_without_a_local_engine_a_blocked_escalation_names_its_reason_and_the_engines_error(
+        tmp_path, monkeypatch, paid_pages, caplog, block, reason):
+    from jav.documents import azure_di
+
+    monkeypatch.setattr(ocr, "native_exe", lambda: None)
+    ocr.engine.cache_clear()
+    if block == "not configured":
+        monkeypatch.delenv(azure_di.KEY_ENV)
+    with _budget("run-small" if block == "small budget" else "run-on", "0.000001" if block == "small budget" else "0.05"):
+        state = _invoice_load(_mixed(tmp_path))
+    assert state.review_reasons == ["pdf:pages_without_text:1/2", "ocr:unavailable:NoOcrEngine"]
+    assert f"Azure could not stand in for pages [2] of mixed.pdf: {{'blocked': '{reason}'}}" in caplog.text
+    assert "the native tesseract is not installed" in caplog.text  # the engine's own error, with its install hint
+
+
+def test_without_a_local_engine_the_pages_azure_answered_go_on(tmp_path, monkeypatch, paid_pages):
+    monkeypatch.setattr(ocr, "native_exe", lambda: None)
+    ocr.engine.cache_clear()
+    paid_pages.drop = {3}
+    three = write_mixed_pdf(tmp_path / "three.pdf", [("text", COVER), ("scan", SCANNED), ("scan", SCANNED)])
+    with _budget("run-on"):
+        state = _invoice_load(three)
+    assert paid_pages.asked == [[2, 3]] and state.ocr_engine == "azure_di" and state.ocr_escalated
+    assert [ln.text for ln in state.layout if ln.page == 2] == _azure_lines(2)
+    assert state.review_reasons == ["pdf:pages_without_text:1/3"]  # page 3, not answered, stays unread
+    assert ocr.escalation_rule(state.ocr_escalation)["text"] == "escalated"
