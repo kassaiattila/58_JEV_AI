@@ -9,8 +9,12 @@ model call, no paid call.
 
 from __future__ import annotations
 
+import hashlib
 import json
+import math
 import os
+import subprocess
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -46,7 +50,7 @@ def test_today_the_scans_words_are_not_read_and_it_raises_only_a_to_do(tmp_path)
 
 
 def test_the_helper_refuses_a_page_kind_it_does_not_know(tmp_path):
-    with pytest.raises(ValueError, match="text or scan"):
+    with pytest.raises(ValueError, match="text, scan or stamped"):
         write_mixed_pdf(tmp_path / "bad.pdf", [("photo", ["x"])])
 
 
@@ -129,6 +133,21 @@ def test_only_the_listed_pages_are_rendered_with_their_own_numbers(tmp_path):
     assert sorted(p.name for p in out.iterdir()) == ["p-2.png", "p-4.png"]
 
 
+@pytest.mark.parametrize("grey", [True, False])
+def test_the_listed_pages_are_rendered_at_the_recognitions_resolution_and_colour(tmp_path, monkeypatch, grey):
+    """The word boxes are given in points from the recognition's resolution (`parse_tsv`), so the image must have
+    exactly that resolution: an A4 page at 300 dpi is 2480 x 3509 pixels (the renderer rounds up)."""
+    from PIL import Image
+
+    monkeypatch.setitem(ocr._CFG, "grayscale", grey)
+    out = tmp_path / "png"
+    out.mkdir()
+    rendered = ocr.render_some_pages(_mixed(tmp_path), out, [2])
+    with Image.open(rendered.images[2]) as picture:
+        assert picture.size == (math.ceil(595 * ocr.DPI / 72), math.ceil(842 * ocr.DPI / 72)) == (2480, 3509)
+        assert (picture.mode == "L") is grey
+
+
 def test_the_page_cap_leaves_the_rest_listed(tmp_path, monkeypatch):
     monkeypatch.setitem(ocr._CFG, "max_pages", 1)
     out = tmp_path / "png"
@@ -164,11 +183,16 @@ _TSV_HEAD = "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\
 
 
 class _Recognised(list):
-    """The page numbers the stand-in engine recognised, call by call, and the recognition mode (psm) each call got."""
+    """The page numbers the stand-in engine recognised, call by call, and the recognition mode (psm) each call got.
+    A test may give it the `lines` every page reads (by default `PAGE<n> seen`), their words' confidence (`conf`, 0-100)
+    and a vertical offset of every second word in pixels (`jitter`, as on a skewed scan)."""
 
     def __init__(self) -> None:
         super().__init__()
         self.psms: list[int | None] = []
+        self.lines: list[str] | None = None
+        self.conf: float = 90
+        self.jitter: int = 0
 
 
 @pytest.fixture()
@@ -181,8 +205,11 @@ def local_engine(tmp_path, monkeypatch):
         number = int(png.stem.split("-")[1])
         recognised.append(number)
         recognised.psms.append(psm)
-        return (_TSV_HEAD + f"5\t1\t1\t1\t1\t1\t300\t300\t200\t40\t90\tPAGE{number}\n"
-                f"5\t1\t1\t1\t1\t2\t600\t300\t200\t40\t90\tseen\n")
+        lines = recognised.lines or [f"PAGE{number} seen"]
+        rows = [f"5\t1\t1\t1\t{i + 1}\t{j + 1}\t{300 + 260 * j}\t{300 + 80 * i + recognised.jitter * (j % 2)}\t240\t40"
+                f"\t{recognised.conf}\t{word}\n"
+                for i, line in enumerate(lines) for j, word in enumerate(line.split())]
+        return _TSV_HEAD + "".join(rows)
 
     monkeypatch.setattr(ocr, "CACHE_DIR", tmp_path / "cache")
     monkeypatch.setattr(ocr, "native_exe", lambda: "tesseract-stand-in")
@@ -375,3 +402,407 @@ def test_the_scan_page_of_a_text_pdf_is_recognised_by_the_real_local_engine(tmp_
     assert all(0 <= w["x0"] < w["x1"] <= 595 and 0 <= w["top"] < w["bottom"] <= 842 for w in first.pages[2])
     again = ocr.ocr_pages(mixed, [2], page_count=2)
     assert again.cached and again.pages == first.pages
+
+
+# --- V2: the scanned pages taken into the document, and the two flows reading them --------------------------------
+
+
+def _read(path: Path) -> pdf.PdfText:
+    return pdf.read_pdf(path)
+
+
+def test_the_scanned_page_is_taken_into_the_document_by_its_own_number(tmp_path, local_engine):
+    local_engine.lines = SCANNED
+    mixed = _mixed(tmp_path)
+    before = _read(mixed)
+    merged = ocr.read_scanned_pages(before, mixed)
+    assert merged.recognised_pages == [2] and merged.pages_without_text == [] and local_engine == [2]
+    assert merged.text_source == "pdf" and merged.has_text_layer and merged.page_count == 2
+    assert [ln.text for ln in merged.layout if ln.page == 1] == [ln.text for ln in before.layout if ln.page == 1]
+    assert [ln.text for ln in merged.layout if ln.page == 2] == SCANNED
+    assert merged.lines == [ln.text for ln in merged.layout] and merged.text == "\n".join(merged.lines)
+    assert [w["text"] for w in merged.words[1]] == [w for line in SCANNED for w in line.split()]
+    assert merged.words[0] == before.words[0]
+    assert merged.page_recognition == {**ocr.ocr_pages(mixed, [2], page_count=2).signals, "engine": "native",
+                                       "engine_version": "tesseract 0.0 stand-in", "config_hash": ocr.config_hash(),
+                                       "cached": False}
+
+
+def test_the_read_document_is_not_changed(tmp_path, local_engine):
+    """The scan comes first, so the text page's lines are numbered after the recognised ones in the result, while the
+    reading given keeps its own numbers."""
+    local_engine.lines = SCANNED
+    scan_first = write_mixed_pdf(tmp_path / "scan-first.pdf", [("scan", SCANNED), ("text", COVER)])
+    before = _read(scan_first)
+    kept = (before.text, [list(map(dict, page)) for page in before.words], list(before.pages_without_text))
+    merged = ocr.read_scanned_pages(before, scan_first)
+    assert (before.text, before.words, before.pages_without_text) == kept and before.recognised_pages == []
+    assert {w["line_no"] for w in merged.words[1]} == {5, 6, 7, 8} != {w["line_no"] for w in before.words[1]}
+
+
+def test_a_cached_recognition_is_marked_as_such(tmp_path, local_engine):
+    local_engine.lines = SCANNED
+    mixed = _mixed(tmp_path)
+    ocr.read_scanned_pages(_read(mixed), mixed)
+    again = ocr.read_scanned_pages(_read(mixed), mixed)
+    assert again.page_recognition["cached"] and local_engine == [2]
+    assert not ocr.read_scanned_pages(_read(mixed), mixed, use_cache=False).page_recognition["cached"]
+    assert local_engine == [2, 2]
+
+
+STAMP = "Signed electronically by Example Trading Ltd on 2026-09-12"  # six real words over each scanned page
+
+
+def test_every_page_of_a_text_layer_of_stamps_is_recognised(tmp_path, local_engine):
+    """Before 282 such a document was a text document whose pages were all scans: neither recognised nor a to-do."""
+    local_engine.lines = SCANNED
+    stamped = write_mixed_pdf(tmp_path / "stamped.pdf", [("stamped", [STAMP, *SCANNED]), ("stamped", [STAMP, *SCANNED])])
+    read = _read(stamped)
+    assert read.has_text_layer and read.pages_without_text == [1, 2]
+    assert pdf_input.text_layer_coverage_reasons(read.page_count, read.pages_without_text) == [
+        "pdf:pages_without_text:2/2"]
+    merged = ocr.read_scanned_pages(read, stamped)
+    assert merged.recognised_pages == [1, 2] and merged.pages_without_text == [] and local_engine == [1, 2]
+    assert merged.lines == SCANNED + SCANNED  # the stand-in reads each picture's lines; the real engine the stamp too
+
+
+@pytest.mark.parametrize("pages", [[("text", COVER), ("text", COVER)], [("scan", SCANNED), ("scan", SCANNED)]],
+                         ids=["no scanned page", "every page scanned, no text layer"])
+def test_a_document_that_is_not_mixed_comes_back_as_it_is(tmp_path, local_engine, pages):
+    path = write_mixed_pdf(tmp_path / "plain.pdf", pages)
+    read = _read(path)
+    assert ocr.read_scanned_pages(read, path) is read and local_engine == []
+
+
+def test_a_document_without_a_text_layer_comes_back_as_it_is(tmp_path, local_engine):
+    """A stubbed reading that names a scanned page but has no text layer: the whole document goes to `ocr_pdf`."""
+    mixed = _mixed(tmp_path)
+    read = _read(mixed)
+    no_layer = pdf.PdfText(path=read.path, text="", page_count=2, has_text_layer=False, pages_without_text=[2])
+    assert ocr.read_scanned_pages(no_layer, mixed) is no_layer and local_engine == []
+
+
+def _raises(error: BaseException):
+    def raising(*_a, **_k):
+        raise error
+    return raising
+
+
+@pytest.mark.parametrize("failure, cause", [("no engine", "NoOcrEngine"), ("engine failed", "OcrEngineFailed"),
+                                            ("unreadable", "PdfReaderError"), ("fewer pages", "PagesOutsideDocument"),
+                                            ("version timeout", "TimeoutExpired"),
+                                            ("version missing", "FileNotFoundError")])
+def test_a_recognition_that_cannot_run_leaves_the_document_as_read_and_names_why(tmp_path, monkeypatch, local_engine,
+                                                                                 caplog, failure, cause):
+    from jav.documents import isolated_pdf
+
+    local_engine.lines = SCANNED
+    mixed = _mixed(tmp_path)
+    read = _read(mixed)  # the text layer is read before the failure is set up
+    if failure == "no engine":
+        monkeypatch.setattr(ocr, "native_exe", lambda: None)
+        ocr.engine.cache_clear()
+    elif failure == "engine failed":
+        monkeypatch.setattr(ocr, "_run_tesseract", _raises(ocr.OcrEngineFailed("hung")))
+    elif failure == "unreadable":
+        monkeypatch.setattr(isolated_pdf, "run", _raises(isolated_pdf.PdfReaderError("PdfiumError: Failed to load")))
+    elif failure == "fewer pages":  # the renderer counts fewer pages than the text layer's reader
+        monkeypatch.setattr(isolated_pdf, "run", lambda *a, **k: {"outside": [2], "page_count": 1})
+    elif failure == "version timeout":
+        monkeypatch.setattr(ocr, "engine_version", _raises(subprocess.TimeoutExpired(cmd="tesseract", timeout=30)))
+    else:  # a local file error before the recognition (here the engine's version command): an OSError
+        monkeypatch.setattr(ocr, "engine_version", _raises(FileNotFoundError(2, "No such file", "tesseract")))
+    assert ocr.read_scanned_pages(read, mixed) == replace(read, page_recognition_failed=cause)
+    assert f"the scanned pages [2] of mixed.pdf were not recognised: {cause}" in caplog.text
+
+
+@pytest.mark.parametrize("failure", ["write", "folder"])
+def test_a_cache_that_cannot_be_kept_keeps_the_recognition(tmp_path, monkeypatch, local_engine, caplog, failure):
+    local_engine.lines = SCANNED
+    mixed = _mixed(tmp_path)
+    if failure == "write":
+        monkeypatch.setattr(ocr.jsonfile, "write_atomic", _raises(OSError("the disk is full")))
+    else:  # the cache folder cannot be made: a file stands where it would be
+        (tmp_path / "blocked").write_text("x", encoding="utf-8")
+        monkeypatch.setattr(ocr, "CACHE_DIR", tmp_path / "blocked" / "cache")
+    merged = ocr.read_scanned_pages(_read(mixed), mixed)
+    assert merged.recognised_pages == [2] and merged.page_recognition_failed is None and "cabling" in merged.text
+    assert "the recognition of pages [2] of mixed.pdf was not cached" in caplog.text
+    assert ocr.CACHE_DIR.is_relative_to(tmp_path)  # this case's own cache folder, inside the test's folder
+    assert list(tmp_path.rglob("*.json")) == []  # no cache entry kept anywhere, neither there nor elsewhere
+
+
+def test_a_long_page_list_is_named_by_a_digest_within_windows_limits(tmp_path, monkeypatch, local_engine):
+    every = list(range(1, 301))  # the input limit's 300 pages, all scans of an every-page reading
+    name = f"{ocr.cache_key(_mixed(tmp_path), 'native')}{ocr._page_list_key(every)}_psm13.json.12345.tmp"
+    assert len(name) <= 255 and ocr._page_list_key(every).startswith("_p1-300x300-")
+    assert ocr._page_list_key(every) != ocr._page_list_key(every[:-1]) and ocr._page_list_key([2, 4]) == "_p2-4"
+    monkeypatch.setattr(ocr, "READABLE_PAGE_LIST", 3)  # "2-3-4" is longer: the digest names it
+    four = _four(tmp_path)
+    first = ocr.ocr_pages(four, [2, 3, 4], page_count=4)
+    digest = hashlib.sha256(b"2-3-4").hexdigest()[:16]
+    assert _cache_files(tmp_path) == [f"{ocr.cache_key(four, 'native')}_p2-4x3-{digest}.json"]
+    assert ocr.ocr_pages(four, [2, 3, 4], page_count=4) == first._replace(cached=True)
+
+
+def test_a_page_left_out_or_without_usable_text_stays_unread(tmp_path, monkeypatch, local_engine):
+    local_engine.lines = SCANNED
+    four = write_mixed_pdf(tmp_path / "four.pdf", [("text", COVER), ("scan", SCANNED), ("scan", SCANNED, BIG),
+                                                   ("scan", SCANNED)])
+    monkeypatch.setitem(ocr._CFG, "max_pages", 1)
+    merged = ocr.read_scanned_pages(_read(four), four)
+    assert merged.recognised_pages == [2] and merged.pages_without_text == [3, 4]  # too large, past the cap
+    local_engine.lines = ["Signed", "12"]  # a recognised page with a stamp, not a text
+    monkeypatch.setitem(ocr._CFG, "max_pages", 12)
+    mixed = _mixed(tmp_path)
+    merged = ocr.read_scanned_pages(_read(mixed), mixed)
+    assert merged.recognised_pages == [2] and merged.pages_without_text == [2] and "Signed" in merged.text
+
+
+def test_a_stubbed_reading_with_fewer_word_pages_is_padded(tmp_path, local_engine):
+    local_engine.lines = SCANNED
+    mixed = _mixed(tmp_path)
+    read = _read(mixed)
+    short = pdf.PdfText(path=read.path, text=read.text, lines=read.lines, layout=read.layout, page_count=2,
+                        has_text_layer=True, text_source="pdf", words=read.words[:1], page_sizes=read.page_sizes,
+                        pages_without_text=[2])
+    assert len(ocr.read_scanned_pages(short, mixed).words) == 2
+
+
+def test_a_recognised_page_keeps_the_recognitions_line_tolerance(tmp_path, local_engine):
+    """A skewed scan's words a few points apart are one line, as in a whole scan; the text pages keep 3 points."""
+    local_engine.lines = SCANNED
+    local_engine.jitter = 16  # 3.84 pt at 300 dpi: over the text layer's 3 pt, under the recognition's (about 4.3 pt)
+    mixed = _mixed(tmp_path)
+    merged = ocr.read_scanned_pages(_read(mixed), mixed)
+    assert [ln.text for ln in merged.layout if ln.page == 2] == SCANNED
+
+
+def test_the_layout_gives_a_page_its_own_tolerance():
+    words = [{"text": "one", "x0": 10.0, "x1": 30.0, "top": 100.0, "bottom": 110.0},
+             {"text": "two", "x0": 40.0, "x1": 60.0, "top": 104.0, "bottom": 114.0}]
+    assert [ln.text for ln in pdf.build_layout([words])] == ["one", "two"]
+    assert [ln.text for ln in pdf.build_layout([[dict(w) for w in words]], page_y_tol={1: 5.0})] == ["one two"]
+    assert [ln.text for ln in pdf.build_layout([[dict(w) for w in words]], page_y_tol={2: 5.0})] == ["one", "two"]
+
+
+def test_the_scanned_page_share_is_read_from_the_recognitions_config(tmp_path, monkeypatch):
+    from jav.core import cfg
+
+    real = cfg.load
+    monkeypatch.setattr(cfg, "load", lambda name: {**real(name), "scanned_pages": {"min_image_share": 1.5}}
+                        if name == "ocr" else real(name))
+    assert pdf.min_scan_image_share() == 1.5 and _read(_mixed(tmp_path)).pages_without_text == []
+
+
+def test_the_documents_reader_takes_the_scanned_pages_in_unless_told_not_to(tmp_path, local_engine):
+    local_engine.lines = SCANNED
+    mixed = _mixed(tmp_path)
+    assert pdf.read_document(mixed).recognised_pages == [2] and "cabling" in pdf.read_document(mixed).text
+    assert pdf.read_document(mixed, ocr=False).recognised_pages == [] and local_engine == [2]
+
+
+# the word layer
+
+
+def test_the_word_layer_marks_the_recognised_page_and_names_both_engines(tmp_path, local_engine):
+    from jav.core import store
+    from jav.documents import source_layer
+
+    local_engine.lines = SCANNED
+    mixed = _mixed(tmp_path)
+    merged = ocr.read_scanned_pages(_read(mixed), mixed)
+    with store.use_store(tmp_path / "s.sqlite"):
+        layer = source_layer.load(source_layer.save_from_pdftext("doc", merged))
+    assert [p.source for p in layer.pages] == [None, "ocr"] and layer.engine == "pdfplumber+native"
+    assert [p.model_dump() for p in layer.pages][0] == {"page": 1, "width_pt": 595.0, "height_pt": 842.0}
+    assert layer.model_dump()["pages"][1]["source"] == "ocr"
+    assert {w.text for w in layer.words if w.page == 2} >= {"cabling", "Patch"}
+
+
+def test_a_layer_without_a_recognised_page_keeps_its_identity(tmp_path):
+    """The layer id hashes the pages and words as written before 282 (`source` left out when unset)."""
+    import hashlib
+    import json as json_
+    from jav.documents import source_layer
+
+    read = _read(write_mixed_pdf(tmp_path / "plain.pdf", [("text", COVER)]))
+    layer = source_layer.build("doc", read.words, read.page_sizes, text_source="pdf", engine="pdfplumber")
+    body = json_.dumps({"pages": [{"page": 1, "width_pt": 595.0, "height_pt": 842.0}],
+                        "words": [w.model_dump() for w in layer.words]}, sort_keys=True, separators=(",", ":"))
+    assert layer.layer_id == hashlib.sha256(f"doc:{body}".encode("utf-8")).hexdigest()[:24]
+    assert source_layer.build("doc", read.words, read.page_sizes, text_source="pdf", engine="pdfplumber",
+                              recognised_pages=[1]).layer_id != layer.layer_id
+
+
+# the two flows
+
+
+@pytest.fixture()
+def flow_store(tmp_path):
+    from jav.core import store
+
+    with store.use_store(tmp_path / "flow.sqlite"):
+        yield
+
+
+def _declared(step, model, **given):
+    """Runs a flow step on the state model its declaration makes (its reads and writes), as Burr does: a field the step
+    writes without declaring it fails."""
+    from burr.integrations.pydantic import subset_model
+
+    act = step.action_function
+    reads, writes = list(act.reads), list(act.writes)
+    return step(subset_model(model, reads, [w for w in writes if w not in reads], "declared")(**given))
+
+
+def _invoice_load(path: Path):
+    from jav.ai.models import FlowState
+    from jav.flows.flow import load_pdf
+
+    return _declared(load_pdf, FlowState, source_path=str(path), read_path=None, needs_review=False, review_reasons=[])
+
+
+def test_the_extraction_flow_reads_the_scanned_page_and_raises_nothing_for_a_good_one(tmp_path, local_engine,
+                                                                                         flow_store):
+    from jav.documents import source_layer
+
+    local_engine.lines = SCANNED
+    state = _invoice_load(_mixed(tmp_path))
+    assert "Network cabling 120 metres" in state.lines and state.text_source == "pdf"
+    assert not state.needs_review and state.review_reasons == []
+    assert (state.ocr_conf, state.ocr_low_conf_ratio, state.ocr_engine) == (0.9, 0.0, "native")
+    assert [p.source for p in source_layer.load(state.source_layer_id).pages] == [None, "ocr"]
+
+
+def test_a_weak_recognition_of_a_scanned_page_raises_the_scanned_documents_to_dos(tmp_path, local_engine, flow_store):
+    local_engine.lines, local_engine.conf = SCANNED, 40
+    state = _invoice_load(_mixed(tmp_path))
+    assert state.needs_review and state.review_reasons == ["ocr:low_confidence:0.40", "ocr:low_conf_words:1.00"]
+
+
+def test_a_recognised_page_without_usable_text_raises_only_the_unread_pages_to_do(tmp_path, local_engine, flow_store):
+    local_engine.conf = 40  # the default `PAGE2 seen`: weak, and not a text
+    state = _invoice_load(_mixed(tmp_path))
+    assert state.review_reasons == ["pdf:pages_without_text:1/2"] and state.ocr_conf == 0.4
+
+
+def test_without_a_scanned_page_the_flow_state_has_no_recognition(tmp_path, local_engine, flow_store):
+    state = _invoice_load(write_mixed_pdf(tmp_path / "plain.pdf", [("text", COVER), ("text", COVER)]))
+    assert (state.ocr_conf, state.ocr_low_conf_ratio, state.ocr_engine) == (None, None, None) and local_engine == []
+
+
+def test_the_detection_flow_reads_the_scanned_page(tmp_path, local_engine, flow_store):
+    from jav.flows.flow_detect import DetectState, load_pdf
+
+    local_engine.lines = SCANNED
+    state = _declared(load_pdf, DetectState, source_path=str(_mixed(tmp_path)), read_path=None, review_reasons=[])
+    assert "Patch panels 4 pieces" in state.lines and state.review_reasons == []
+    local_engine.lines = None  # a page without usable text stays the to-do
+    other = write_mixed_pdf(tmp_path / "other.pdf", [("text", COVER), ("scan", ["x"])])
+    state = _declared(load_pdf, DetectState, source_path=str(other), read_path=None, review_reasons=[])
+    assert state.review_reasons == ["pdf:pages_without_text:1/2"]
+
+
+def test_a_recognition_that_cannot_run_is_a_to_do_of_both_flows_and_detection_keeps_it(tmp_path, monkeypatch,
+                                                                                         local_engine, flow_store):
+    from jav.ai.detect import DetectResult
+    from jav.core import store
+    from jav.flows.flow_detect import DetectState, load_pdf, save
+
+    monkeypatch.setattr(ocr, "native_exe", lambda: None)
+    ocr.engine.cache_clear()
+    mixed = _mixed(tmp_path)
+    reasons = ["pdf:pages_without_text:1/2", "ocr:unavailable:NoOcrEngine"]
+    assert _invoice_load(mixed).review_reasons == reasons
+    state = load_pdf(DetectState(source_path=str(mixed)))
+    assert state.review_reasons == reasons
+    result = DetectResult.model_construct(doc_type="invoice_hu", confidence=0.99, issuer_hu=0.9, probabilities={},
+                                          language="hu", parent=None, parent_prob=None)
+    save(state.model_copy(update={"doc_id": "d9", "run_id": "r1", "text_source": "pdf", "result": result,
+                                  "uncertain": False}))
+    assert [r["reason"] for r in store.review_open_reasons("document", "d9")] == reasons
+
+
+def test_the_flows_recognise_the_scans_of_the_frozen_copy_they_read(tmp_path, local_engine, flow_store):
+    """The worker reads an item from its frozen copy (`read_path`); the original may have changed or be gone."""
+    from jav.ai.models import FlowState
+    from jav.flows.flow import load_pdf
+    from jav.flows.flow_detect import DetectState, load_pdf as detect_load
+
+    local_engine.lines = SCANNED
+    frozen = _mixed(tmp_path)
+    gone = tmp_path / "moved-away.pdf"
+    state = _declared(load_pdf, FlowState, source_path=str(gone), read_path=str(frozen), needs_review=False,
+                      review_reasons=[])
+    assert "Network cabling 120 metres" in state.lines and state.review_reasons == []
+    detected = _declared(detect_load, DetectState, source_path=str(gone), read_path=str(frozen), review_reasons=[])
+    assert "Patch panels 4 pieces" in detected.lines
+    assert _cache_files(tmp_path) == [f"{ocr.cache_key(frozen, 'native')}_p2.json"]
+
+
+def test_the_flows_keep_the_page_cap(tmp_path, monkeypatch, local_engine, flow_store):
+    local_engine.lines = SCANNED
+    monkeypatch.setitem(ocr._CFG, "max_pages", 1)
+    three = write_mixed_pdf(tmp_path / "three.pdf", [("text", COVER), ("scan", SCANNED), ("scan", SCANNED)])
+    assert _invoice_load(three).review_reasons == ["pdf:pages_without_text:1/3"] and local_engine == [2]
+
+
+def test_a_weak_recognised_page_keeps_its_to_dos_beside_a_page_left_out(tmp_path, local_engine, flow_store):
+    local_engine.lines, local_engine.conf = SCANNED, 40
+    mixed = write_mixed_pdf(tmp_path / "three.pdf", [("text", COVER), ("scan", SCANNED), ("scan", SCANNED, BIG)])
+    assert _invoice_load(mixed).review_reasons == ["pdf:pages_without_text:1/3", "ocr:low_confidence:0.40",
+                                                   "ocr:low_conf_words:1.00"]
+
+
+def test_the_text_pages_keep_the_text_layers_line_tolerance(tmp_path, local_engine):
+    """Two words of a text page 3.5 points apart stay two lines (the text layer's 3 points), while the recognised page
+    gets the recognition's tolerance (about 4.3 points here)."""
+    local_engine.lines = SCANNED
+    mixed = _mixed(tmp_path)
+    read = _read(mixed)
+    words = [{"text": "alpha", "x0": 50.0, "x1": 80.0, "top": 100.0, "bottom": 110.0},
+             {"text": "beta", "x0": 90.0, "x1": 120.0, "top": 103.5, "bottom": 113.5}]
+    stub = replace(read, words=[words, []], pages_without_text=[2])
+    merged = ocr.read_scanned_pages(stub, mixed)
+    assert [ln.text for ln in merged.layout if ln.page == 1] == ["alpha", "beta"]
+    assert [ln.text for ln in merged.layout if ln.page == 2] == SCANNED
+
+
+def test_every_page_reading_recognises_every_scanned_page(tmp_path, monkeypatch, local_engine):
+    """The every-page reading (`page_text.read_pages`, a condition document's later pages) lifts the page cap for a text
+    document's scans too; the flows keep it."""
+    local_engine.lines = SCANNED
+    monkeypatch.setitem(ocr._CFG, "max_pages", 1)
+    three = write_mixed_pdf(tmp_path / "three.pdf", [("text", COVER), ("scan", SCANNED), ("scan", SCANNED)])
+    capped = pdf.read_document(three)
+    assert capped.recognised_pages == [2] and capped.pages_without_text == [3]
+    every = pdf.read_document(three, every_page=True)
+    assert every.recognised_pages == [2, 3] and every.pages_without_text == []
+
+
+def test_the_page_texts_name_the_recognised_scans_of_a_text_document(tmp_path, local_engine):
+    """So a rule check asks a person to confirm a number only text recognition read (`rule_checks`, `ocr_pages`)."""
+    from jav.documents import page_text
+
+    local_engine.lines = SCANNED
+    pages = page_text.read_pages(_mixed(tmp_path))
+    assert pages.source == "pdf" and pages.ocr_pages == frozenset({2})
+    assert "Network cabling 120 metres" in pages.pages[2] and "Synthetic Supplier Ltd" in pages.pages[1]
+    plain = page_text.read_pages(write_mixed_pdf(tmp_path / "plain.pdf", [("text", COVER)]))
+    assert plain.ocr_pages == frozenset()
+    marked = page_text.read_pages(_mixed(tmp_path), [r"Network cabling"])  # the recognised scan carries the marking
+    assert 2 in marked.skipped and 2 not in marked.pages and marked.ocr_pages == frozenset()
+
+
+@pytest.mark.slow
+@pytest.mark.skipif(os.name != "nt", reason="Measured Windows reader boundary")
+@needs_local_ocr_models
+def test_the_extraction_flow_reads_a_scanned_page_with_the_real_local_engine(tmp_path, real_engine_configured_paid,
+                                                                             flow_store):
+    """The acceptance test of V2: the real local engine, the paid one configured and never asked."""
+    state = _invoice_load(_mixed(tmp_path))
+    found = set(state.text.split())
+    expected = {w for line in SCANNED for w in line.split()}
+    assert len(found & expected) >= 0.8 * len(expected), sorted(expected - found)
+    assert "Synthetic Supplier Ltd" in state.text and state.ocr_engine == "native"

@@ -18,7 +18,7 @@ import threading
 from collections import OrderedDict
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, SerializerFunctionWrapHandler, model_serializer
 
 from jav.core import store
 
@@ -40,6 +40,16 @@ class Page(BaseModel):
     page: int  # 1-based
     width_pt: float
     height_pt: float
+    source: str | None = None  # 282: "ocr" when the page's words come from the recognition of a scan in a text document
+
+    @model_serializer(mode="wrap")
+    def _without_an_unset_source(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        """A page without a source of its own is written as before 282, so every earlier layer keeps its identity
+        (`build`) and every reader of the pages sees the same data."""
+        data = handler(self)
+        if data.get("source") is None:
+            data.pop("source", None)
+        return data
 
 
 class Word(BaseModel):
@@ -73,11 +83,14 @@ def _clamp(v: float) -> float:
 
 
 def build(doc_id: str, pages_words: list[list[dict[str, Any]]], page_sizes: list[tuple[float, float]], *,
-          text_source: str | None, engine: str | None) -> SourceLayer | None:
-    """A layer from the reader's word set; without page sizes or words there is no layer (None)."""
+          text_source: str | None, engine: str | None, recognised_pages: list[int] | None = None) -> SourceLayer | None:
+    """A layer from the reader's word set; without page sizes or words there is no layer (None). 282: the
+    `recognised_pages` (1-based) of a text document are marked `source="ocr"`."""
     if not pages_words or not page_sizes or not any(pages_words):
         return None
-    pages = [Page(page=i + 1, width_pt=w, height_pt=h) for i, (w, h) in enumerate(page_sizes)]
+    recognised = set(recognised_pages or ())
+    pages = [Page(page=i + 1, width_pt=w, height_pt=h, source="ocr" if i + 1 in recognised else None)
+             for i, (w, h) in enumerate(page_sizes)]
     raw: list[tuple[int, int, float, float, dict[str, Any]]] = []
     for page_no, words in enumerate(pages_words, 1):
         if page_no > len(page_sizes):
@@ -153,5 +166,9 @@ def save_from_pdftext(doc_id: str, pdf: Any) -> str | None:
     # 049: for escalated text the word positions may come from the local OCR (`words_from`); the layer's engine is the
     # one the words come from
     engine = (ocr_info.get("words_from") or ocr_info.get("engine")) if ocr_info else ("pdfplumber" if pdf.text_source == "pdf" else None)
-    layer = build(doc_id, pdf.words, pdf.page_sizes, text_source=pdf.text_source, engine=engine)
+    recognised = list(getattr(pdf, "recognised_pages", None) or [])
+    if recognised:  # 282: the text layer's words and, on its scanned pages, the recognition's
+        engine = f"{engine}+{(pdf.page_recognition or {}).get('engine') or 'ocr'}"
+    layer = build(doc_id, pdf.words, pdf.page_sizes, text_source=pdf.text_source, engine=engine,
+                  recognised_pages=recognised)
     return save(layer) if layer is not None else None

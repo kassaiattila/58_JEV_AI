@@ -53,8 +53,10 @@ def _scan_picture(lines: list[str]) -> tuple[int, int, bytes]:
 def write_mixed_pdf(path: Path, pages: list[tuple[str, list[str]] | tuple[str, list[str], tuple[int, int]]]) -> Path:
     """282: a PDF whose pages are either text (`("text", lines)`: Helvetica, a text layer of its own) or scans
     (`("scan", lines)`: a full-page picture of the lines, no text layer), in the given order. The scans' words are known,
-    so a recognition of them can be measured against `lines`. A page is A4 unless a third item gives its size in points
-    (`("text", lines, (2380, 3368))`). ASCII text only; built by hand, like `write_text_pdf`."""
+    so a recognition of them can be measured against `lines`. A `("stamped", lines)` page is a scan of `lines[1:]` with
+    `lines[0]` over it in the text layer, as an electronic signature stamps a scanned page. A page is A4 unless a third
+    item gives its size in points (`("text", lines, (2380, 3368))`). ASCII text only; built by hand, like
+    `write_text_pdf`."""
     import zlib
 
     n = len(pages)
@@ -67,20 +69,23 @@ def write_mixed_pdf(path: Path, pages: list[tuple[str, list[str]] | tuple[str, l
         kind, lines = spec[0], spec[1]
         width_pt, height_pt = spec[2] if len(spec) > 2 else (595, 842)
         page, contents, picture = 4 + 3 * i, 5 + 3 * i, 6 + 3 * i
-        if kind == "scan":
-            width, height, pixels = _scan_picture(lines)
+        if kind in ("scan", "stamped"):
+            width, height, pixels = _scan_picture(lines[1:] if kind == "stamped" else lines)
             data = zlib.compress(pixels)
             objects[picture] = (f"<< /Type /XObject /Subtype /Image /Width {width} /Height {height} /ColorSpace /DeviceGray"
                                 f" /BitsPerComponent 8 /Filter /FlateDecode /Length {len(data)} >>\nstream\n").encode()
             objects[picture] += data + b"\nendstream"
             stream = f"q {width_pt} 0 0 {height_pt} 0 0 cm /Scan Do Q".encode()
             resources = f"/XObject << /Scan {picture} 0 R >>"
+            if kind == "stamped":
+                stream += f" BT /F1 8 Tf 40 30 Td ({_escape(lines[0])}) Tj ET".encode("latin-1")
+                resources += " /Font << /F1 3 0 R >>"
         elif kind == "text":
             objects[picture] = b"<< >>"  # keeps the numbering regular
             stream = (f"BT /F1 11 Tf 14 TL 50 {height_pt - 42} Td " + " ".join(f"({_escape(ln)}) Tj T*" for ln in lines) + " ET").encode("latin-1")
             resources = "/Font << /F1 3 0 R >>"
         else:
-            raise ValueError(f"a page is text or scan, not {kind!r}")
+            raise ValueError(f"a page is text, scan or stamped, not {kind!r}")
         objects[page] = (f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {width_pt} {height_pt}] /Resources << {resources} >>"
                          f" /Contents {contents} 0 R >>").encode()
         objects[contents] = f"<< /Length {len(stream)} >>\nstream\n".encode() + stream + b"\nendstream"

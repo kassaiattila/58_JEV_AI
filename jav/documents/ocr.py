@@ -37,6 +37,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from dataclasses import replace
 from decimal import ROUND_CEILING, Decimal
 from functools import lru_cache
 from pathlib import Path
@@ -67,6 +68,8 @@ _NOT_OUTPUT: dict[str, tuple[str, ...] | None] = {
     "meta": None,
     "cache_dir": None,
     "escalation": None,
+    # 282: which pages of a text document are scans; the recognition of a page does not depend on it
+    "scanned_pages": None,
     # 278: where a fresh installation fetches the language packs from; the packs themselves are the ones in use
     "tesseract": ("timeout_s", "exe_candidates", "language_packs"),
     # 121: the REST API version is in the engine version instead (`engine_version`), so the earlier texts stay reusable;
@@ -513,12 +516,13 @@ class ListedPages(NamedTuple):
     over_cap: list[int]
 
 
-def render_some_pages(path: str | Path, out_dir: Path, pages: list[int]) -> ListedPages:
-    """282: the images of some pages (1-based numbers, each once, in the order asked, at most the configured
-    `max_pages`) at the recognition's resolution (`DPI`), rendered in the isolated PDF reader. A page over the pixel
-    limit refuses only itself. A page the document does not have: `PagesOutsideDocument`, with nothing rendered; over
-    the reader's limits `PdfRenderLimit`."""
-    result = _render(path, out_dir, dpi=DPI, max_pages=int(_CFG["max_pages"]),
+def render_some_pages(path: str | Path, out_dir: Path, pages: list[int], *, max_pages: int | None = None
+                      ) -> ListedPages:
+    """282: the images of some pages (1-based numbers, each once, in the order asked, at most `max_pages`, by default
+    the configured one) at the recognition's resolution (`DPI`), rendered in the isolated PDF reader. A page over the
+    pixel limit refuses only itself. A page the document does not have: `PagesOutsideDocument`, with nothing
+    rendered; over the reader's limits `PdfRenderLimit`."""
+    result = _render(path, out_dir, dpi=DPI, max_pages=max_pages or int(_CFG["max_pages"]),
                      max_mp=pdfmod.input_limits().max_page_megapixels, pages=pages)
     if "outside" in result:
         raise PagesOutsideDocument(f"pages {result['outside']} are outside the document's {result['page_count']} pages")
@@ -733,29 +737,29 @@ class RecognisedPages(NamedTuple):
     cached: bool
 
 
-def ocr_pages(path: str | Path, pages: list[int], *, page_count: int, use_cache: bool = True, psm: int | None = None
-              ) -> RecognisedPages:
+def ocr_pages(path: str | Path, pages: list[int], *, page_count: int, use_cache: bool = True, psm: int | None = None,
+              max_pages: int | None = None) -> RecognisedPages:
     """282: the local recognition of some pages of a PDF (the scanned pages behind a text document), by their own page
     numbers. Free and local: the paid engine is never asked here (no local engine: `NoOcrEngine`).
 
     Each page once; no page: `NoPageListed`; a page the document's `page_count` does not have: `PagesOutsideDocument`
-    (checked before anything else). At most the configured `max_pages` (the lowest numbers) are recognised, the rest
-    are `over_cap`; a page over the pixel limit is `too_large`; both are logged, and when no page could be rendered the
+    (checked before anything else). At most `max_pages` (by default the configured one; the lowest numbers) are
+    recognised, the rest are `over_cap`; a page over the pixel limit is `too_large`; both are logged, and when no page could be rendered the
     result is `PageTooLarge`, as for a whole document. The cache entry is the document's key with the recognised page
-    list, written only for a whole result: a refused page depends on the input limits, which are not part of the key."""
+    list (`_page_list_key`), written only for a whole result: a refused page depends on the input limits, which are not
+    part of the key. A cache that cannot be written is logged and the result returned."""
     path = Path(path)
     wanted = sorted(dict.fromkeys(int(p) for p in pages))
     if not wanted:
         raise NoPageListed("no page to recognise")
     if outside := [p for p in wanted if not 1 <= p <= page_count]:
         raise PagesOutsideDocument(f"pages {outside} are outside the document's {page_count} pages")
-    cap = int(_CFG["max_pages"])
+    cap = max_pages or int(_CFG["max_pages"])
     taken, over_cap = wanted[:cap], wanted[cap:]
     if over_cap:
         log.warning("%s: pages %s are past the %d pages recognised (configs/ocr.json max_pages)", path.name, over_cap, cap)
     eng = engine("native")  # NoOcrEngine when the local engine is missing; never the paid one
-    CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    key = cache_key(path, eng) + f"_p{'-'.join(map(str, taken))}" + (f"_psm{psm}" if psm is not None else "")
+    key = cache_key(path, eng) + _page_list_key(taken) + (f"_psm{psm}" if psm is not None else "")
     cache_file = CACHE_DIR / f"{key}.json"
     cached = _cached_pages(jsonfile.read_tolerant(cache_file), taken, cache_file) if use_cache else None
     if cached is not None:
@@ -763,7 +767,7 @@ def ocr_pages(path: str | Path, pages: list[int], *, page_count: int, use_cache:
     t0 = observability.start()
     with tempfile.TemporaryDirectory(prefix="jav_ocr_") as tmp:
         tmp_dir = Path(tmp)
-        rendered = render_some_pages(path, tmp_dir, taken)
+        rendered = render_some_pages(path, tmp_dir, taken, max_pages=cap)
         if rendered.too_large:
             log.warning("%s: pages %s are over the pixel limit and not recognised", path.name, rendered.too_large)
         if not rendered.images:
@@ -777,8 +781,68 @@ def ocr_pages(path: str | Path, pages: list[int], *, page_count: int, use_cache:
     if use_cache and not rendered.too_large:
         entry = {"pages": {str(n): w for n, w in result.pages.items()}, "too_large": [], "signals": result.signals,
                  "engine": eng, "engine_version": result.engine_version}
-        jsonfile.write_atomic(cache_file, entry)  # 265 (AI-04): whole or not at all
+        try:
+            CACHE_DIR.mkdir(parents=True, exist_ok=True)
+            jsonfile.write_atomic(cache_file, entry)  # 265 (AI-04): whole or not at all
+        except OSError as exc:  # the recognition stands; it is only not kept for the next reading
+            log.warning("the recognition of pages %s of %s was not cached: %s", taken, path.name, exc)
     return result
+
+
+# 282: a page list longer than this many characters is named by a digest in its cache entry's file name, so an
+# every-page reading of a long scanned document stays within Windows' name length (255 characters)
+READABLE_PAGE_LIST = 40
+
+
+def _page_list_key(taken: list[int]) -> str:
+    """282: a page list's part of its cache entry's name: the page numbers while short, else the first and last page,
+    the count and a digest of the list (`_cached_pages` checks an entry's pages against the list anyway)."""
+    plain = "-".join(map(str, taken))
+    if len(plain) <= READABLE_PAGE_LIST:
+        return f"_p{plain}"
+    return f"_p{taken[0]}-{taken[-1]}x{len(taken)}-{hashlib.sha256(plain.encode('ascii')).hexdigest()[:16]}"
+
+
+def read_scanned_pages(pdf: PdfText, path: str | Path, *, use_cache: bool = True, max_pages: int | None = None
+                       ) -> PdfText:
+    """282: the scanned pages behind a text document (`pdf.pages_without_text`) recognised locally (`ocr_pages`, at
+    most `max_pages`, by default the configured page cap) and taken into the document by their own page numbers. Those pages' words are the
+    recognition's (`recognised_pages`; `page_recognition` holds its signals); the lines are laid out again, each
+    recognised page with the recognition's line tolerance, so the text pages' lines stay as they were; the text source
+    stays the text layer. `pages_without_text` keeps only the pages still unread: not recognised (over the pixel limit,
+    past the page cap) or recognised without usable text (`text_layer_ok`, the same test as a text page's).
+
+    Every page may be a scan when the text layer is only stamps over them (an electronic signature's lines on each
+    page): those pages are recognised too. Any other document comes back as it is: without a text layer (the whole
+    document goes to `ocr_pdf`) or without a scanned page. When the local recognition cannot run - no engine or a
+    failed one (`OcrUnavailableError`), a renderer that cannot open a file whose text layer was read
+    (`isolated_pdf.PdfReaderError`) or counts fewer pages (`PagesOutsideDocument`), or the local machine's files and
+    commands (`OSError`, `subprocess.SubprocessError`) - the document comes back as it was read, its scanned pages
+    unread with their to-do as before 282, and `page_recognition_failed` names the cause (logged too)."""
+    from jav.documents.isolated_pdf import PdfReaderError
+
+    scans = list(pdf.pages_without_text)
+    if not pdf.has_text_layer or not scans:
+        return pdf
+    try:
+        got = ocr_pages(path, scans, page_count=pdf.page_count, use_cache=use_cache, max_pages=max_pages)
+    except (OcrUnavailableError, PdfReaderError, PagesOutsideDocument, OSError, subprocess.SubprocessError) as exc:
+        log.warning("the scanned pages %s of %s were not recognised: %s: %s", scans, Path(path).name,
+                    type(exc).__name__, exc)
+        return replace(pdf, page_recognition_failed=type(exc).__name__)
+    words = [[dict(w) for w in page] for page in pdf.words]  # copies: the layout numbers the lines of its own words
+    words += [[] for _ in range(pdf.page_count - len(words))]
+    for number, page_words in got.pages.items():
+        words[number - 1] = [dict(w) for w in page_words]
+    tolerance = line_tolerance(list(got.pages.values()))  # as for a whole scan: from the recognised words' height
+    layout = build_layout(words, page_y_tol={number: tolerance for number in got.pages})
+    lines = [ln.text for ln in layout]
+    without_text = {n for n in got.pages if not text_layer_ok("\n".join(ln.text for ln in layout if ln.page == n))}
+    return replace(pdf, text="\n".join(lines), lines=lines, layout=layout, words=words,
+                   pages_without_text=sorted(without_text | set(got.too_large) | set(got.over_cap)),
+                   recognised_pages=sorted(got.pages),
+                   page_recognition={**got.signals, "engine": got.engine, "engine_version": got.engine_version,
+                                     "config_hash": got.config_hash, "cached": got.cached})
 
 
 def _cached_pages(cached: Any, taken: list[int], cache_file: Path) -> RecognisedPages | None:

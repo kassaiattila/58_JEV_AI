@@ -3,7 +3,7 @@
 The text-layer test looked at the whole document. When one page has text (for example an electronically signed cover
 page) and the others are scans, the document passed as text: the scanned pages never went to OCR, and nothing said
 that their content was not read. Now each page gets the same test, and a page that fails it counts when it is a scan:
-its images cover at least 30 % of it (`pdf.MIN_SCAN_IMAGE_SHARE`). A blank page, a page with a few characters and no
+its images cover at least 30 % of it (`pdf.min_scan_image_share()`, `configs/ocr.json`). A blank page, a page with a few characters and no
 image, or a page with only a logo is not a scan (the first rule, without the image condition, flagged 11 of the
 owner's 243 multi-page text PDFs, every one of them falsely). When some pages (not all) are such scans in a document
 that has a text layer, both the detection and the extraction raise `pdf:pages_without_text:<n>/<total>`. Per-page OCR
@@ -65,7 +65,7 @@ def test_a_blank_page_a_few_characters_or_a_logo_is_not_a_scan(tmp_path):
     assert _read(tmp_path, [TEXT_PAGE, []], [0.0, 0.0]).pages_without_text == []  # blank
     assert _read(tmp_path, [TEXT_PAGE, ["Page 2 of 2"]], [0.0, 0.0]).pages_without_text == []  # a few characters
     assert _read(tmp_path, [TEXT_PAGE, ["Page 2 of 2"]], [0.0, 0.05]).pages_without_text == []  # a logo
-    assert _read(tmp_path, [TEXT_PAGE, []], [0.0, pdf.MIN_SCAN_IMAGE_SHARE]).pages_without_text == [2]  # the limit counts
+    assert _read(tmp_path, [TEXT_PAGE, []], [0.0, pdf.min_scan_image_share()]).pages_without_text == [2]  # the limit counts
 
 
 def test_the_image_share_clips_to_the_page_and_sums():
@@ -117,14 +117,15 @@ def test_the_reader_raises_nothing_for_a_blank_page_a_page_number_or_a_logo(tmp_
     plain = pdf.read_pdf(_write_pdf(tmp_path / "plain.pdf", [(TEXT_PAGE, LOGO), ([], None), (["Page 3 of 4"], None),
                                                               (["Page 4 of 4"], LOGO)]))
     assert plain.has_text_layer and plain.pages_without_text == []
-    assert 0.0 < plain.page_image_shares[3] < pdf.MIN_SCAN_IMAGE_SHARE
+    assert 0.0 < plain.page_image_shares[3] < pdf.min_scan_image_share()
     assert pdf_input.text_layer_coverage_reasons(plain.page_count, plain.pages_without_text) == []
 
 
 def test_the_policy_names_some_pages_but_not_all():
     assert pdf_input.text_layer_coverage_reasons(3, [2, 3]) == ["pdf:pages_without_text:2/3"]
     assert pdf_input.text_layer_coverage_reasons(3, []) == []
-    assert pdf_input.text_layer_coverage_reasons(3, [1, 2, 3]) == []  # no page has text: the document goes to OCR
+    # 282: every page of a text document (stamps over scans) counts; without a text layer the rule is not asked
+    assert pdf_input.text_layer_coverage_reasons(3, [1, 2, 3]) == ["pdf:pages_without_text:3/3"]
     assert pdf_input.text_layer_coverage_reasons(None, [1]) == []
 
 
@@ -136,7 +137,9 @@ def _pdf_text(pages_without_text: list[int], page_count: int = 3, has_text: bool
 
 @pytest.fixture()
 def isolated(tmp_path: Path):
-    with store.use_store(tmp_path / "p.sqlite"):
+    # 282: the stubbed reading's scanned pages stay unread here, as before page-by-page recognition (whose own tests are
+    # in tests/test_scanned_pages_282.py), on every machine alike
+    with store.use_store(tmp_path / "p.sqlite"), patch("jav.documents.ocr.read_scanned_pages", lambda pdf, path, **kw: pdf):
         source = tmp_path / "synthetic.pdf"
         source.write_bytes(b"%PDF-1.4 synthetic")
         yield source

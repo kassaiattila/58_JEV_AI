@@ -326,7 +326,8 @@ def _save(state: DetectState, c: Any) -> None:
     # closing detect does not close it. 167 (AI-3): so are the pages without a text layer of their own. 222 (the owner's
     # decision): and an escalation the run's budget blocked (075), which only the extraction kept before
     coverage = [x for x in state.review_reasons
-                if x.startswith(("ocr:partial_pages:", "pdf:pages_without_text:", "ocr:escalation_blocked:"))]
+                if x.startswith(("ocr:partial_pages:", "pdf:pages_without_text:", "ocr:escalation_blocked:",
+                                 "ocr:unavailable:"))]  # 282: why a text document's scanned pages stayed unread
     # 047: the detailed type has its own producer (closed independently of the coarse type's reasons); 265 (code review
     # AI-12): closed too when a rerun has no detail at all (an unknown type), not only when it found one
     if state.detail_reasons:
@@ -394,7 +395,7 @@ CONTRACT = {  # graph declaration: FLOW.md + Mermaid + lint come from it (jav/fl
     "edges": [("load_pdf", "ocr_pdf", "no text layer"), ("load_pdf", "detect"), ("ocr_pdf", "needs_ocr", "no OCR / no text"), ("ocr_pdf", "detect", "OCR text"),
               ("detect", "save"), ("save", "done")],
     "step_meta": {
-        "load_pdf": {"kind": "det", "note": "pdfplumber word-level reconstruction, sha256 doc_id, year hint from the folder; the text-layer test of the document and of each page (scanned pages without text of their own, images over 30 % of the page, are the pdf:pages_without_text to-do, kept open by the ocr_coverage producer)"},
+        "load_pdf": {"kind": "det", "note": "pdfplumber word-level reconstruction, sha256 doc_id, year hint from the folder; the text-layer test of the document and of each page; the scanned pages without text of their own (images over the share in configs/ocr.json scanned_pages) are recognised locally by their own page numbers, and a page still unread is the pdf:pages_without_text to-do, kept open by the ocr_coverage producer"},
         "ocr_pdf": {"kind": "det", "note": "a PDF without text: OCR (jav/documents/ocr.py: page images and the native tesseract, Azure DI on a weak result, a disk cache) onto the same layout; the quality signals in the state"},
         "detect": {"kind": "jev", "note": "one request, three judgements: Choice doc_type (the registry and unknown), Noul issuer_is_hungarian, Choice language; anchor hits as features; then the detailed type among the category's packs (jav/ai/detect_detail.py: the legacy anchor score, a JEV Choice when needed). Without JEV: the same three questions to GPT in one structured request, the confidence from the answer's token log-probabilities (jav/ai/detect_gpt.py); a failed call is a detect:gpt_failed to-do"},
         "save": {"kind": "store", "note": "the documents table (the detailed type too; a detailed type left open is a detect_detail to-do; a category without a type pack too); conf < policy.detect.low_confidence -> review_queue (by reason, additive), otherwise the detect step's own earlier reasons close"},

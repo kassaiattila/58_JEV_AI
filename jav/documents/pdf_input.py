@@ -35,25 +35,30 @@ class Recognised:
 
 
 def text_layer_coverage_reasons(page_count: int | None, pages_without_text: list[int] | None) -> list[str]:
-    """167 (review AI-3): in a document with a text layer, some pages (not all) are scans without text of their own,
-    e.g. behind an electronically signed cover page (`pdf.pages_without_text`: no text and an image over most of the
-    page). Those pages were neither read nor sent to OCR, so this is always a visible to-do, like partial OCR. With no
-    page of text the whole document goes to OCR instead (`ocr_pdf`)."""
+    """167 (review AI-3): in a document with a text layer, pages that are scans without text of their own, e.g. behind
+    an electronically signed cover page (`pdf.pages_without_text`: no text and an image over most of the page), and
+    282: still unread after their recognition (`ocr.read_scanned_pages`). This is always a visible to-do, like partial
+    OCR. 282: every page counts too: a text layer of stamps alone over scans is a text document (the whole document
+    goes to OCR only without a text layer), so before 282 such a document's pages went unread without a to-do."""
     n = len(pages_without_text or [])
-    if not page_count or n == 0 or n >= page_count:
+    if not page_count or n == 0:
         return []
     return [f"pdf:pages_without_text:{n}/{page_count}"]
 
 
 def read_source(source_path: str, read_path: str | None) -> tuple[PdfText, str, list[str]]:
     """The PDF's text layer (from the frozen copy `read_path` when given), its identity (the digest of the file read)
-    and the to-dos of its pages without a text layer of their own (167, AI-3: those pages were neither read nor sent
-    to OCR; none for a PDF without any text layer, which goes to OCR whole)."""
+    and the to-dos of its pages without a text layer of their own (167, AI-3; none for a PDF without any text layer,
+    which goes to OCR whole). 282: such pages are recognised locally first (`ocr.read_scanned_pages`), so the to-do
+    names only the pages still unread."""
+    from jav.documents.ocr import read_scanned_pages
     from jav.documents.pdf import read_pdf
 
     path = read_path or source_path
-    pdf = read_pdf(path)
+    pdf = read_scanned_pages(read_pdf(path), path)
     coverage = text_layer_coverage_reasons(pdf.page_count, pdf.pages_without_text) if pdf.has_text_layer else []
+    if pdf.has_text_layer and pdf.page_recognition_failed:  # 282: why the pages stayed unread, as a whole scan says it
+        coverage.append(f"ocr:unavailable:{pdf.page_recognition_failed}")
     return pdf, file_sha256(path), coverage
 
 

@@ -478,15 +478,19 @@ def render_pages(path: str, *, out_dir: str, dpi: int, max_pages: int, grayscale
         for i in range(n):
             page = doc[i]
             try:
-                img = page.render(scale=scale, grayscale=grayscale).to_pil()
+                out.append(_save_page_image(page, i + 1, out_dir=out_dir, scale=scale, grayscale=grayscale))
             finally:
                 page.close()
-            target = os.path.join(out_dir, f"p-{i + 1}.png")
-            img.save(target)
-            out.append(target)
     finally:
         doc.close()
     return {"pages": out}
+
+
+def _save_page_image(page: Any, number: int, *, out_dir: str, scale: float, grayscale: bool) -> str:
+    """One open page's image, saved as `p-<number>.png` in `out_dir` (the caller closes the page)."""
+    target = os.path.join(out_dir, f"p-{number}.png")
+    page.render(scale=scale, grayscale=grayscale).to_pil().save(target)
+    return target
 
 
 def _render_some(doc: Any, pages: list[int], *, max_pages: int, out_dir: str, scale: float, grayscale: bool,
@@ -512,13 +516,10 @@ def _render_some(doc: Any, pages: list[int], *, max_pages: int, out_dir: str, sc
             if fit_scale(w, h, scale=scale, max_megapixels=max_megapixels) < scale:
                 too_large.append([number, w, h])
                 continue
-            img = page.render(scale=scale, grayscale=grayscale).to_pil()
+            out.append(_save_page_image(page, number, out_dir=out_dir, scale=scale, grayscale=grayscale))
+            numbers.append(number)
         finally:
             page.close()
-        target = os.path.join(out_dir, f"p-{number}.png")
-        img.save(target)
-        out.append(target)
-        numbers.append(number)
     return {"pages": out, "numbers": numbers, "too_large": too_large, "over_cap": over_cap}
 
 
