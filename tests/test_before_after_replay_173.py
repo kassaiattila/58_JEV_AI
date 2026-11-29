@@ -11,6 +11,8 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 import pytest
@@ -22,6 +24,7 @@ from jav.core import store
 from jav.ai import jev as jev_mod
 from jav.runtime import worker
 from jav.core import queue
+from jav.documents import azure_di
 from tests.pdfgen import INVOICE_LINES, write_text_pdf
 
 
@@ -223,6 +226,10 @@ def test_inside_offline_no_request_leaves_and_everything_is_put_back(tmp_path) -
         assert all(os.environ[name] == before_after_replay.PLACEHOLDER_KEY for name in API_KEY_ENV_VARS)
         assert os.environ["HTTPS_PROXY"] == before_after_replay.CLOSED_PROXY
         assert ocr.CACHE_DIR == tmp_path / "ocr-cache"
+        # 281: the Azure client's own opener goes to the closed port too (refused there, not a name lookup that failed)
+        with pytest.raises(urllib.error.URLError) as raised:
+            azure_di._urlopen(urllib.request.Request("https://example.invalid/"), timeout=5)
+        assert isinstance(raised.value.reason, ConnectionRefusedError), raised.value.reason
     assert dict(os.environ) == environment and ocr.CACHE_DIR == cache
 
 

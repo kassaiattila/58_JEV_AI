@@ -364,9 +364,11 @@ def test_t07_shared_budget_while_the_first_worker_holds_a_claim(driver: Driver, 
     driver.spawn_worker()
     wait_for(lambda: provider_calls(tmp_path) == 1, "the first worker's pricing call to be in flight")
     driver.spawn_worker()  # starts while the first worker holds its case
-    wait_for(lambda: any(driver.view(c)["steps"]["pricing"]["waiting_for"] == "budget" for c in cases),
-             "the second worker to find the shared budget held by the first one's claim")
-    quote.set_system(tmp_path, "provider", "hold", "0")
+    try:
+        wait_for(lambda: any(driver.view(c)["steps"]["pricing"]["waiting_for"] == "budget" for c in cases),
+                 "the second worker to find the shared budget held by the first one's claim")
+    finally:
+        quote.set_system(tmp_path, "provider", "hold", "0")  # a failed wait does not leave the first call held
     priced_or_blocked = lambda v: v["steps"]["approval"]["waiting_for"] == "approval" or (  # noqa: E731
         v["steps"]["pricing"]["waiting_for"] in ("budget", "pricing_settlement"))
     views = {c: wait_view(driver, c, priced_or_blocked, "the pricing outcome") for c in cases}

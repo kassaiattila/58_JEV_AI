@@ -15,10 +15,13 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import cast
+from unittest.mock import patch
 
 import pytest
 
 from jav.documents import azure_di
+from tests.azure_fake import FakeAzure, http_error
+from tests.test_azure_standalone_279 import _escalate, _invocations, scan  # noqa: F401 (`scan` is the fixture)
 
 KEY = "test-key-not-real"
 KEY_HEADER = "ocp-apim-subscription-key"
@@ -96,11 +99,37 @@ def test_a_redirect_is_an_http_error_and_the_key_reaches_no_other_host():
 
 def test_a_start_redirected_elsewhere_is_refused_once_and_nothing_follows_it():
     with _redirecting() as (resource, elsewhere):
-        with pytest.raises(azure_di.AzureDiRefused, match=r"HTTP 302"):
+        with pytest.raises(azure_di.AzureDiRefused, match=r"HTTP 302") as raised:
             azure_di._start(_url(resource, "/analyze"), b"%PDF-1.4 test", KEY, azure_di.Limits(timeout_s=10),
                             time.monotonic() + 10)
+        raised.value.__cause__.close()
     assert [method for method, _, _ in resource.seen] == ["POST"]  # a redirect is no load refusal: not repeated
     assert elsewhere.seen == []  # urllib's default opener turns the POST into a GET there, with the key
+
+
+def test_a_redirect_to_an_address_urllib_cannot_parse_is_still_the_answer_it_is():
+    """The answer came: it is a refusal naming the status, not "the request could not be built; nothing was sent"
+    (urllib would raise ValueError while reading such a `Location`, had a handler read it)."""
+    with _server(302, {"Location": "http://[x/"}) as resource:
+        with pytest.raises(azure_di.AzureDiRefused, match=r"HTTP 302") as raised:
+            azure_di._start(_url(resource, "/analyze"), b"%PDF-1.4 test", KEY, azure_di.Limits(timeout_s=10),
+                            time.monotonic() + 10)
+        raised.value.__cause__.close()
+    assert [method for method, _, _ in resource.seen] == ["POST"]
+
+
+def test_a_redirected_read_of_the_result_is_an_unknown_outcome_never_sent_again(scan):  # noqa: F811
+    """After the start was accepted, a redirect while the result is read is no refusal: Azure may bill the analysis,
+    so the call stays uncertain (reserved, not settled at 0) and the same document is not sent again by itself."""
+    fake = FakeAzure([http_error(302, {"Location": "http://elsewhere.example/result"})])
+    with patch("jav.documents.azure_di._urlopen", fake):
+        _pdf, escalated = _escalate(scan)
+    assert not escalated and len(fake.post_requests) == 1
+    assert [status for status, *_ in _invocations()] == ["uncertain"]
+    again = FakeAzure()
+    with patch("jav.documents.azure_di._urlopen", again):
+        _pdf, escalated = _escalate(scan)
+    assert not escalated and not again.requests
 
 
 def test_the_module_opens_every_request_through_the_refusing_opener():

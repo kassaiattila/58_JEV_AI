@@ -26,9 +26,7 @@ pitfalls); `docs/guides/DEVELOPMENT.md` §5;
 5. A measurement → a report under `docs/reports/`, with the location of the raw run.
 6. The plan's progress section (CLAUDE.md §2.7): what was done, the implementation choices made, what comes next.
 7. Search the earlier handoffs for each pitfall: one that came back gets its lasting form (DOCUMENTATION §5, item 6:
-   on the stage branch before its merge, a backlog item after it). At a close before the merge (an owner stop, the
-   session's end), a lasting form committed after the reviews needs every required lens again; at an owner stop,
-   write it into the plan's progress section instead, for after the answer.
+   on the stage branch before its merge, a backlog item after it, and what a close before the merge does).
 8. `python -m jav.cli preflight` is green → commit (codebase files only; which branch, before and after the merge:
    DOCUMENTATION §5, item 7).
 

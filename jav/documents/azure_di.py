@@ -157,18 +157,21 @@ def _request(url: str, key: str, body: bytes | None = None) -> urllib.request.Re
 class _RefuseRedirect(urllib.request.HTTPRedirectHandler):
     """281: a redirect is answered as the HTTP error it is, never followed. urllib copies a request's headers onto the
     redirected one, so the key would reach the host named in `Location`, even over plain http; and the answer would
-    come from a host the endpoint check never saw. Returning no new request makes urllib raise `HTTPError` (3xx)."""
+    come from a host the endpoint check never saw. Every 3xx handler declines before urllib reads `Location` (an
+    address it cannot parse would raise `ValueError` there, which reads as "nothing was sent"), so urllib raises the
+    answer's `HTTPError`."""
 
-    def redirect_request(self, req, fp, code, msg, headers, newurl):  # urllib's signature; every argument unused
+    def http_error_302(self, req, fp, code, msg, headers):  # urllib's signature; every argument unused
         return None
 
-
-_OPENER = urllib.request.build_opener(_RefuseRedirect)
+    http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
 
 
 def _urlopen(request: urllib.request.Request, timeout: float) -> Any:
-    """281: every request to the service goes through this opener, which refuses redirects (`_RefuseRedirect`)."""
-    return _OPENER.open(request, timeout=timeout)
+    """281: every request to the service goes through an opener that refuses redirects (`_RefuseRedirect`). It is
+    built for each request, so it reads the proxy settings in force at that moment, as urllib's shared opener does
+    after `install_opener(None)`: the before/after replay closes the network that way."""
+    return urllib.request.build_opener(_RefuseRedirect).open(request, timeout=timeout)
 
 
 def check_format(path: Path) -> None:
