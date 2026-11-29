@@ -325,7 +325,19 @@ def _connect_error(cause: BaseException) -> Exception:
     return error
 
 
-@pytest.mark.parametrize("failure", ["read_timeout", "read_error", "remote_protocol", "connect_lookup"])
+def _as_the_library_raises(cause: BaseException) -> Exception:
+    """The chain the library builds: httpx2's error raised from httpcore2's, which the connection pool re-raised
+    `from None`, so the socket error is a suppressed context two levels down."""
+    import httpcore2
+
+    lower = httpcore2.ConnectError("the connection failed")
+    lower.__context__ = cause
+    lower.__suppress_context__ = True
+    return _connect_error(lower)
+
+
+@pytest.mark.parametrize("failure", ["read_timeout", "read_error", "remote_protocol", "connect_lookup",
+                                     "connect_lookup_as_raised"])
 def test_offline_does_not_start_when_the_httpx2_probe_fails_otherwise_than_at_the_closed_port(tmp_path, monkeypatch,
                                                                                               failure) -> None:
     """281: the JEV and OpenAI clients' library too: only a connection refused at the closed port proves that nothing
@@ -339,7 +351,8 @@ def test_offline_does_not_start_when_the_httpx2_probe_fails_otherwise_than_at_th
     errors = {"read_timeout": lambda: wrapped(httpx2.ReadTimeout("read"), TimeoutError("timed out")),
               "read_error": lambda: wrapped(httpx2.ReadError("read"), ConnectionResetError("reset")),
               "remote_protocol": lambda: httpx2.RemoteProtocolError("broken answer"),
-              "connect_lookup": lambda: _connect_error(OSError("no such host"))}
+              "connect_lookup": lambda: _connect_error(OSError("no such host")),
+              "connect_lookup_as_raised": lambda: _as_the_library_raises(OSError("no such host"))}
 
     def failing(self, url, **kwargs):
         raise errors[failure]()
@@ -354,7 +367,8 @@ def test_offline_does_not_start_when_the_httpx2_probe_fails_otherwise_than_at_th
     # 281: the library's failure (the stage it failed at) and its innermost cause are both named
     expected = {"read_timeout": "ReadTimeout; TimeoutError: timed out", "read_error": "ReadError; ConnectionResetError: reset",
                 "remote_protocol": "RemoteProtocolError: broken answer",
-                "connect_lookup": "ConnectError; OSError: no such host"}
+                "connect_lookup": "ConnectError; OSError: no such host",
+                "connect_lookup_as_raised": "ConnectError; OSError: no such host"}
     assert f"({expected[failure]})" in str(raised.value)
 
 
