@@ -154,6 +154,23 @@ def _request(url: str, key: str, body: bytes | None = None) -> urllib.request.Re
     return urllib.request.Request(url, data=body, method="POST" if body is not None else "GET", headers=headers)
 
 
+class _RefuseRedirect(urllib.request.HTTPRedirectHandler):
+    """281: a redirect is answered as the HTTP error it is, never followed. urllib copies a request's headers onto the
+    redirected one, so the key would reach the host named in `Location`, even over plain http; and the answer would
+    come from a host the endpoint check never saw. Returning no new request makes urllib raise `HTTPError` (3xx)."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # urllib's signature; every argument unused
+        return None
+
+
+_OPENER = urllib.request.build_opener(_RefuseRedirect)
+
+
+def _urlopen(request: urllib.request.Request, timeout: float) -> Any:
+    """281: every request to the service goes through this opener, which refuses redirects (`_RefuseRedirect`)."""
+    return _OPENER.open(request, timeout=timeout)
+
+
 def check_format(path: Path) -> None:
     """279: `AzureDiRefused` for a file the service does not read (by its extension)."""
     if Path(path).suffix.lower() not in SUFFIXES:
@@ -181,7 +198,7 @@ def _start(url: str, body: bytes, key: str, limits: Limits, deadline: float) -> 
         request = _request(url, key, body)  # 281: a key a header cannot carry stops here, before anything is sent
         unbuilt = None
         try:
-            return urllib.request.urlopen(request, timeout=max(1.0, deadline - time.monotonic()))
+            return _urlopen(request, timeout=max(1.0, deadline - time.monotonic()))
         except urllib.error.HTTPError as exc:
             failure, why = exc, f"the service refused the analysis (HTTP {exc.code})"
             if exc.code not in RETRY_STATUSES or attempt >= limits.retries:
@@ -237,7 +254,7 @@ def analyze(path: Path, *, model: str, api_version: str, limits: Limits, pages: 
         time.sleep(wait)
         poll = _request(operation, key)  # 281: the one builder of a request carrying the key
         try:
-            with urllib.request.urlopen(poll, timeout=max(1.0, deadline - time.monotonic())) as resp:
+            with _urlopen(poll, timeout=max(1.0, deadline - time.monotonic())) as resp:
                 answer = _read_json(resp)
                 wait = _retry_after(resp, limits.poll_s)
         except urllib.error.HTTPError as exc:
@@ -310,7 +327,7 @@ def check(*, api_version: str, timeout_s: float = 15.0) -> CheckResult:
     except AzureDiRefused:  # 281: a key that cannot be sent is no usable configuration; nothing was built
         return _check_failed("not_configured", host, _UNSENDABLE_KEY)
     try:
-        resp = urllib.request.urlopen(request, timeout=timeout_s)
+        resp = _urlopen(request, timeout=timeout_s)
     except urllib.error.HTTPError as exc:
         reason = "refused_key" if exc.code in (401, 403) else "not_found" if exc.code == 404 else f"http_{exc.code}"
         return _check_failed(reason, host, _cause(exc))

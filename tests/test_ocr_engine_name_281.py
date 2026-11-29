@@ -178,7 +178,7 @@ def _azure_invocations() -> list[str]:
 def test_with_no_local_engine_the_real_ocr_pdf_hands_the_scan_to_azure(scan, monkeypatch):
     monkeypatch.setattr(ocr, "native_exe", lambda: None)
     fake = FakeAzure()
-    with patch("urllib.request.urlopen", fake):
+    with patch("jav.documents.azure_di._urlopen", fake):
         outcome = _escalate(scan)
     assert isinstance(outcome, tuple), outcome
     pdf, escalated = outcome
@@ -189,7 +189,7 @@ def test_with_no_local_engine_the_real_ocr_pdf_hands_the_scan_to_azure(scan, mon
 def test_with_no_local_engine_and_no_azure_budget_the_missing_engine_stands(scan, monkeypatch):
     monkeypatch.setattr(ocr, "native_exe", lambda: None)
     fake = FakeAzure()
-    with patch("urllib.request.urlopen", fake):
+    with patch("jav.documents.azure_di._urlopen", fake):
         outcome = _escalate(scan, budget=None)
         found = pdf_input.recognise(str(scan), None, "doc-o1", None)
     assert isinstance(outcome, ocr.NoOcrEngine)
@@ -204,7 +204,7 @@ def test_an_unknown_engine_name_never_reaches_azure(scan, monkeypatch, source, n
     monkeypatch.setattr(ocr, "native_exe", lambda: native)
     _name_from(source, name, monkeypatch)
     fake = FakeAzure()
-    with patch("urllib.request.urlopen", fake):
+    with patch("jav.documents.azure_di._urlopen", fake):
         outcome = _escalate(scan)
         # the flow's own step, in a run with an Azure budget too: outside a run Azure is refused anyway
         calls.set_budget("run-o1-flow", "azure_di", Decimal("0.02"))

@@ -72,7 +72,7 @@ def test_tests_never_see_the_azure_keys():
 
 def test_direct_call_reads_a_document_from_any_folder(weak_scan, keys):
     fake = FakeAzure()
-    with patch("urllib.request.urlopen", fake):
+    with patch("jav.documents.azure_di._urlopen", fake):
         pdf, escalated = _escalate(weak_scan)
     assert escalated and pdf.ocr["engine"] == "azure_di" and pdf.ocr["api_version"] == "2024-11-30"
     assert [w["text"] for w in pdf.words[0]] == ["Payable", "1000"] and "Payable 1000" in pdf.lines
@@ -87,7 +87,7 @@ def test_direct_call_reads_a_document_from_any_folder(weak_scan, keys):
 
 def test_the_key_is_never_sent_to_another_host(weak_scan, keys):
     fake = FakeAzure(operation="https://attacker.example.com/analyzeResults/abc")
-    with patch("urllib.request.urlopen", fake):
+    with patch("jav.documents.azure_di._urlopen", fake):
         pdf, escalated = _escalate(weak_scan)
     assert not escalated and [r.get_method() for r in fake.requests] == ["POST"]
     # the analysis was accepted (it is paid) but its answer is not read: the outcome is unknown, never repeated by itself
@@ -97,7 +97,7 @@ def test_the_key_is_never_sent_to_another_host(weak_scan, keys):
 
 def test_an_error_response_is_a_definite_failure_with_a_todo(weak_scan, keys):
     refused = urllib.error.HTTPError(ENDPOINT, 401, "Unauthorized", {}, io.BytesIO(b'{"error": {"code": "401"}}'))
-    with patch("urllib.request.urlopen", FakeAzure(post=refused)):
+    with patch("jav.documents.azure_di._urlopen", FakeAzure(post=refused)):
         pdf, escalated = _escalate(weak_scan)
     assert not escalated and _invocations()[0][0] == "failed"
     with store.connect() as c:  # 279: a refused start analysed nothing, so the call log settles it at 0
@@ -108,7 +108,7 @@ def test_an_error_response_is_a_definite_failure_with_a_todo(weak_scan, keys):
 def test_an_unavailable_escalation_logs_its_cause(weak_scan, keys, caplog):
     """281: the escalation's to-do names no cause, so the cause goes to the log (it was silent before)."""
     refused = urllib.error.HTTPError(ENDPOINT, 401, "Unauthorized", {}, io.BytesIO(b'{"error": {"code": "401"}}'))
-    with patch("urllib.request.urlopen", FakeAzure(post=refused)), caplog.at_level("WARNING", logger="jav.documents.ocr"):
+    with patch("jav.documents.azure_di._urlopen", FakeAzure(post=refused)), caplog.at_level("WARNING", logger="jav.documents.ocr"):
         pdf, escalated = _escalate(weak_scan)
     assert not escalated and pdf.ocr["escalation_blocked"] == "unavailable"
     lines = [r.getMessage() for r in caplog.records if r.name == "jav.documents.ocr"]
@@ -116,18 +116,18 @@ def test_an_unavailable_escalation_logs_its_cause(weak_scan, keys, caplog):
 
 
 def test_a_failed_analysis_is_a_definite_failure(weak_scan, keys):
-    with patch("urllib.request.urlopen", FakeAzure([{"status": "failed", "error": {"code": "InvalidContent"}}])):
+    with patch("jav.documents.azure_di._urlopen", FakeAzure([{"status": "failed", "error": {"code": "InvalidContent"}}])):
         pdf, escalated = _escalate(weak_scan)
     assert not escalated and _invocations()[0][0] == "failed"
     assert pdf.ocr["escalation_blocked"] == "unavailable"
 
 
 def test_a_lost_answer_after_acceptance_is_uncertain_and_not_repeated(weak_scan, keys):
-    with patch("urllib.request.urlopen", FakeAzure([urllib.error.URLError("connection reset")])):
+    with patch("jav.documents.azure_di._urlopen", FakeAzure([urllib.error.URLError("connection reset")])):
         pdf, escalated = _escalate(weak_scan)
     assert not escalated and _invocations()[0][0] == "uncertain"
     fake = FakeAzure()
-    with patch("urllib.request.urlopen", fake):  # the same document again: the earlier outcome is unknown
+    with patch("jav.documents.azure_di._urlopen", fake):  # the same document again: the earlier outcome is unknown
         pdf, escalated = _escalate(weak_scan)
     assert not escalated and not fake.requests
     assert ocr.escalation_review_reasons(pdf.ocr) == ["ocr:escalation_blocked:uncertain_attempt"]
@@ -135,7 +135,7 @@ def test_a_lost_answer_after_acceptance_is_uncertain_and_not_repeated(weak_scan,
 
 def test_an_analysis_that_never_finishes_is_uncertain(weak_scan, keys, monkeypatch):
     monkeypatch.setattr(ocr, "_CFG", {**ocr._CFG, "azure_di": {**ocr._CFG["azure_di"], "timeout_s": 0}})
-    with patch("urllib.request.urlopen", FakeAzure([{"status": "running"}] * 3)):
+    with patch("jav.documents.azure_di._urlopen", FakeAzure([{"status": "running"}] * 3)):
         pdf, escalated = _escalate(weak_scan)
     assert not escalated and _invocations()[0][0] == "uncertain"
 
@@ -143,7 +143,7 @@ def test_an_analysis_that_never_finishes_is_uncertain(weak_scan, keys, monkeypat
 def test_without_keys_nothing_is_called_and_the_document_gets_a_todo(weak_scan):
     # 279: no legacy sidecar route is left; without this installation's endpoint and key Azure is not set up here
     fake = FakeAzure()
-    with patch("urllib.request.urlopen", fake):
+    with patch("jav.documents.azure_di._urlopen", fake):
         pdf, escalated = _escalate(weak_scan)
     assert not escalated and not fake.requests and _invocations() == []  # not a "failed paid call"
     assert ocr.escalation_review_reasons(pdf.ocr) == ["ocr:escalation_blocked:not_configured"]
@@ -151,7 +151,7 @@ def test_without_keys_nothing_is_called_and_the_document_gets_a_todo(weak_scan):
 
 def test_switch_off_still_needs_no_todo(weak_scan, keys):
     fake = FakeAzure()
-    with calls.use_run(budget_scope="run-off"), patch("urllib.request.urlopen", fake):
+    with calls.use_run(budget_scope="run-off"), patch("jav.documents.azure_di._urlopen", fake):
         pdf, escalated = ocr.ocr_with_escalation(weak_scan, use_cache=False)
     assert not escalated and not fake.requests
     assert pdf.ocr["escalation_blocked"] == "off" and ocr.escalation_review_reasons(pdf.ocr) == []
@@ -171,6 +171,6 @@ def test_an_endpoint_without_https_is_refused(monkeypatch, tmp_path):
     doc = tmp_path / "a.pdf"
     doc.write_bytes(b"%PDF-1.4")
     fake = FakeAzure()
-    with patch("urllib.request.urlopen", fake), pytest.raises(azure_di.AzureDiError):
+    with patch("jav.documents.azure_di._urlopen", fake), pytest.raises(azure_di.AzureDiError):
         azure_di.analyze_read(doc, model="prebuilt-read", api_version="2024-11-30", timeout_s=5, poll_s=0)
     assert not fake.requests

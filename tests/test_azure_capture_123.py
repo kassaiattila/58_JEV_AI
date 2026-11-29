@@ -32,7 +32,7 @@ def test_evidence_words_name_the_digest_of_the_original_recognition():
 
 def test_escalation_keeps_the_original_recognition_without_changing_the_call(weak_scan, keys):  # noqa: F811
     fake = FakeAzure()
-    with patch("urllib.request.urlopen", fake):
+    with patch("jav.documents.azure_di._urlopen", fake):
         pdf, escalated = _escalate(weak_scan)
     assert escalated and "Payable 1000" in pdf.lines
     sha = pdf.ocr["recognition_sha256"]
