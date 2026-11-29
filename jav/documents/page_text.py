@@ -81,8 +81,9 @@ def _columns(lines: list[LineLayout], width: float | None) -> str:
 
 
 def read_pages(path: str | Path, skip_markers: Iterable[str] = ()) -> DocumentPages:
-    """A PDF's text by page: its text layer, else local text recognition (cached; never the paid escalation); a page
-    set in two columns column by column (231 U-A2)."""
+    """A PDF's text by page: its text layer, else local text recognition (cached; never the paid escalation); 282: a
+    text layer's scanned pages recognised locally, every page of them; a page set in two columns column by column (231
+    U-A2). `ocr_pages` names every page whose text came from text recognition."""
     doc = pdf.read_document(path, every_page=True)
     by_page: dict[int, list[LineLayout]] = {n: [] for n in range(1, doc.page_count + 1)}
     for line in doc.layout:
@@ -90,5 +91,6 @@ def read_pages(path: str | Path, skip_markers: Iterable[str] = ()) -> DocumentPa
     sizes = doc.page_sizes
     texts = {n: _columns(lines, sizes[n - 1][0] if n - 1 < len(sizes) else None) for n, lines in by_page.items()}
     kept, skipped = _kept(texts, skip_markers)
-    ocr = frozenset(kept) if doc.text_source == "ocr" else frozenset()
+    # 282: a text document's recognised scans are recognised pages too, so their numbers ask a person (rule checks)
+    ocr = frozenset(kept) if doc.text_source == "ocr" else frozenset(set(doc.recognised_pages) & set(kept))
     return DocumentPages(kept, doc.page_count, doc.text_source, ocr, skipped, hashlib.sha256(Path(path).read_bytes()).hexdigest())

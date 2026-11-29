@@ -137,10 +137,10 @@ def _pdf_text(pages_without_text: list[int], page_count: int = 3, has_text: bool
 
 @pytest.fixture()
 def isolated(tmp_path: Path):
-    with store.use_store(tmp_path / "p.sqlite"):
+    # 282: the stubbed reading's scanned pages stay unread here, as before page-by-page recognition (whose own tests are
+    # in tests/test_scanned_pages_282.py), on every machine alike
+    with store.use_store(tmp_path / "p.sqlite"), patch("jav.documents.ocr.read_scanned_pages", lambda pdf, path, **kw: pdf):
         source = tmp_path / "synthetic.pdf"
-        # 282: a file the renderer cannot open, so the scanned pages of the stubbed reading stay unread (the recognition
-        # of such pages has its own tests in tests/test_scanned_pages_282.py)
         source.write_bytes(b"%PDF-1.4 synthetic")
         yield source
 

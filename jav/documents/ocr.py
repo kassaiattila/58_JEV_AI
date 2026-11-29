@@ -516,12 +516,13 @@ class ListedPages(NamedTuple):
     over_cap: list[int]
 
 
-def render_some_pages(path: str | Path, out_dir: Path, pages: list[int]) -> ListedPages:
-    """282: the images of some pages (1-based numbers, each once, in the order asked, at most the configured
-    `max_pages`) at the recognition's resolution (`DPI`), rendered in the isolated PDF reader. A page over the pixel
-    limit refuses only itself. A page the document does not have: `PagesOutsideDocument`, with nothing rendered; over
-    the reader's limits `PdfRenderLimit`."""
-    result = _render(path, out_dir, dpi=DPI, max_pages=int(_CFG["max_pages"]),
+def render_some_pages(path: str | Path, out_dir: Path, pages: list[int], *, max_pages: int | None = None
+                      ) -> ListedPages:
+    """282: the images of some pages (1-based numbers, each once, in the order asked, at most `max_pages`, by default
+    the configured one) at the recognition's resolution (`DPI`), rendered in the isolated PDF reader. A page over the
+    pixel limit refuses only itself. A page the document does not have: `PagesOutsideDocument`, with nothing
+    rendered; over the reader's limits `PdfRenderLimit`."""
+    result = _render(path, out_dir, dpi=DPI, max_pages=max_pages or int(_CFG["max_pages"]),
                      max_mp=pdfmod.input_limits().max_page_megapixels, pages=pages)
     if "outside" in result:
         raise PagesOutsideDocument(f"pages {result['outside']} are outside the document's {result['page_count']} pages")
@@ -736,14 +737,14 @@ class RecognisedPages(NamedTuple):
     cached: bool
 
 
-def ocr_pages(path: str | Path, pages: list[int], *, page_count: int, use_cache: bool = True, psm: int | None = None
-              ) -> RecognisedPages:
+def ocr_pages(path: str | Path, pages: list[int], *, page_count: int, use_cache: bool = True, psm: int | None = None,
+              max_pages: int | None = None) -> RecognisedPages:
     """282: the local recognition of some pages of a PDF (the scanned pages behind a text document), by their own page
     numbers. Free and local: the paid engine is never asked here (no local engine: `NoOcrEngine`).
 
     Each page once; no page: `NoPageListed`; a page the document's `page_count` does not have: `PagesOutsideDocument`
-    (checked before anything else). At most the configured `max_pages` (the lowest numbers) are recognised, the rest
-    are `over_cap`; a page over the pixel limit is `too_large`; both are logged, and when no page could be rendered the
+    (checked before anything else). At most `max_pages` (by default the configured one; the lowest numbers) are
+    recognised, the rest are `over_cap`; a page over the pixel limit is `too_large`; both are logged, and when no page could be rendered the
     result is `PageTooLarge`, as for a whole document. The cache entry is the document's key with the recognised page
     list, written only for a whole result: a refused page depends on the input limits, which are not part of the key."""
     path = Path(path)
@@ -752,7 +753,7 @@ def ocr_pages(path: str | Path, pages: list[int], *, page_count: int, use_cache:
         raise NoPageListed("no page to recognise")
     if outside := [p for p in wanted if not 1 <= p <= page_count]:
         raise PagesOutsideDocument(f"pages {outside} are outside the document's {page_count} pages")
-    cap = int(_CFG["max_pages"])
+    cap = max_pages or int(_CFG["max_pages"])
     taken, over_cap = wanted[:cap], wanted[cap:]
     if over_cap:
         log.warning("%s: pages %s are past the %d pages recognised (configs/ocr.json max_pages)", path.name, over_cap, cap)
@@ -766,7 +767,7 @@ def ocr_pages(path: str | Path, pages: list[int], *, page_count: int, use_cache:
     t0 = observability.start()
     with tempfile.TemporaryDirectory(prefix="jav_ocr_") as tmp:
         tmp_dir = Path(tmp)
-        rendered = render_some_pages(path, tmp_dir, taken)
+        rendered = render_some_pages(path, tmp_dir, taken, max_pages=cap)
         if rendered.too_large:
             log.warning("%s: pages %s are over the pixel limit and not recognised", path.name, rendered.too_large)
         if not rendered.images:
@@ -784,9 +785,10 @@ def ocr_pages(path: str | Path, pages: list[int], *, page_count: int, use_cache:
     return result
 
 
-def read_scanned_pages(pdf: PdfText, path: str | Path, *, use_cache: bool = True) -> PdfText:
-    """282: the scanned pages behind a text document (`pdf.pages_without_text`, some pages but not all) recognised
-    locally (`ocr_pages`) and taken into the document by their own page numbers. Those pages' words are the
+def read_scanned_pages(pdf: PdfText, path: str | Path, *, use_cache: bool = True, max_pages: int | None = None
+                       ) -> PdfText:
+    """282: the scanned pages behind a text document (`pdf.pages_without_text`) recognised locally (`ocr_pages`, at
+    most `max_pages`, by default the configured page cap) and taken into the document by their own page numbers. Those pages' words are the
     recognition's (`recognised_pages`; `page_recognition` holds its signals); the lines are laid out again, each
     recognised page with the recognition's line tolerance, so the text pages' lines stay as they were; the text source
     stays the text layer. `pages_without_text` keeps only the pages still unread: not recognised (over the pixel limit,
@@ -794,20 +796,22 @@ def read_scanned_pages(pdf: PdfText, path: str | Path, *, use_cache: bool = True
 
     Every page may be a scan when the text layer is only stamps over them (an electronic signature's lines on each
     page): those pages are recognised too. Any other document comes back as it is: without a text layer (the whole
-    document goes to `ocr_pdf`) or without a scanned page. When the local recognition cannot run (`OcrUnavailableError`) or the
-    renderer cannot open a file whose text layer was read (`isolated_pdf.PdfReaderError`), the document comes back as
-    it is and the reason is logged: its scanned pages stay unread, and their to-do stays, as before 282."""
+    document goes to `ocr_pdf`) or without a scanned page. When the local recognition cannot run - no engine or a
+    failed one (`OcrUnavailableError`), a renderer that cannot open a file whose text layer was read
+    (`isolated_pdf.PdfReaderError`) or counts fewer pages (`PagesOutsideDocument`), or the local machine's files and
+    commands (`OSError`, `subprocess.SubprocessError`) - the document comes back as it was read, its scanned pages
+    unread with their to-do as before 282, and `page_recognition_failed` names the cause (logged too)."""
     from jav.documents.isolated_pdf import PdfReaderError
 
     scans = list(pdf.pages_without_text)
     if not pdf.has_text_layer or not scans:
         return pdf
     try:
-        got = ocr_pages(path, scans, page_count=pdf.page_count, use_cache=use_cache)
-    except (OcrUnavailableError, PdfReaderError) as exc:
+        got = ocr_pages(path, scans, page_count=pdf.page_count, use_cache=use_cache, max_pages=max_pages)
+    except (OcrUnavailableError, PdfReaderError, PagesOutsideDocument, OSError, subprocess.SubprocessError) as exc:
         log.warning("the scanned pages %s of %s were not recognised: %s: %s", scans, Path(path).name,
                     type(exc).__name__, exc)
-        return pdf
+        return replace(pdf, page_recognition_failed=type(exc).__name__)
     words = [[dict(w) for w in page] for page in pdf.words]  # copies: the layout numbers the lines of its own words
     words += [[] for _ in range(pdf.page_count - len(words))]
     for number, page_words in got.pages.items():

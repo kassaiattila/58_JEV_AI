@@ -111,6 +111,7 @@ class PdfText:
     # and that recognition's signals (those of `ocr_pdf`, with its engine, version and settings' hash)
     recognised_pages: list[int] = field(default_factory=list)
     page_recognition: dict[str, Any] | None = None
+    page_recognition_failed: str | None = None  # 282: why the scanned pages could not be recognised (an error's name)
 
 
 # PDFs with LaTeX/T1 fonts give the accent as a separate glyph in the text layer ("Bal´azs", "Vev˝o", "U¨gyvitel").
@@ -300,8 +301,8 @@ def read_document(path: str | Path, *, ocr: bool = True, every_page: bool = Fals
         return pdf
     from jav.documents.ocr import OcrUnavailableError, ocr_pdf, read_scanned_pages
 
-    if pdf.has_text_layer:  # 282: its scanned pages recognised, as the flows read them
-        return read_scanned_pages(pdf, path)
+    if pdf.has_text_layer:  # 282: its scanned pages recognised, as the flows read them; every page when asked
+        return read_scanned_pages(pdf, path, max_pages=pdf.page_count if every_page else None)
 
     try:
         return ocr_pdf(path, page_count=pdf.page_count, **({"max_pages": pdf.page_count} if every_page else {}))

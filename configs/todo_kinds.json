@@ -1,9 +1,14 @@
 {
   "meta": {
     "name": "todo_kinds",
-    "version": "1.2.1",
+    "version": "1.2.2",
     "description": "The kinds of to-do (review reason) a processing step can raise (jav/core/todo_kinds.py). A to-do's kind is the first two parts of its reason (`<prefix>:<name>`, as the interface's label reads it); `<prefix>:*` stands for a family whose second part varies (each validator check, each JEV error), `*:<name>` for one whose first part is a field. shape: the whole reason; owners: the modules that raise it (none: only earlier runs have it); example: one reason of the kind, for the label test (ui/src/todoKinds177.test.ts). The owner's decision of 2026-10-19: only the tests and the before/after replay watch that a step raises registered kinds; the store accepts any reason, as before.",
     "changelog": [
+      {
+        "version": "1.2.2",
+        "date": "2026-11-29",
+        "note": "The scanned pages of a text document are recognised locally: pdf:pages_without_text names the pages still unread (not recognised, or recognised without usable text), and ocr:unavailable also says why such pages could not be recognised (its owners include jav/documents/pdf_input.py)."
+      },
       {
         "version": "1.2.1",
         "date": "2026-11-29",
@@ -114,8 +119,8 @@
     {"code": "ocr:low_confidence", "shape": "ocr:low_confidence:<p>", "owners": ["jav/ai/policy.py"], "what": "weak text recognition", "example": "ocr:low_confidence:0.61"},
     {"code": "ocr:low_conf_words", "shape": "ocr:low_conf_words:<share>", "owners": ["jav/ai/policy.py"], "what": "many uncertain words in the recognition", "example": "ocr:low_conf_words:0.34"},
     {"code": "ocr:escalation_blocked", "shape": "ocr:escalation_blocked:<why>", "owners": ["jav/documents/ocr.py"], "what": "the Azure recognition of a weak scan did not run", "example": "ocr:escalation_blocked:not_configured"},
-    {"code": "ocr:unavailable", "shape": "ocr:unavailable:<error>", "owners": ["jav/flows/flow.py", "jav/flows/flow_detect.py"], "what": "the text recognition could not run", "example": "ocr:unavailable:TesseractNotFoundError"},
-    {"code": "pdf:pages_without_text", "shape": "pdf:pages_without_text:<pages>/<total>", "owners": ["jav/documents/pdf_input.py", "jav/flows/flow.py", "jav/flows/flow_detect.py"], "what": "pages without a text layer of their own were neither read nor recognised", "example": "pdf:pages_without_text:2/3"},
+    {"code": "ocr:unavailable", "shape": "ocr:unavailable:<error>", "owners": ["jav/flows/flow.py", "jav/flows/flow_detect.py", "jav/documents/pdf_input.py"], "what": "the text recognition could not run (of a scan, or of the scanned pages of a text document)", "example": "ocr:unavailable:TesseractNotFoundError"},
+    {"code": "pdf:pages_without_text", "shape": "pdf:pages_without_text:<pages>/<total>", "owners": ["jav/documents/pdf_input.py", "jav/flows/flow.py", "jav/flows/flow_detect.py"], "what": "pages without a text layer of their own were not read: not recognised, or recognised without usable text", "example": "pdf:pages_without_text:2/3"},
     {"code": "attachment:unreadable", "shape": "attachment:unreadable:<file>", "owners": ["jav/domains/email/flow_email.py"], "what": "a PDF attachment of the email cannot be read", "example": "attachment:unreadable:szamla.pdf"},
     {"code": "attachment:suspicious_email", "shape": "attachment:suspicious_email", "owners": ["jav/domains/email/mailbox.py"], "what": "an attachment of an email routed as suspicious", "example": "attachment:suspicious_email"},
     {"code": "signal:prompt_injection", "shape": "signal:prompt_injection:<p>", "owners": ["jav/ai/policy.py"], "what": "the email's text seems to carry an instruction to the system", "example": "signal:prompt_injection:0.93"},

@@ -326,7 +326,8 @@ def _save(state: DetectState, c: Any) -> None:
     # closing detect does not close it. 167 (AI-3): so are the pages without a text layer of their own. 222 (the owner's
     # decision): and an escalation the run's budget blocked (075), which only the extraction kept before
     coverage = [x for x in state.review_reasons
-                if x.startswith(("ocr:partial_pages:", "pdf:pages_without_text:", "ocr:escalation_blocked:"))]
+                if x.startswith(("ocr:partial_pages:", "pdf:pages_without_text:", "ocr:escalation_blocked:",
+                                 "ocr:unavailable:"))]  # 282: why a text document's scanned pages stayed unread
     # 047: the detailed type has its own producer (closed independently of the coarse type's reasons); 265 (code review
     # AI-12): closed too when a rerun has no detail at all (an unknown type), not only when it found one
     if state.detail_reasons:

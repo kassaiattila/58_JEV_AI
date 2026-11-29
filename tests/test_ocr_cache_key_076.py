@@ -26,6 +26,7 @@ def _conf():
         lambda c: c["escalation"].update(enabled=False),
         lambda c: c["azure_di"].update(retries=9, retry_max_wait_s=1, max_file_mb=4, check_timeout_s=1, poll_interval_s=5),
         lambda c: c.update(cache_dir="elsewhere/ocr"),
+        lambda c: c["scanned_pages"].update(min_image_share=0.5),  # 282: which pages are scans, not what they read
     ],
 )
 def test_settings_that_do_not_change_the_text_leave_the_key_alone(change):
