@@ -32,6 +32,18 @@ Since 2026-09-30 (the owner's decision) **everything that reaches GitHub is writ
 
    Release history goes into the changelog, in general terms. The link test (`tests/test_doc_links.py`) and the public-text test (`tests/test_public_docs_076.py`) enforce this; `CLAUDE.md` is outside the public-text test because it has to name the internal documents it tells the model to read. The single list of internal paths is `jav/core/doc_scope.py`; `.gitignore` matches it (`tests/test_doc_scope_070.py`), and the daily backup reads it too.
 
+8. **Writing for the development models** (a project skill `.claude/skills/<name>/SKILL.md`, an agent definition
+   `.claude/agents/<name>.md`, `AGENTS.md` and `CLAUDE.md`; after mattpocock/skills' writing-for-agents, MIT):
+   - a skill's description names one trigger for each case the skill covers, so the model loads it at the right
+     moment;
+   - a pointer says what the material is and when to open it;
+   - a rule stays in its one place (rule 1); a skill names its steps and points there (the Project skill row below);
+   - a prohibition stands only for a hard limit, together with the goal it serves;
+   - a change is tried out, not argued. A fresh model gets the changed text and a few questions to answer from it,
+     but not the expected answers, which are kept in a file it is not given; its answers are then compared with
+     them. A question set is evidence only for the rules it asks about. The questions and answers are working material and
+     stay out of git.
+
 ## 2. Document types
 
 | Document | Group | Location | Purpose | Does NOT contain | Updated when |
@@ -88,4 +100,10 @@ In a report this is followed by an evidence line (raw run, receipt, commit) and 
 3. Did the owner decide something? → decisions log, handoff; persistent memory only on the owner's explicit request (`CLAUDE.md` §2.6).
 4. A new technical term? → glossary.
 5. A measurement? → a report under `docs/reports/`, with the location of the raw run.
-6. `python -m jav.cli preflight` is green → commit (codebase files only) → handoff with the commit hash (the handoff stays local and is not committed).
+6. A pitfall that came back? Search the earlier handoffs for each pitfall first (after
+   EveryInc/compound-engineering-plugin's ce-compound, MIT). One that recurs gets its cheapest lasting form instead of
+   another line in the handoff: a guard, a test, a check, or a rule line in `CLAUDE.md` §7 or
+   [PITFALLS](PITFALLS.md). It is written on the current stage branch before its merge; after the merge it becomes a
+   backlog item with its id, for the next stage branch, and never goes straight onto `main`. The handoff names only
+   that rule or id; a pitfall seen once stays one line.
+7. `python -m jav.cli preflight` is green → commit (codebase files only, on a stage branch, never straight onto `main`) → handoff with the commit hash (the handoff stays local and is not committed).
