@@ -6,8 +6,10 @@
 # Claude Code does not treat as a refusal, and the role guard would have stopped refusing anything, silently.
 #
 # The interpreter is looked up in this checkout's `.venv`, then in the main checkout's (a linked worktree has none of
-# its own: the main checkout is read from the `.git` file, without running git). When none is found, or the one found
-# cannot start (an exit code above 2: the input is then still unread):
+# its own: the main checkout is read from the `.git` file, without running git). In --guard mode the guard's codes are
+# 0 (allowed), 2 (refused) and 3 (a warning, passed on as 1); any other code means the guard did not decide: Python's
+# own exit 1 for an error before it could (a syntax error in an edit, say), or an interpreter that cannot start. Then,
+# and when no interpreter is found (the input is then, as a rule, still unread):
 #   --guard   the role guard: exit 2 (a refusal) for a call made by a helper agent (the input names an
 #             `agent_type`) and for the lead's start of a jav-implementer, so a missing interpreter never lets a
 #             helper through or an implementer start unchecked; exit 1 (a warning) for the lead's other calls, so the
@@ -47,13 +49,16 @@ for py in "$root/.venv/Scripts/python.exe" "$root/.venv/bin/python" "$main/.venv
     fi
     "$py" -X utf8 -S "$dir/$script" "$@"
     code=$?
-    [ "$code" -le 2 ] && exit "$code"
-    found=$py
+    case "$code" in
+      0|2) exit "$code" ;;
+      3) exit 1 ;;  # the guard's own warning: the lead's call goes on, visibly
+    esac
+    found=$py  # Python's own exit 1 (the guard failed before it decided) or an interpreter that cannot start
     break
   fi
 done
 if [ -n "$found" ]; then
-  echo "[hooks] the interpreter $found ended with exit $code: the hook $script did not run" >&2
+  echo "[hooks] the interpreter $found ended with exit $code: the hook $script did not decide" >&2
 else
   echo "[hooks] no project Python in $root/.venv or $main/.venv: the hook $script did not run" >&2
 fi

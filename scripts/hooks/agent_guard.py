@@ -15,15 +15,19 @@ Subcommands (the hooks are registered in `.claude/settings.json`, through `scrip
   `jav-implementer`: writes only inside its own worktree and its slice's `touches`, after its first command bound it
   to the slice; Bash only on the implementer's list; what the guard lets through it also approves, so a background
   implementer never waits on a permission prompt. Any other helper: no Edit, Write or NotebookEdit inside the
-  repository or its worktrees. A refusal exits with code 2 and is logged to `runs/parallel/guard.log` of the main
-  checkout (best effort: a log that cannot be written does not undo a refusal). An input that is not a JSON object is
-  refused for a helper agent and warned about for the lead.
+  repository or its worktrees, and no start of a `jav-implementer` (only the lead starts one). A refusal exits with
+  code 2 and is logged to `runs/parallel/guard.log` of the main checkout (best effort: a log that cannot be written
+  does not undo a refusal). An input that is not a JSON object, and a failure of the guard, are refused for a helper
+  agent and for the lead's start of a `jav-implementer`, and warned about for the lead's other calls. A warning ends
+  the process with code 3 (`WARNING_EXIT`), which `run_hook.sh` turns into 1, so the launcher tells it from Python's
+  own exit 1 (a guard that failed before it could decide, a syntax error say), which it refuses for a helper.
 - The implementer's final report (SubagentHandback, and `implementer-stop` on SubagentStop for a plain final message)
   must follow plan R's contract C3 and match its worktree: the real head, nothing uncommitted, no change outside the
   slice's `touches`, no key file, the canary write refused. Otherwise the report is refused with a numbered list,
   `implementer.report_refusals` times; then it goes, and the slice is `returned`.
 - The parallel mode (the lead's commands): `plan-check <stage branch>`, `on --stage-branch <branch> [--max N]`, `off`,
-  `status`, `issue <slice>`, `cleanup <slice>`; the implementer's `claim <slice>` (its first command; the hook binds it,
+  `status`, `issue <slice> [--abandon]` (`--abandon` takes back a running slice whose implementer the lead has seen
+  end), `cleanup <slice>`; the implementer's `claim <slice>` (its first command; the hook binds it,
   the command prints the slice) and `status`. Slice manifests: `runs/parallel/<stage branch>/slices/<slice>.json` of
   the main checkout (contract C2); the state: `.claude/parallel/state.json` of the lead's checkout (contract C9). The
   owner's condition (DECISIONS 281): no key file in an implementer's worktree and no API key in the environment
@@ -656,6 +660,7 @@ _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")  # a slice or a stage branch: 
 _TASK_SLICE = re.compile(r"(?im)^\W*slice\b\W*([A-Za-z0-9][A-Za-z0-9_.-]*)\s*$")  # the task line `- slice: <id>`
 _WILDCARD = re.compile(r"[*?\[]")
 _PARALLEL_ON = re.compile(r"agent_guard\.py['\"]?\s+on\b")
+WARNING_EXIT = 3  # a warning of the pre-tool-use hook, as the process ends (`process_exit`)
 UNCHECKED_ENDS = ("report-not-checked", "stop-not-checked", "implementer-stop-after-unchecked-report")
 REPORT_HEADING = "## Implementer report"
 REPORT_FIELDS = ("Slice", "Branch", "Head SHA", "Files changed", "Tests run", "Preflight (skip pytest)", "Reuse",
@@ -1091,13 +1096,13 @@ def cmd_issue(args: list[str]) -> int:
         left = {k: manifest.get(k) for k in ("agent_id", "worktree", "branch")} if named else None
         if left:  # its worktree and branch stay for the lead: named in the manifest, not tracked any more
             manifest.setdefault("abandoned", []).append(left)
-            if abandon:
-                log_guard({"agent_type": None}, "slice-abandoned", f"the lead took back slice {slice_id} from "
-                          f"implementer {left['agent_id']}", slice_id)
         for key in ("agent_id", "worktree", "branch", "head", "bound_at", "reported_at", "returned_reason"):
             manifest.pop(key, None)
         manifest.update(status="issued", base=base, issued_at=_now().isoformat(timespec="seconds"))
         save_manifest(stage, manifest)
+        if left and abandon and status == "running":  # logged once the manifest says so
+            log_guard({"agent_type": None}, "slice-abandoned", f"the lead took back slice {slice_id} from "
+                      f"implementer {left['agent_id']}", slice_id)
     print(f"slice {slice_id} issued from {stage} at {base[:12]}. The task lines of its jav-implementer (the "
           "jav-parallel-work skill):")
     print(f"- slice: {slice_id}")
@@ -1939,10 +1944,16 @@ def main(argv: list[str] | None = None) -> int:
             print(f"[agent-guard] {command}: {exc}", file=sys.stderr)
             return 1
     print("usage: agent_guard.py pre-tool-use | reviewer-stop | implementer-stop | log-event | doctor [--canary | "
-          "--check] | plan-check <stage> | on --stage-branch <branch> [--max N] | off | status | issue <slice> | "
+          "--check] | plan-check <stage> | on --stage-branch <branch> [--max N] | off | status | issue <slice> [--abandon] | "
           "cleanup <slice> | claim <slice>", file=sys.stderr)
     return 2
 
 
+def process_exit(command: str, code: int) -> int:
+    """The process's exit code: a warning of the pre-tool-use hook (1) leaves as `WARNING_EXIT`, so the launcher
+    (run_hook.sh) tells it from Python's own exit 1 for an uncaught error, which it refuses for a helper."""
+    return WARNING_EXIT if command == "pre-tool-use" and code == 1 else code
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(process_exit(sys.argv[1] if len(sys.argv) > 1 else "", main()))

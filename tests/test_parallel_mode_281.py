@@ -1242,6 +1242,26 @@ def test_a_returned_slice_issued_again_names_what_it_leaves_and_keeps_both_repor
     assert len(earlier) == 1 and earlier[0].read_text(encoding="utf-8") == message
 
 
+@pytest.mark.parametrize("status", ["issued", "reported", "reviewed", "merged"])
+def test_abandon_takes_back_only_a_running_slice(mode_on, monkeypatch, capsys, repo, status) -> None:
+    guard = mode_on
+    _bound(guard, monkeypatch, capsys, repo)
+    _patch_manifest(repo, "S1", status=status, head="a" * 40)
+    before = _read(repo, "S1")
+    code, out = _cli(guard, capsys, "issue", "S1", "--abandon")
+    assert code == 1 and f"slice S1 is {status}" in out
+    assert _read(repo, "S1") == before and _log(guard)[-1]["decision"] != "slice-abandoned"
+
+
+def test_abandon_on_a_returned_slice_logs_no_take_back(mode_on, monkeypatch, capsys, repo) -> None:
+    guard = mode_on
+    _bound(guard, monkeypatch, capsys, repo)
+    _patch_manifest(repo, "S1", status="returned")
+    assert _cli(guard, capsys, "issue", "S1", "--abandon")[0] == 0
+    assert _read(repo, "S1")["abandoned"][0]["agent_id"] == "i1"  # named, as for any returned slice
+    assert "slice-abandoned" not in [e["decision"] for e in _log(guard)]
+
+
 def test_off_goes_through_with_a_manifest_it_cannot_read(mode_on, capsys, repo) -> None:
     guard = mode_on
     _manifest(repo, "S1", ["jav/a.py", "tests/test_a_281.py"], ["tests/test_a_281.py"]).write_text("{", "utf-8")
