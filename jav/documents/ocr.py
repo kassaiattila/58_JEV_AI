@@ -40,7 +40,7 @@ import time
 from decimal import ROUND_CEILING, Decimal
 from functools import lru_cache
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from jav.documents import pdf as pdfmod
 from jav.core import cfg, jsonfile, trace
@@ -142,6 +142,10 @@ class AzureBlocked(OcrUnavailableError):
 class PageTooLarge(OcrUnavailableError):
     """067: a page image at the recognition resolution would exceed the `input_limits.max_page_megapixels` limit of
     `configs/service.json`; the process raises a to-do (`ocr:unavailable:PageTooLarge`) and no page image is made."""
+
+
+class PagesOutsideDocument(ValueError):
+    """282: a page list names a page the document does not have: the caller's mistake, never read as a broken file."""
 
 
 class PdfRenderLimit(OcrUnavailableError):
@@ -472,19 +476,50 @@ def render_pages(path: str | Path, out_dir: Path, *, dpi: int = DPI, max_pages: 
     """PDF -> page images (PNG) with pypdfium2 (no poppler). Greyscale by default, `dpi` resolution; at most
     `max_pages` pages. 077: rendered in the isolated PDF reader (`jav/documents/isolated_pdf.py`); over its time or memory limit
     `PdfRenderLimit` (a to-do, like `PageTooLarge`)."""
-    from jav.documents import isolated_pdf
-
     max_pages = max_pages or int(_CFG["max_pages"])
     max_mp = pdfmod.input_limits().max_page_megapixels
-    try:
-        result = isolated_pdf.run(isolated_pdf.render_pages, kind="render", path=str(path), out_dir=str(out_dir), dpi=dpi,
-                                  max_pages=max_pages, grayscale=bool(_CFG.get("grayscale", True)), max_megapixels=max_mp)
-    except isolated_pdf.PdfReaderLimit as exc:
-        raise PdfRenderLimit(str(exc)) from exc
+    result = _render(path, out_dir, dpi=dpi, max_pages=max_pages, max_mp=max_mp)
     if "too_large" in result:
         page, w, h = result["too_large"]
         raise PageTooLarge(f"page {page} ({w:.0f} x {h:.0f} pt) is over {max_mp:g} MP at {dpi} dpi")
     return [Path(p) for p in result["pages"]]
+
+
+def _render(path: str | Path, out_dir: Path, *, dpi: int, max_pages: int, max_mp: float, pages: list[int] | None = None
+            ) -> dict[str, Any]:
+    """The isolated renderer's call (`isolated_pdf.render_pages`), shared by the whole document's and a page list's
+    rendering; over the reader's time or memory limit `PdfRenderLimit`."""
+    from jav.documents import isolated_pdf
+
+    listed = {} if pages is None else {"pages": list(pages)}
+    try:
+        return isolated_pdf.run(isolated_pdf.render_pages, kind="render", path=str(path), out_dir=str(out_dir), dpi=dpi,
+                                max_pages=max_pages, grayscale=bool(_CFG.get("grayscale", True)), max_megapixels=max_mp,
+                                **listed)
+    except isolated_pdf.PdfReaderLimit as exc:
+        raise PdfRenderLimit(str(exc)) from exc
+
+
+class ListedPages(NamedTuple):
+    """282: the rendered images of a page list, by page number, and the pages not rendered: over the pixel limit, and
+    past the configured `max_pages`."""
+
+    images: dict[int, Path]
+    too_large: list[int]
+    over_cap: list[int]
+
+
+def render_some_pages(path: str | Path, out_dir: Path, pages: list[int], *, dpi: int = DPI) -> ListedPages:
+    """282: the images of some pages (1-based numbers, each once, in the order asked, at most the configured
+    `max_pages`), rendered in the isolated PDF reader. A page over the pixel limit refuses only itself. A page the
+    document does not have: `PagesOutsideDocument`, with nothing rendered; over the reader's limits `PdfRenderLimit`."""
+    result = _render(path, out_dir, dpi=dpi, max_pages=int(_CFG["max_pages"]),
+                     max_mp=pdfmod.input_limits().max_page_megapixels, pages=pages)
+    if "outside" in result:
+        raise PagesOutsideDocument(f"pages {result['outside']} are outside the document's {result['page_count']} pages")
+    return ListedPages(images={int(n): Path(p) for n, p in zip(result["numbers"], result["pages"], strict=True)},
+                       too_large=[int(row[0]) for row in result["too_large"]],
+                       over_cap=[int(n) for n in result["over_cap"]])
 
 
 def page_sizes(path: str | Path) -> list[tuple[float, float]]:
@@ -524,6 +559,33 @@ def parse_tsv(tsv_text: str, *, dpi: int = DPI) -> tuple[list[dict[str, Any]], l
         if conf >= 0:
             confs.append(conf)
     return words, confs
+
+
+def _recognise_images(pngs: list[Path], tmp_dir: Path, *, psm: int | None, eng: str
+                      ) -> tuple[list[list[dict[str, Any]]], list[float]]:
+    """The local engine's word boxes of each page image, in order, and every word's confidence."""
+    pages: list[list[dict[str, Any]]] = []
+    all_conf: list[float] = []
+    for png in pngs:
+        words, confs = parse_tsv(_run_tesseract(png, tmp_dir / png.stem, psm=psm, eng=eng))
+        pages.append(words)
+        all_conf.extend(confs)
+    return pages, all_conf
+
+
+def _signals(all_conf: list[float], pages: list[list[dict[str, Any]]], *, eng: str, psm: int | None, t0: float,
+             extra: dict[str, Any] | None = None) -> dict[str, Any]:
+    """A recognition's quality signals: the confidences, the counts, the local engine's settings and the time taken."""
+    local = eng != "azure_di"
+    return {
+        **confidence_signals(all_conf),
+        "words": sum(len(p) for p in pages),
+        "pages_ocr": len(pages),
+        "dpi": DPI if local else None,
+        "psm": (psm if psm is not None else int(_TESS["psm"])) if local else None,
+        "seconds": round(time.perf_counter() - t0, 2),
+        **(extra or {}),
+    }
 
 
 def confidence_signals(confs: list[float]) -> dict[str, float]:
@@ -631,32 +693,15 @@ def ocr_pdf(
     extra: dict[str, Any] = {}
     if eng == "azure_di":
         pages, all_conf, extra = azure_recognise(path)
-        n_pages = len(pages)
     else:
         with tempfile.TemporaryDirectory(prefix="jav_ocr_") as tmp:
             tmp_dir = Path(tmp)
             pngs = render_pages(path, tmp_dir, max_pages=max_pages if wider else None)
-            pages = []
-            all_conf = []
-            for png in pngs:
-                tsv = _run_tesseract(png, tmp_dir / png.stem, psm=psm, eng=eng)
-                words, confs = parse_tsv(tsv)
-                pages.append(words)
-                all_conf.extend(confs)
-        n_pages = len(pngs)
+            pages, all_conf = _recognise_images(pngs, tmp_dir, psm=psm, eng=eng)
     layout = build_layout(pages, y_tol=line_tolerance(pages))
-    n_words = sum(len(p) for p in pages)
-    signals = {
-        **confidence_signals(all_conf),
-        "words": n_words,
-        "pages_ocr": n_pages,
-        "dpi": DPI if eng != "azure_di" else None,
-        "psm": (psm if psm is not None else int(_TESS["psm"])) if eng != "azure_di" else None,
-        "seconds": round(time.perf_counter() - t0, 2),
-        **extra,
-    }
+    signals = _signals(all_conf, pages, eng=eng, psm=psm, t0=t0, extra=extra)
     data = {
-        "path": str(path), "page_count": page_count if page_count is not None else n_pages, "engine": eng,
+        "path": str(path), "page_count": page_count if page_count is not None else len(pages), "engine": eng,
         "engine_version": engine_version(eng), "config_hash": config_hash(), "signals": signals,
         "layout": [ln.model_dump() for ln in layout],
         "words": pages,  # 045: word boxes in points, with the line number (set by build_layout) - for the word layer
@@ -667,60 +712,67 @@ def ocr_pdf(
     return _to_pdftext(path, data, cached=False)
 
 
-def render_some_pages(path: str | Path, out_dir: Path, pages: list[int], *, dpi: int = DPI
-                      ) -> tuple[dict[int, Path], list[int]]:
-    """282: the images of some pages (1-based numbers; at most the configured `max_pages`), rendered in the isolated
-    PDF reader: ({page number: PNG}, [pages over the pixel limit]). Over the reader's time or memory limit
-    `PdfRenderLimit`; a page over the pixel limit refuses only itself."""
-    from jav.documents import isolated_pdf
-
-    max_mp = pdfmod.input_limits().max_page_megapixels
-    try:
-        result = isolated_pdf.run(isolated_pdf.render_pages, kind="render", path=str(path), out_dir=str(out_dir), dpi=dpi,
-                                  max_pages=int(_CFG["max_pages"]), grayscale=bool(_CFG.get("grayscale", True)),
-                                  max_megapixels=max_mp, pages=list(pages))
-    except isolated_pdf.PdfReaderLimit as exc:
-        raise PdfRenderLimit(str(exc)) from exc
-    return ({int(n): Path(p) for n, p in zip(result["numbers"], result["pages"])},
-            [int(row[0]) for row in result["too_large"]])
-
-
-def ocr_pages(path: str | Path, pages: list[int], *, use_cache: bool = True, psm: int | None = None) -> dict[str, Any]:
+def ocr_pages(path: str | Path, pages: list[int], *, page_count: int, use_cache: bool = True, psm: int | None = None
+              ) -> dict[str, Any]:
     """282: the local recognition of some pages of a PDF (the scanned pages behind a text document), by their own page
-    numbers. Free and local: the paid engine is never asked here. Returns
-    {"pages": {page number: [word boxes in points]}, "too_large": [page numbers not recognised], "signals": {...},
-    "engine", "engine_version", "cached"}; the signals are those of `ocr_pdf`, over the recognised pages. Its own cache
-    entry: the document's key with the page list."""
+    numbers. Free and local: the paid engine is never asked here (no local engine: `NoOcrEngine`). Returns
+    {"pages": {page number: [word boxes in points]}, "too_large": [...], "over_cap": [...], "signals": {...}, "engine",
+    "engine_version", "cached"}; the signals are those of `ocr_pdf`, over the recognised pages.
+
+    Each page once; no page: `ValueError`; a page the document's `page_count` does not have: `PagesOutsideDocument`
+    (checked before anything else). At most the configured `max_pages` (the lowest numbers) are recognised, the rest
+    are `over_cap`; a page over the pixel limit is `too_large`; both are logged, and when no page could be rendered the
+    result is `PageTooLarge`, as for a whole document. The cache entry is the document's key with the recognised page
+    list, written only for a whole result: a refused page depends on the input limits, which are not part of the key."""
     path = Path(path)
-    wanted = sorted(dict.fromkeys(int(p) for p in pages))[: int(_CFG["max_pages"])]
+    wanted = sorted(dict.fromkeys(int(p) for p in pages))
     if not wanted:
         raise ValueError("no page to recognise")
+    if outside := [p for p in wanted if not 1 <= p <= page_count]:
+        raise PagesOutsideDocument(f"pages {outside} are outside the document's {page_count} pages")
+    cap = int(_CFG["max_pages"])
+    taken, over_cap = wanted[:cap], wanted[cap:]
+    if over_cap:
+        log.warning("%s: pages %s are past the %d pages recognised (configs/ocr.json max_pages)", path.name, over_cap, cap)
     eng = engine("native")  # NoOcrEngine when the local engine is missing; never the paid one
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    key = cache_key(path, eng) + f"_p{'-'.join(map(str, wanted))}" + (f"_psm{psm}" if psm is not None else "")
+    key = cache_key(path, eng) + f"_p{'-'.join(map(str, taken))}" + (f"_psm{psm}" if psm is not None else "")
     cache_file = CACHE_DIR / f"{key}.json"
-    cached = jsonfile.read_tolerant(cache_file) if use_cache else None
-    if isinstance(cached, dict) and isinstance(cached.get("pages"), dict):
-        return {**cached, "pages": {int(n): w for n, w in cached["pages"].items()}, "cached": True}
+    cached = _cached_pages(jsonfile.read_tolerant(cache_file), taken, cache_file) if use_cache else None
+    if cached is not None:
+        return {**cached, "over_cap": over_cap, "cached": True}
     t0 = time.perf_counter()
-    words_by_page: dict[int, list[dict[str, Any]]] = {}
-    all_conf: list[float] = []
     with tempfile.TemporaryDirectory(prefix="jav_ocr_") as tmp:
         tmp_dir = Path(tmp)
-        pngs, too_large = render_some_pages(path, tmp_dir, wanted)
-        for number, png in sorted(pngs.items()):
-            words, confs = parse_tsv(_run_tesseract(png, tmp_dir / png.stem, psm=psm, eng=eng))
-            words_by_page[number] = words
-            all_conf.extend(confs)
-    data = {"pages": words_by_page, "too_large": too_large, "engine": eng, "engine_version": engine_version(eng),
-            "config_hash": config_hash(),
-            "signals": {**confidence_signals(all_conf), "words": sum(len(w) for w in words_by_page.values()),
-                        "pages_ocr": len(words_by_page), "dpi": DPI,
-                        "psm": psm if psm is not None else int(_TESS["psm"]),
-                        "seconds": round(time.perf_counter() - t0, 2)}}
-    if use_cache:
-        jsonfile.write_atomic(cache_file, {**data, "pages": {str(n): w for n, w in words_by_page.items()}})
-    return {**data, "cached": False}
+        rendered = render_some_pages(path, tmp_dir, taken)
+        if rendered.too_large:
+            log.warning("%s: pages %s are over the pixel limit and not recognised", path.name, rendered.too_large)
+        if not rendered.images:
+            raise PageTooLarge(f"pages {rendered.too_large} are over {pdfmod.input_limits().max_page_megapixels:g} MP"
+                               f" at {DPI} dpi")
+        numbers = sorted(rendered.images)
+        words, all_conf = _recognise_images([rendered.images[n] for n in numbers], tmp_dir, psm=psm, eng=eng)
+    by_page = dict(zip(numbers, words, strict=True))
+    data = {"pages": by_page, "too_large": rendered.too_large, "engine": eng, "engine_version": engine_version(eng),
+            "config_hash": config_hash(), "signals": _signals(all_conf, words, eng=eng, psm=psm, t0=t0)}
+    if use_cache and not rendered.too_large:
+        jsonfile.write_atomic(cache_file, {**data, "pages": {str(n): w for n, w in by_page.items()}})  # 265 (AI-04)
+    return {**data, "over_cap": over_cap, "cached": False}
+
+
+def _cached_pages(cached: Any, taken: list[int], cache_file: Path) -> dict[str, Any] | None:
+    """282: a page list's cache entry with its page numbers as numbers, or None when there is none or it is not the
+    whole result of exactly these pages (265, AI-04: a broken entry reads as missing and is recognised again, never
+    failing every later call)."""
+    if cached is None:
+        return None
+    pages = cached.get("pages") if isinstance(cached, dict) else None
+    if not (isinstance(pages, dict) and set(pages) == {str(n) for n in taken}
+            and all(isinstance(w, list) for w in pages.values()) and cached.get("too_large") == []
+            and isinstance(cached.get("signals"), dict) and isinstance(cached.get("engine"), str)):
+        log.warning("an unusable cache entry is recognised again: %s", cache_file.name)
+        return None
+    return {**cached, "pages": {int(n): w for n, w in pages.items()}}
 
 
 def _backfill_words(path: Path, cached: dict[str, Any], cache_file: Path, *, psm: int | None, eng: str) -> dict[str, Any]:

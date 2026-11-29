@@ -456,9 +456,9 @@ def page_count(path: str) -> int:
 def render_pages(path: str, *, out_dir: str, dpi: int, max_pages: int, grayscale: bool, max_megapixels: float,
                  pages: list[int] | None = None) -> dict[str, Any]:
     """The OCR page images as PNG files in `out_dir`: {"pages": [paths]}. If any page would go over `max_megapixels`
-    at `dpi`, no image is made: {"too_large": [page number, width, height]}. 282: with `pages` (1-based page numbers,
-    at most `max_pages` of them) only those are rendered, and a page over the limit refuses only itself:
-    {"pages": [paths], "numbers": [page numbers], "too_large": [[page number, width, height], ...]}."""
+    at `dpi`, no image is made: {"too_large": [page number, width, height]}. 282: with `pages` (1-based page numbers)
+    only those are rendered, at most `max_pages` of them (`_render_some`), and a page over the limit refuses only
+    itself."""
     import pypdfium2 as pdfium
 
     from jav.documents.pdf import fit_scale
@@ -467,7 +467,7 @@ def render_pages(path: str, *, out_dir: str, dpi: int, max_pages: int, grayscale
     doc = pdfium.PdfDocument(path)
     try:
         if pages is not None:
-            return _render_some(doc, pages[:max_pages], out_dir=out_dir, scale=scale, grayscale=grayscale,
+            return _render_some(doc, pages, max_pages=max_pages, out_dir=out_dir, scale=scale, grayscale=grayscale,
                                 max_megapixels=max_megapixels)
         n = min(len(doc), max_pages)
         for i in range(n):  # all page sizes first: if one is too large, make no image at all
@@ -489,19 +489,23 @@ def render_pages(path: str, *, out_dir: str, dpi: int, max_pages: int, grayscale
     return {"pages": out}
 
 
-def _render_some(doc: Any, pages: list[int], *, out_dir: str, scale: float, grayscale: bool, max_megapixels: float
-                 ) -> dict[str, Any]:
-    """282: the listed pages' images (`render_pages` with `pages`); a page number outside the document is a caller's
-    error (`ValueError`), a page over the pixel limit is listed under `too_large` and the others are still rendered."""
+def _render_some(doc: Any, pages: list[int], *, max_pages: int, out_dir: str, scale: float, grayscale: bool,
+                 max_megapixels: float) -> dict[str, Any]:
+    """282: the listed pages' images (`render_pages` with `pages`), each page once, in the order asked, at most
+    `max_pages` of them: {"pages": [paths], "numbers": [page numbers], "too_large": [[page number, width, height], ...],
+    "over_cap": [page numbers past `max_pages`]}. A page over the pixel limit refuses only itself. A page number outside
+    the document renders nothing: {"outside": [page numbers], "page_count": n} (the caller names the error, so a
+    caller's mistake is never read as a broken file)."""
     from jav.documents.pdf import fit_scale
 
     wanted = list(dict.fromkeys(pages))
     if outside := [p for p in wanted if not 1 <= p <= len(doc)]:
-        raise ValueError(f"pages {outside} are outside the document's {len(doc)} pages")
+        return {"outside": outside, "page_count": len(doc)}
+    taken, over_cap = wanted[:max_pages], wanted[max_pages:]
     out: list[str] = []
     numbers: list[int] = []
     too_large: list[list[float]] = []
-    for number in wanted:
+    for number in taken:
         page = doc[number - 1]
         try:
             w, h = page.get_size()
@@ -515,7 +519,7 @@ def _render_some(doc: Any, pages: list[int], *, out_dir: str, scale: float, gray
         img.save(target)
         out.append(target)
         numbers.append(number)
-    return {"pages": out, "numbers": numbers, "too_large": too_large}
+    return {"pages": out, "numbers": numbers, "too_large": too_large, "over_cap": over_cap}
 
 
 def render_page_png(source: str | bytes, *, page: int, dpi: int, max_megapixels: float) -> dict[str, Any]:
