@@ -9,6 +9,7 @@ model call, no paid call.
 
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 
@@ -162,15 +163,24 @@ def test_a_render_limit_of_a_page_list_becomes_an_ocr_to_do(tmp_path, monkeypatc
 _TSV_HEAD = "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext\n"
 
 
+class _Recognised(list):
+    """The page numbers the stand-in engine recognised, call by call, and the recognition mode (psm) each call got."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.psms: list[int | None] = []
+
+
 @pytest.fixture()
 def local_engine(tmp_path, monkeypatch):
     """A stand-in local engine (the configured engine is the paid one, which fails the test if asked) and a cache of
     the test's own; returns the page numbers recognised, call by call."""
-    recognised: list[int] = []
+    recognised = _Recognised()
 
     def fake_tesseract(png: Path, out_base: Path, *, psm=None, eng="native") -> str:
         number = int(png.stem.split("-")[1])
         recognised.append(number)
+        recognised.psms.append(psm)
         return (_TSV_HEAD + f"5\t1\t1\t1\t1\t1\t300\t300\t200\t40\t90\tPAGE{number}\n"
                 f"5\t1\t1\t1\t1\t2\t600\t300\t200\t40\t90\tseen\n")
 
@@ -191,50 +201,80 @@ def _cache_files(tmp_path: Path) -> list[str]:
 
 
 def test_a_page_list_needs_a_page(tmp_path, local_engine):
-    with pytest.raises(ValueError, match="no page"):
+    with pytest.raises(ocr.NoPageListed, match="no page"):
         ocr.ocr_pages(_mixed(tmp_path), [], page_count=2)
 
 
 def test_the_listed_pages_are_recognised_locally_by_their_numbers_and_cached(tmp_path, local_engine):
     four = _four(tmp_path)
     first = ocr.ocr_pages(four, [4, 2, 2], page_count=4)
-    assert local_engine == [2, 4] and first["engine"] == "native" and not first["cached"]
-    assert {n: [w["text"] for w in words] for n, words in first["pages"].items()} == {2: ["PAGE2", "seen"],
+    assert local_engine == [2, 4] and first.engine == "native" and not first.cached
+    assert {n: [w["text"] for w in words] for n, words in first.pages.items()} == {2: ["PAGE2", "seen"],
                                                                                      4: ["PAGE4", "seen"]}
-    assert first["too_large"] == [] and first["over_cap"] == []
-    assert first["signals"]["pages_ocr"] == 2 and first["signals"]["words"] == 4
-    assert first["signals"]["mean_conf"] == 0.9 and first["signals"]["low_conf_ratio"] == 0.0
-    assert first["pages"][2][0]["x0"] == pytest.approx(300 * 72 / ocr.DPI)  # pixels at 300 dpi, given in points
+    assert first.too_large == [] and first.over_cap == []
+    assert first.signals["pages_ocr"] == 2 and first.signals["words"] == 4
+    assert first.signals["mean_conf"] == 0.9 and first.signals["low_conf_ratio"] == 0.0
+    assert first.pages[2][0]["x0"] == pytest.approx(300 * 72 / ocr.DPI)  # pixels at 300 dpi, given in points
     assert _cache_files(tmp_path) == [f"{ocr.cache_key(four, 'native')}_p2-4.json"]
     again = ocr.ocr_pages(four, [2, 4], page_count=4)
-    assert again["cached"] and again["pages"] == first["pages"] and local_engine == [2, 4]
+    assert again.cached and again.pages == first.pages and local_engine == [2, 4]
 
 
-def test_without_the_cache_nothing_is_written_and_a_psm_has_its_own_entry(tmp_path, local_engine):
-    mixed = _mixed(tmp_path)
-    assert not ocr.ocr_pages(mixed, [2], page_count=2, use_cache=False)["cached"]
+def test_without_the_cache_nothing_is_written(tmp_path, local_engine):
+    assert not ocr.ocr_pages(_mixed(tmp_path), [2], page_count=2, use_cache=False).cached
     assert _cache_files(tmp_path) == []
-    ocr.ocr_pages(mixed, [2], page_count=2, psm=6)
-    assert _cache_files(tmp_path) == [f"{ocr.cache_key(mixed, 'native')}_p2_psm6.json"]
+
+
+def test_without_the_cache_an_entry_is_not_read_and_stays_as_it_was(tmp_path, local_engine):
+    """A determinism measurement recognises again (CLAUDE.md section 4): the entry is neither read nor rewritten."""
+    mixed = _mixed(tmp_path)
+    ocr.ocr_pages(mixed, [2], page_count=2)
+    [entry] = (tmp_path / "cache").iterdir()
+    kept = entry.read_bytes()
+    again = ocr.ocr_pages(mixed, [2], page_count=2, use_cache=False)
+    assert not again.cached and local_engine == [2, 2] and entry.read_bytes() == kept
+
+
+def test_the_recognition_mode_reaches_the_engine_and_has_its_own_entry(tmp_path, local_engine):
+    mixed = _mixed(tmp_path)
+    assert ocr.ocr_pages(mixed, [2], page_count=2, psm=6).signals["psm"] == 6
+    assert ocr.ocr_pages(mixed, [2], page_count=2).signals["psm"] == int(ocr._TESS["psm"])
+    assert local_engine.psms == [6, None]  # without one, the engine applies the configured mode
+    key = ocr.cache_key(mixed, "native")
+    assert _cache_files(tmp_path) == sorted([f"{key}_p2.json", f"{key}_p2_psm6.json"])
+
+
+def test_an_engine_failure_on_one_page_fails_the_list_and_caches_nothing(tmp_path, monkeypatch, local_engine):
+    stand_in = ocr._run_tesseract
+
+    def fails_on_page_four(png: Path, out_base: Path, **kwargs) -> str:
+        if png.stem == "p-4":
+            raise ocr.OcrEngineFailed("the OCR engine (native) failed on p-4.png: TimeoutExpired")
+        return stand_in(png, out_base, **kwargs)
+
+    monkeypatch.setattr(ocr, "_run_tesseract", fails_on_page_four)
+    with pytest.raises(ocr.OcrEngineFailed):
+        ocr.ocr_pages(_four(tmp_path), [2, 4], page_count=4)
+    assert local_engine == [2] and _cache_files(tmp_path) == []
 
 
 def test_pages_past_the_cap_are_listed_and_logged(tmp_path, monkeypatch, local_engine, caplog):
     monkeypatch.setitem(ocr._CFG, "max_pages", 1)
     four = _four(tmp_path)
     result = ocr.ocr_pages(four, [4, 2], page_count=4)
-    assert list(result["pages"]) == [2] and result["over_cap"] == [4] and local_engine == [2]
+    assert list(result.pages) == [2] and result.over_cap == [4] and local_engine == [2]
     assert "pages [4] are past the 1 pages recognised" in caplog.text
     assert _cache_files(tmp_path) == [f"{ocr.cache_key(four, 'native')}_p2.json"]
-    assert ocr.ocr_pages(four, [4, 2], page_count=4)["over_cap"] == [4]  # from the cache, still listed
+    assert ocr.ocr_pages(four, [4, 2], page_count=4).over_cap == [4]  # from the cache, still listed
 
 
 def test_a_page_over_the_pixel_limit_is_listed_logged_and_never_cached(tmp_path, local_engine, caplog):
     four = _four(tmp_path, big_third=True)
     result = ocr.ocr_pages(four, [2, 3], page_count=4)
-    assert list(result["pages"]) == [2] and result["too_large"] == [3] and local_engine == [2]
+    assert list(result.pages) == [2] and result.too_large == [3] and local_engine == [2]
     assert "pages [3] are over the pixel limit" in caplog.text
     assert _cache_files(tmp_path) == []  # a refusal depends on the input limits, which the key does not cover
-    assert not ocr.ocr_pages(four, [2, 3], page_count=4)["cached"] and local_engine == [2, 2]
+    assert not ocr.ocr_pages(four, [2, 3], page_count=4).cached and local_engine == [2, 2]
 
 
 def test_no_page_rendered_is_too_large_as_for_a_whole_document(tmp_path, local_engine):
@@ -251,19 +291,39 @@ def test_a_page_outside_is_refused_before_anything_even_past_the_cap(tmp_path, m
     assert local_engine == [] and _cache_files(tmp_path) == []
 
 
-@pytest.mark.parametrize("entry", ['{"pages": {"x": []}, "too_large": [], "signals": {}, "engine": "native"}',
-                                   '{"pages": {"2": []}, "engine": "native"}', '{"pages": [], "too_large": []}',
-                                   '["not", "an", "entry"]', '{"pages": {"2": [], "4": []}, "too_large": [],'
-                                   ' "signals": {}, "engine": "native"}', "{broken"])
+_WHOLE_ENTRY = {"pages": {"2": []}, "too_large": [], "signals": {}, "engine": "native"}
+
+
+def _write_entry(tmp_path: Path, mixed: Path, entry: str) -> None:
+    (tmp_path / "cache").mkdir()
+    (tmp_path / "cache" / f"{ocr.cache_key(mixed, 'native')}_p2.json").write_text(entry, encoding="utf-8")
+
+
+def test_a_whole_cache_entry_is_read(tmp_path, local_engine):
+    mixed = _mixed(tmp_path)
+    _write_entry(tmp_path, mixed, json.dumps(_WHOLE_ENTRY))
+    result = ocr.ocr_pages(mixed, [2], page_count=2)
+    assert result.cached and result.pages == {2: []} and local_engine == []
+
+
+# each entry differs from a whole one in one point, so every check of the entry's shape is needed
+@pytest.mark.parametrize("entry", [json.dumps({**_WHOLE_ENTRY, "pages": {"x": []}}),
+                                   json.dumps({**_WHOLE_ENTRY, "pages": {"2": [], "4": []}}),
+                                   json.dumps({**_WHOLE_ENTRY, "pages": {"2": "x"}}),
+                                   json.dumps({**_WHOLE_ENTRY, "pages": [[]]}),
+                                   json.dumps({**_WHOLE_ENTRY, "too_large": [3]}),
+                                   json.dumps({k: v for k, v in _WHOLE_ENTRY.items() if k != "too_large"}),
+                                   json.dumps({k: v for k, v in _WHOLE_ENTRY.items() if k != "signals"}),
+                                   json.dumps({**_WHOLE_ENTRY, "engine": 1}),
+                                   json.dumps({k: v for k, v in _WHOLE_ENTRY.items() if k != "engine"}),
+                                   '["not", "an", "entry"]', "{broken"])
 def test_an_unusable_cache_entry_is_recognised_again(tmp_path, local_engine, entry, caplog):
     mixed = _mixed(tmp_path)
-    (tmp_path / "cache").mkdir()
-    cache_file = tmp_path / "cache" / f"{ocr.cache_key(mixed, 'native')}_p2.json"
-    cache_file.write_text(entry, encoding="utf-8")
+    _write_entry(tmp_path, mixed, entry)
     result = ocr.ocr_pages(mixed, [2], page_count=2)
-    assert not result["cached"] and local_engine == [2]
+    assert not result.cached and local_engine == [2]
     assert ("is recognised again" if entry != "{broken" else "is read again from its source") in caplog.text
-    assert ocr.ocr_pages(mixed, [2], page_count=2)["cached"]  # rewritten whole
+    assert ocr.ocr_pages(mixed, [2], page_count=2).cached  # rewritten whole
 
 
 def test_without_a_local_engine_the_paid_one_is_never_asked(tmp_path, monkeypatch, local_engine):
@@ -291,10 +351,10 @@ def test_the_scan_page_of_a_text_pdf_is_recognised_by_the_real_local_engine(tmp_
     the paid engine is the configured one and is never asked; a second call comes from the page list's cache entry."""
     mixed = _mixed(tmp_path)
     first = ocr.ocr_pages(mixed, [2], page_count=2)
-    assert list(first["pages"]) == [2] and first["engine"] == "native" and first["signals"]["pages_ocr"] == 1
-    found = {w["text"] for w in first["pages"][2]}
+    assert list(first.pages) == [2] and first.engine == "native" and first.signals["pages_ocr"] == 1
+    found = {w["text"] for w in first.pages[2]}
     expected = {w for line in SCANNED for w in line.split()}
     assert len(found & expected) >= 0.8 * len(expected), sorted(expected - found)
-    assert all(0 <= w["x0"] < w["x1"] <= 595 and 0 <= w["top"] < w["bottom"] <= 842 for w in first["pages"][2])
+    assert all(0 <= w["x0"] < w["x1"] <= 595 and 0 <= w["top"] < w["bottom"] <= 842 for w in first.pages[2])
     again = ocr.ocr_pages(mixed, [2], page_count=2)
-    assert again["cached"] and again["pages"] == first["pages"]
+    assert again.cached and again.pages == first.pages

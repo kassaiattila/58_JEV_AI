@@ -148,6 +148,10 @@ class PagesOutsideDocument(ValueError):
     """282: a page list names a page the document does not have: the caller's mistake, never read as a broken file."""
 
 
+class NoPageListed(ValueError):
+    """282: a page list without a page: the caller's mistake (`ocr_pages`)."""
+
+
 class PdfRenderLimit(OcrUnavailableError):
     """077: rendering the page images went over the isolated PDF reader's time or memory limit (`jav/documents/isolated_pdf.py`,
     `pdf_reader` in `configs/service.json`); the process raises a to-do (`ocr:unavailable:PdfRenderLimit`)."""
@@ -718,14 +722,28 @@ def ocr_pdf(
     return _to_pdftext(path, data, cached=False)
 
 
-def ocr_pages(path: str | Path, pages: list[int], *, page_count: int, use_cache: bool = True, psm: int | None = None
-              ) -> dict[str, Any]:
-    """282: the local recognition of some pages of a PDF (the scanned pages behind a text document), by their own page
-    numbers. Free and local: the paid engine is never asked here (no local engine: `NoOcrEngine`). Returns
-    {"pages": {page number: [word boxes in points]}, "too_large": [...], "over_cap": [...], "signals": {...}, "engine",
-    "engine_version", "cached"}; the signals are those of `ocr_pdf`, over the recognised pages.
+class RecognisedPages(NamedTuple):
+    """282: the local recognition of a page list (`ocr_pages`): each recognised page's word boxes in points, by its own
+    page number; the pages not recognised (over the pixel limit, past the page cap); the quality signals over the
+    recognised pages (those of `ocr_pdf`); the engine, its version and the OCR settings' hash; whether it came from the
+    cache."""
 
-    Each page once; no page: `ValueError`; a page the document's `page_count` does not have: `PagesOutsideDocument`
+    pages: dict[int, list[dict[str, Any]]]
+    too_large: list[int]
+    over_cap: list[int]
+    signals: dict[str, Any]
+    engine: str
+    engine_version: str
+    config_hash: str
+    cached: bool
+
+
+def ocr_pages(path: str | Path, pages: list[int], *, page_count: int, use_cache: bool = True, psm: int | None = None
+              ) -> RecognisedPages:
+    """282: the local recognition of some pages of a PDF (the scanned pages behind a text document), by their own page
+    numbers. Free and local: the paid engine is never asked here (no local engine: `NoOcrEngine`).
+
+    Each page once; no page: `NoPageListed`; a page the document's `page_count` does not have: `PagesOutsideDocument`
     (checked before anything else). At most the configured `max_pages` (the lowest numbers) are recognised, the rest
     are `over_cap`; a page over the pixel limit is `too_large`; both are logged, and when no page could be rendered the
     result is `PageTooLarge`, as for a whole document. The cache entry is the document's key with the recognised page
@@ -733,7 +751,7 @@ def ocr_pages(path: str | Path, pages: list[int], *, page_count: int, use_cache:
     path = Path(path)
     wanted = sorted(dict.fromkeys(int(p) for p in pages))
     if not wanted:
-        raise ValueError("no page to recognise")
+        raise NoPageListed("no page to recognise")
     if outside := [p for p in wanted if not 1 <= p <= page_count]:
         raise PagesOutsideDocument(f"pages {outside} are outside the document's {page_count} pages")
     cap = int(_CFG["max_pages"])
@@ -746,7 +764,7 @@ def ocr_pages(path: str | Path, pages: list[int], *, page_count: int, use_cache:
     cache_file = CACHE_DIR / f"{key}.json"
     cached = _cached_pages(jsonfile.read_tolerant(cache_file), taken, cache_file) if use_cache else None
     if cached is not None:
-        return {**cached, "over_cap": over_cap, "cached": True}
+        return cached._replace(over_cap=over_cap)
     t0 = _started()
     with tempfile.TemporaryDirectory(prefix="jav_ocr_") as tmp:
         tmp_dir = Path(tmp)
@@ -758,18 +776,20 @@ def ocr_pages(path: str | Path, pages: list[int], *, page_count: int, use_cache:
                                f" at {DPI} dpi")
         numbers = sorted(rendered.images)
         words, all_conf = _recognise_images([rendered.images[n] for n in numbers], tmp_dir, psm=psm, eng=eng)
-    by_page = dict(zip(numbers, words, strict=True))
-    data = {"pages": by_page, "too_large": rendered.too_large, "engine": eng, "engine_version": engine_version(eng),
-            "config_hash": config_hash(), "signals": _signals(all_conf, words, eng=eng, psm=psm, t0=t0)}
+    result = RecognisedPages(pages=dict(zip(numbers, words, strict=True)), too_large=rendered.too_large,
+                             over_cap=over_cap, signals=_signals(all_conf, words, eng=eng, psm=psm, t0=t0), engine=eng,
+                             engine_version=engine_version(eng), config_hash=config_hash(), cached=False)
     if use_cache and not rendered.too_large:
-        jsonfile.write_atomic(cache_file, {**data, "pages": {str(n): w for n, w in by_page.items()}})  # 265 (AI-04)
-    return {**data, "over_cap": over_cap, "cached": False}
+        entry = {"pages": {str(n): w for n, w in result.pages.items()}, "too_large": [], "signals": result.signals,
+                 "engine": eng, "engine_version": result.engine_version, "config_hash": result.config_hash}
+        jsonfile.write_atomic(cache_file, entry)  # 265 (AI-04): whole or not at all
+    return result
 
 
-def _cached_pages(cached: Any, taken: list[int], cache_file: Path) -> dict[str, Any] | None:
-    """282: a page list's cache entry with its page numbers as numbers, or None when there is none or it is not the
-    whole result of exactly these pages (265, AI-04: a broken entry reads as missing and is recognised again, never
-    failing every later call)."""
+def _cached_pages(cached: Any, taken: list[int], cache_file: Path) -> RecognisedPages | None:
+    """282: a page list's cache entry as a result, or None when there is none or it is not the whole result of exactly
+    these pages (265, AI-04: a broken entry reads as missing and is recognised again, never failing every later call).
+    The engine version and the settings' hash are informative only (the key holds both)."""
     if cached is None:
         return None
     pages = cached.get("pages") if isinstance(cached, dict) else None
@@ -778,7 +798,10 @@ def _cached_pages(cached: Any, taken: list[int], cache_file: Path) -> dict[str, 
             and isinstance(cached.get("signals"), dict) and isinstance(cached.get("engine"), str)):
         log.warning("an unusable cache entry is recognised again: %s", cache_file.name)
         return None
-    return {**cached, "pages": {int(n): w for n, w in pages.items()}}
+    return RecognisedPages(pages={int(n): w for n, w in pages.items()}, too_large=[], over_cap=[],
+                           signals=cached["signals"], engine=cached["engine"],
+                           engine_version=str(cached.get("engine_version", "")),
+                           config_hash=str(cached.get("config_hash", "")), cached=True)
 
 
 def _backfill_words(path: Path, cached: dict[str, Any], cache_file: Path, *, psm: int | None, eng: str) -> dict[str, Any]:
