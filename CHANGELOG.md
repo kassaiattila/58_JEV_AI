@@ -15,13 +15,14 @@ not use. No visible change in the interface.
 
 - **Merge gate:** every merge into `main` needs a passing verdict on its last commit from three read-only reviewers
   (the project's rules, the tests, the ways the code can fail), or an override the owner decides. A role guard records
-  each verdict from the reviewer's own report and keeps every helper agent in its role; the git hooks refuse a merge
-  without a valid verdict line, and an audit checks `main`'s history. The project's procedures are skills loaded when
-  needed, and `CLAUDE.md` holds the standing rules only.
+  each verdict from the reviewer's own report, keeps every helper agent in its role and refuses any shell command, the
+  main session's too, that names the key file; the git hooks refuse a merge without a valid verdict line, and an audit
+  checks `main`'s history. The project's procedures are skills loaded when needed, and `CLAUDE.md` holds the standing
+  rules only.
 - **Development tools:** `stage-metrics` computes each stage's figures from `main`'s merges; `hooks-install` also turns
-  fast-forward merges off, so no merge skips the hooks; the start-up check names an activated environment that is not
-  the project's own; the architecture page is split into parts under `docs/architecture/`, beside new guides to the
-  commands and the pitfalls.
+  fast-forward merges off by default, so a merge does not pass the hooks unseen (one forced with `--ff` shows up in the
+  audit of `main`); the start-up check names an activated environment that is not the project's own; the architecture
+  page is split into parts under `docs/architecture/`, beside new guides to the commands and the pitfalls.
 - **Parallel implementation, tried and rolled back:** at most two implementer helpers built Python slices of one
   stage at once, held by the role guard to their files and commands. It broke no rule but was not faster than serial
   work, so it is rolled back; its guard stays dormant (development guide §4.2).
