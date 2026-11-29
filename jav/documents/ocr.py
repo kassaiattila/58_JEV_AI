@@ -573,6 +573,12 @@ def _recognise_images(pngs: list[Path], tmp_dir: Path, *, psm: int | None, eng: 
     return pages, all_conf
 
 
+def _started() -> float:
+    """The start of a recognition's own `seconds` figure (two decimals in its result); `_signals` gives the end. The
+    calls themselves are timed through `observability` by their callers."""
+    return time.perf_counter()
+
+
 def _signals(all_conf: list[float], pages: list[list[dict[str, Any]]], *, eng: str, psm: int | None, t0: float,
              extra: dict[str, Any] | None = None) -> dict[str, Any]:
     """A recognition's quality signals: the confidences, the counts, the local engine's settings and the time taken."""
@@ -689,7 +695,7 @@ def ocr_pdf(
             _note_azure_reuse(path, key)
         return _to_pdftext(path, cached, cached=True)
 
-    t0 = time.perf_counter()
+    t0 = _started()
     extra: dict[str, Any] = {}
     if eng == "azure_di":
         pages, all_conf, extra = azure_recognise(path)
@@ -741,7 +747,7 @@ def ocr_pages(path: str | Path, pages: list[int], *, page_count: int, use_cache:
     cached = _cached_pages(jsonfile.read_tolerant(cache_file), taken, cache_file) if use_cache else None
     if cached is not None:
         return {**cached, "over_cap": over_cap, "cached": True}
-    t0 = time.perf_counter()
+    t0 = _started()
     with tempfile.TemporaryDirectory(prefix="jav_ocr_") as tmp:
         tmp_dir = Path(tmp)
         rendered = render_some_pages(path, tmp_dir, taken)
