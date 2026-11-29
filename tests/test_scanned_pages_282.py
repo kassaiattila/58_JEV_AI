@@ -1205,7 +1205,7 @@ def test_an_answered_page_not_asked_or_without_a_number_is_ignored(tmp_path, pai
     assert not any(ln.text == _azure_lines(0)[-1] or ln.page > 2 for ln in merged.layout)
 
 
-@pytest.mark.parametrize("number", ["two", 0, -1, True])
+@pytest.mark.parametrize("number", ["two", 0, -1, True, 2.0])
 def test_an_answered_page_number_that_is_no_number_is_an_uncertain_outcome(tmp_path, paid_pages, caplog, number):
     """`True` would be page 1 to a plain number check, so its document's scan is page 1."""
     paid_pages.extra = [number]
@@ -1268,3 +1268,21 @@ def test_a_partial_paid_answer_beside_local_words_is_a_to_do_of_the_flow(tmp_pat
     assert state.ocr_engine == "native" and state.review_reasons == ["ocr:escalation_blocked:unavailable"]
     # billed for the page it answered, as a whole document is
     assert _rows("SELECT cost_usd FROM ledger WHERE provider='azure_di'") == [(float(ocr.AZURE_USD_PER_PAGE),)]
+
+
+@pytest.mark.parametrize("later", ["a run without an Azure budget", "outside a run"])
+def test_paid_pages_read_before_count_where_azure_may_not_be_asked(tmp_path, paid_pages, later):
+    """An earlier paid answer of the same page list is read from the cache before the checks that would block a new
+    call: a run whose recipe switch is off, or a reading outside any run, still takes it, at no cost."""
+    from contextlib import nullcontext
+
+    from jav.core import calls
+
+    mixed = _mixed(tmp_path)
+    with _budget("run-on"):
+        _flows_read(mixed)
+    with calls.use_run(budget_scope="run-off") if later == "a run without an Azure budget" else nullcontext():
+        again = _flows_read(mixed)
+    assert paid_pages.asked == [[2]] and again.page_recognition["engine"] == "azure_di"
+    assert again.page_recognition["cached"] and "escalation_blocked" not in again.page_recognition
+    assert [ln.text for ln in again.layout if ln.page == 2] == _azure_lines(2)
