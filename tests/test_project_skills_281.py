@@ -114,20 +114,34 @@ def _points_to(doc: str, number: str, sub: str | None, item: str | None) -> bool
     return item is None or any(re.match(rf"{item}\. ", line) for line in lines)
 
 
-LOCAL_STATE = (".claude/autopilot/",)  # made while the project runs (the autopilot's question to the owner, say)
+# made while the project runs, so a fresh checkout has none: the autopilot's question to the owner, the generated
+# state page (git-ignored, written by `python -m jav.cli docs` and the hooks)
+LOCAL_STATE = (".claude/autopilot/", "docs/STATE.md")
+
+
+def _missing_documents(text: str, root: Path = ROOT) -> list[str]:
+    """The paths with a folder that `text` names and that do not exist, leaving out internal paths, local state and
+    placeholders. A bare file name is out of scope: a bare name of an internal document (the handoff template) cannot
+    be told from a misspelt one."""
+    from jav.core import doc_scope
+
+    named = {m for m in NAMED_FILE.findall(text) if "/" in m}
+    return sorted(m for m in named if not doc_scope.is_internal(m) and "<" not in m
+                  and not m.startswith(LOCAL_STATE) and not (root / m).is_file())
 
 
 @pytest.mark.parametrize("path", SKILL_FILES + AGENT_FILES, ids=lambda p: p.relative_to(ROOT).as_posix())
 def test_every_document_a_skill_names_exists(path: Path) -> None:
-    """A path with a folder must exist, unless it is internal or local state. A bare file name is checked only where
-    it is a document at the repository's root: a bare name of an internal document (the handoff template) cannot be
-    told from a misspelt one, so it is out of scope."""
-    from jav.core import doc_scope
+    assert not _missing_documents(path.read_text(encoding="utf-8"))
 
-    named = {m for m in NAMED_FILE.findall(path.read_text(encoding="utf-8")) if "/" in m or (ROOT / m).is_file()}
-    missing = sorted(m for m in named if not doc_scope.is_internal(m) and "<" not in m
-                     and not m.startswith(LOCAL_STATE) and not (ROOT / m).is_file())
-    assert not missing
+
+def test_the_document_check_reports_a_missing_path_and_spares_local_state(tmp_path) -> None:
+    """In a checkout holding only the design guide, as a fresh one holds no local state."""
+    (tmp_path / "docs" / "guides").mkdir(parents=True)
+    (tmp_path / "docs" / "guides" / "DESIGN.md").write_text("x", encoding="utf-8")
+    text = ("`docs/guides/MISSING.md`, `docs/guides/DESIGN.md`, `docs/STATE.md`, `.claude/autopilot/needs_owner.md`, "
+            "`docs/handoffs/TEMPLATE.md`, `runs/<run>/x.json` and `MISSING.md`")
+    assert _missing_documents(text, tmp_path) == ["docs/guides/MISSING.md"]
 
 
 @pytest.mark.parametrize("path", SKILL_FILES + AGENT_FILES, ids=lambda p: p.relative_to(ROOT).as_posix())
