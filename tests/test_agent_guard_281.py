@@ -353,14 +353,16 @@ def test_the_head_sha_comes_from_the_task_line_not_from_the_prose(guard, monkeyp
 
 
 @pytest.mark.parametrize("agent, tool", [("jav-reviewer", "Bash"), ("general-purpose", "Write"),
-                                         ("jav-reviewer", HANDBACK_TOOL)])
+                                         ("jav-reviewer", HANDBACK_TOOL), ("general-purpose", HANDBACK_TOOL)])
 @pytest.mark.parametrize("tool_input", ["x", ["a"], 3, "", [], 0, False])  # an empty one is no object either
 def test_a_helpers_call_whose_input_is_not_an_object_is_refused(guard, monkeypatch, capsys, agent, tool,
                                                                 tool_input) -> None:
     payload = _call(agent, tool)
     payload["tool_input"] = tool_input
     code, _, err = _run(guard, monkeypatch, capsys, "pre-tool-use", payload)
-    if tool == HANDBACK_TOOL:  # the report goes on, shown and logged as not recorded
+    if tool == HANDBACK_TOOL and agent == "general-purpose":  # 281: another helper's report is not read at all
+        assert code == 0
+    elif tool == HANDBACK_TOOL:  # the report goes on, shown and logged as not recorded
         assert code == 1 and "not recorded" in err and _log(guard)[-1]["decision"] == "verdict-not-recorded"
     else:
         assert code == 2 and "the call is refused" in err
@@ -679,12 +681,15 @@ def test_a_worktree_whose_commondir_cannot_be_read_still_finds_its_main_checkout
     # the stage review of R5 (failures lens): no implementer starts unchecked, a lead's other agent still does
     (["--guard"], {"tool_name": "Agent", "tool_input": {"subagent_type": "jav-implementer", "prompt": "p"}}, 2),
     (["--guard"], {"tool_name": "Agent", "tool_input": {"subagent_type": "Explore", "prompt": "p"}}, 1),
+    # 281: a helper that has finished is never trapped
+    (["--guard"], {"agent_type": "general-purpose", "tool_name": "SubagentHandback", "tool_input": {"message": "m"}}, 1),
 ])
 def test_the_launcher_without_an_interpreter_refuses_only_a_helper_or_an_implementers_start(tmp_path, args, payload,
                                                                                             expected) -> None:
     checkout = tmp_path / "wt"
     (checkout / "scripts" / "hooks").mkdir(parents=True)
     shutil.copy(ROOT / "scripts" / "hooks" / "run_hook.sh", checkout / "scripts" / "hooks" / "run_hook.sh")
+    (checkout / "scripts" / "hooks" / "agent_guard.py").write_text("", encoding="utf-8")  # the script exists
     (checkout / ".git").write_text(f"gitdir: {(tmp_path / 'nomain' / '.git' / 'worktrees' / 'wt').as_posix()}\n",
                                    encoding="utf-8")
     result = subprocess.run(["sh", (checkout / "scripts" / "hooks" / "run_hook.sh").as_posix(), *args, "agent_guard.py",
@@ -703,6 +708,7 @@ def test_the_launcher_runs_the_main_checkouts_python_from_a_linked_worktree(tmp_
     checkout = tmp_path / "proj_worktrees" / "wt"
     (checkout / "scripts" / "hooks").mkdir(parents=True)
     shutil.copy(ROOT / "scripts" / "hooks" / "run_hook.sh", checkout / "scripts" / "hooks" / "run_hook.sh")
+    (checkout / "scripts" / "hooks" / "agent_guard.py").write_text("", encoding="utf-8")  # the script exists
     (checkout / ".git").write_text(f"gitdir: {(main / '.git' / 'worktrees' / 'wt').as_posix()}\n", encoding="utf-8")
     result = subprocess.run(["sh", (checkout / "scripts" / "hooks" / "run_hook.sh").as_posix(), "--guard",
                              "agent_guard.py", "pre-tool-use"], input="{}", capture_output=True, text=True)
@@ -738,12 +744,116 @@ def test_the_launcher_passes_the_guards_codes_on_and_refuses_a_helper_when_it_di
     checkout = tmp_path / "proj_worktrees" / "wt"
     (checkout / "scripts" / "hooks").mkdir(parents=True)
     shutil.copy(ROOT / "scripts" / "hooks" / "run_hook.sh", checkout / "scripts" / "hooks" / "run_hook.sh")
+    (checkout / "scripts" / "hooks" / "agent_guard.py").write_text("", encoding="utf-8")  # the script exists
     (checkout / ".git").write_text(f"gitdir: {(main / '.git' / 'worktrees' / 'wt').as_posix()}\n", encoding="utf-8")
     result = subprocess.run(["sh", (checkout / "scripts" / "hooks" / "run_hook.sh").as_posix(), "--guard",
                              "agent_guard.py", "pre-tool-use"], input=json.dumps(payload), capture_output=True,
                             text=True)
     assert result.returncode == expected
     assert (f"ended with exit {code}" in result.stderr) is (code not in (0, 2, 3))
+
+
+def _launcher(tmp_path: Path, code: int, *, script: bool = True) -> Path:
+    """A linked worktree whose main checkout's stand-in interpreter exits with `code` without reading its input."""
+    main = tmp_path / "proj"
+    fake = main / ".venv" / "bin" / "python"
+    fake.parent.mkdir(parents=True)
+    fake.write_text(f"#!/bin/sh\nexit {code}\n", encoding="utf-8")
+    fake.chmod(0o755)
+    checkout = tmp_path / "proj_worktrees" / "wt"
+    (checkout / "scripts" / "hooks").mkdir(parents=True)
+    shutil.copy(ROOT / "scripts" / "hooks" / "run_hook.sh", checkout / "scripts" / "hooks" / "run_hook.sh")
+    if script:
+        (checkout / "scripts" / "hooks" / "agent_guard.py").write_text("", encoding="utf-8")
+    (checkout / ".git").write_text(f"gitdir: {(main / '.git' / 'worktrees' / 'wt').as_posix()}\n", encoding="utf-8")
+    return checkout / "scripts" / "hooks" / "run_hook.sh"
+
+
+def _guarded(launcher: Path, payload: dict, compact: bool = False) -> subprocess.CompletedProcess[str]:
+    text = json.dumps(payload, separators=(",", ":")) if compact else json.dumps(payload)
+    return subprocess.run(["sh", launcher.as_posix(), "--guard", "agent_guard.py", "pre-tool-use"],
+                          input=text, capture_output=True, text=True)
+
+
+HAND_BACK = {"agent_type": "jav-reviewer", "tool_name": "SubagentHandback", "tool_input": {"message": "done"}}
+
+
+@pytest.mark.skipif(shutil.which("sh") is None, reason="needs a POSIX shell")
+@pytest.mark.parametrize("payload, expected", [(LEAD_CALL, 1), (HELPER_CALL, 2), (IMPLEMENTER_START, 2), (HAND_BACK, 1)])
+def test_a_missing_hook_script_is_never_run_and_counts_as_a_hook_that_did_not_decide(tmp_path, payload,
+                                                                                    expected) -> None:
+    """281: Python exits 2 by itself when it cannot open its script, which read as the guard's refusal of every call,
+    the lead's too; the launcher no longer runs a missing script (the stand-in exits 2, as Python does)."""
+    result = _guarded(_launcher(tmp_path, 2, script=False), payload)
+    assert result.returncode == expected
+    assert "is missing" in result.stderr
+
+
+def test_a_broken_guard_never_traps_another_helpers_hand_back(guard, monkeypatch, capsys) -> None:
+    """281: a rule file the guard cannot read refuses a helper's write, but not the report of a helper that has
+    finished (only the reviewer's and the implementer's reports are checked, and they go on with a warning)."""
+    def broken() -> dict:
+        raise ValueError("an unreadable rule file")
+
+    monkeypatch.setattr(guard, "load_config", broken)
+    assert _run(guard, monkeypatch, capsys, "pre-tool-use", _call("general-purpose", HANDBACK_TOOL))[0] == 0
+    assert _run(guard, monkeypatch, capsys, "pre-tool-use", _call("general-purpose", "Write"))[0] == 2
+
+
+@pytest.mark.skipif(shutil.which("sh") is None, reason="needs a POSIX shell")
+@pytest.mark.skipif(shutil.which("sh") is None, reason="needs a POSIX shell")
+def test_a_missing_hook_script_without_guard_mode_is_a_plain_hook_error(tmp_path) -> None:
+    """281: the hooks registered without --guard (SubagentStop, Stop, SessionStart, PreCompact): Python's own exit 2
+    for a missing script used to hold every finished helper and block the lead's stop; it is a plain error now."""
+    launcher = _launcher(tmp_path, 2, script=False)
+    (launcher.parent / "agent_guard.py").unlink(missing_ok=True)
+    result = subprocess.run(["sh", launcher.as_posix(), "agent_guard.py", "reviewer-stop"], input="{}",
+                            capture_output=True, text=True)
+    assert result.returncode == 1
+    assert "is missing" in result.stderr
+
+
+@pytest.mark.skipif(shutil.which("sh") is None, reason="needs a POSIX shell")
+@pytest.mark.parametrize("compact", [False, True])
+@pytest.mark.parametrize("code", [1, 103])
+def test_a_helpers_hand_back_goes_on_when_the_guard_did_not_decide(tmp_path, code, compact) -> None:
+    """281: a finished helper is never trapped by a guard that could not decide (the guard itself does the same),
+    in the spaced and the compact form of the hook's input."""
+    assert _guarded(_launcher(tmp_path, code), HAND_BACK, compact).returncode == 1
+
+
+@pytest.mark.skipif(shutil.which("sh") is None, reason="needs a POSIX shell")
+@pytest.mark.parametrize("compact", [False, True])
+def test_a_nested_key_cannot_pass_a_helpers_write_off_as_a_hand_back(tmp_path, compact) -> None:
+    payload = {"agent_type": "Explore", "tool_name": "Write",
+               "tool_input": {"file_path": "x", "tool_name": "SubagentHandback"}}
+    assert _guarded(_launcher(tmp_path, 1), payload, compact).returncode == 2
+
+
+@pytest.mark.skipif(shutil.which("sh") is None, reason="needs a POSIX shell")
+@pytest.mark.parametrize("compact", [False, True])
+def test_a_helpers_command_that_only_quotes_the_hand_back_is_still_refused(tmp_path, compact) -> None:
+    payload = {"agent_type": "Explore", "tool_name": "Bash",
+               "tool_input": {"command": """echo '"tool_name": "SubagentHandback"'"""}}
+    assert _guarded(_launcher(tmp_path, 1), payload, compact).returncode == 2  # its quotes are escaped in the string
+
+
+def test_the_doctor_wants_the_pre_tool_use_guard_in_guard_mode(guard, monkeypatch, tmp_path) -> None:
+    """281: registered without --guard, the launcher hands a guard that did not decide to Claude Code as a plain hook
+    error, which lets a helper's call through; the doctor used to see that as green."""
+    settings = json.loads((ROOT / ".claude" / "settings.json").read_text(encoding="utf-8"))
+    path = tmp_path / "settings.json"
+    monkeypatch.setattr(guard, "SETTINGS", path)
+
+    def check() -> bool:
+        path.write_text(json.dumps(settings), encoding="utf-8")
+        return next(ok for ok, line in guard.doctor_static() if line.startswith("PreToolUse runs"))
+
+    assert check()
+    for group in settings["hooks"]["PreToolUse"]:
+        for hook in group.get("hooks", []):
+            hook["command"] = hook["command"].replace("--guard ", "")
+    assert not check()
 
 
 @pytest.mark.parametrize("command, code, expected", [
