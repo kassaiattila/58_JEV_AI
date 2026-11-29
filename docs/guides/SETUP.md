@@ -81,7 +81,7 @@ Optional environment variables (in `.env` or in the shell):
 | `AZURE_DI_ENDPOINT`, `AZURE_DI_KEY` | the Azure Document Intelligence resource for the paid recognition of weak scans, called directly (section 3); without them Azure is not set up on this machine and a weak scan keeps its local text, with a to-do |
 | `JAV_PROVIDERS_ON`, `JAV_PROVIDERS_OFF` | the paid services this installation may call, over `configs/providers.json` `enabled` (names separated by `,`): for example `JAV_PROVIDERS_OFF=openai_decisions` switches OpenAI Decisions off, `jev` where JEV is not contracted |
 | `JAV_TESSDATA_DIR` | the folder of the Tesseract language packs, if it is not `tools/tessdata` (section 3) |
-| `JAV_OCR_ENGINE` | `native` or `azure_di` for one command; `azure_di` forces the paid Azure recognition (at most 12 pages, live only under a budget). The default comes from `configs/ocr.json` and never picks Azure. |
+| `JAV_OCR_ENGINE` | `native` or `azure_di` for one command; `azure_di` forces the paid Azure recognition (at most 12 pages, live only under a budget). The default comes from `configs/ocr.json` and never picks Azure. Any other name, here or in `configs/ocr.json` (`auto`, `native` or `azure_di`), is an error that names the allowed values: scans are then not recognised, and a mistyped name never hands them to Azure. |
 | `JAV_ALLOW_SDK_DEBUG` | `1`: allows the JEV library's detailed log; it also logs personal data, so use it only on made-up data |
 | `JAV_HYPOTHESIS_EXAMPLES` | the number of generated examples per property-based test (default 150), for a deeper search |
 
@@ -96,7 +96,7 @@ JPEG, PNG and TIFF images are documents too: each is read through a PDF that hol
   **Setting it up:**
 
   1. In the Azure portal create a **Document Intelligence** resource. Choose a region (for data kept in the EU, an EU region such as West Europe or Sweden Central) and the **Standard (S0)** pricing tier. The free tier (F0) analyses only the first two pages of a document and files up to 4 MB.
-  2. On the resource's **Keys and Endpoint** page, copy the endpoint and one of the two keys into `.env`: `AZURE_DI_ENDPOINT=https://<resource>.cognitiveservices.azure.com/` and `AZURE_DI_KEY=<key>`. The endpoint must be an `https` address. The key is never printed or logged.
+  2. On the resource's **Keys and Endpoint** page, copy the endpoint and one of the two keys into `.env`: `AZURE_DI_ENDPOINT=https://<resource>.cognitiveservices.azure.com/` and `AZURE_DI_KEY=<key>`. The endpoint must be an `https` address. The key must be one line of visible characters (as Azure gives it): a key with a space, a line break or an accented letter is refused before anything is sent, and the check reports it as not set up. The key is never printed or logged.
   3. Restart the service and the worker (`.\scripts\dev.ps1 stop`, then `start`), then check the endpoint and the key for free: `python -m jav.cli ocr --check-azure`. It asks the resource for its details; nothing is analysed or billed. `python -m jav.cli ocr` without a PDF shows the state, and the start-up check names it on its OCR line.
   4. A one-off live recognition from the command line needs its own Azure budget: `python -m jav.cli ocr <pdf> --engine azure_di --azure-budget-usd 0.02`.
 

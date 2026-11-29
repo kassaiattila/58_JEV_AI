@@ -18,11 +18,19 @@ service did not produce a result to pay for. `AzureDiRefused` is the subset wher
 analysis (or the request never left this machine): nothing was analysed, so nothing is billed. `AzureOutcomeUnknown`
 means the analysis was accepted, so it may be billed, but its result could not be read; the call log records it as
 uncertain and it is never repeated automatically.
+
+281: no message, log line or error chain holds the key. A key a request header cannot carry (a line break left by a
+value written over several lines, a letter outside Latin-1) is refused before any request is built, naming only its
+variable, and an error the HTTP client raises while it builds the request is named by its class alone, as its message
+may quote the header. Every other cause that reaches a message or the check's detail is masked
+(`jav.core.applog.redact`).
 """
 
 from __future__ import annotations
 
+import http.client
 import json
+import logging
 import os
 import time
 import urllib.error
@@ -32,10 +40,15 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from jav.core.applog import redact
 from jav.core.config import AZURE_DI_ENV_VARS
+
+log = logging.getLogger("jav.documents.azure_di")
 
 ENDPOINT_ENV, KEY_ENV = AZURE_DI_ENV_VARS
 _KEY_HEADER = "Ocp-Apim-Subscription-Key"
+_UNSENDABLE_KEY = f"{KEY_ENV} holds a character a request header cannot carry"
+_CAUSE_CHARS = 200
 MAX_RESPONSE_BYTES = 64 * 1024 * 1024  # a 12-page result is far below; a larger answer is refused, not read into memory
 _MAX_POLL_S = 10.0
 RETRY_STATUSES = frozenset({429, 500, 502, 503, 504})
@@ -117,6 +130,30 @@ def _retry_after(resp: Any, default: float, cap: float = _MAX_POLL_S) -> float:
         return default
 
 
+def _backoff(attempt: int, limits: Limits) -> float:
+    """281: the wait before a repeated start when the service names none: 1, 2, 4… s, never over the limit's longest
+    wait (`retry_max_wait_s`)."""
+    return min(limits.retry_max_wait_s, 2.0 ** attempt)
+
+
+def _cause(exc: BaseException) -> str:
+    """281: an error's class and message, for an error message or the check's detail. A `URLError` that wraps the
+    socket's error is named by that error. Masked first (`redact`, every known secret value), then cut, so that the cut
+    never leaves part of a secret unmasked. Only for errors raised after the request was built: those carry no key."""
+    inner = exc.reason if isinstance(exc, urllib.error.URLError) and isinstance(exc.reason, BaseException) else exc
+    return redact(f"{type(inner).__name__}: {inner}")[:_CAUSE_CHARS]
+
+
+def _request(url: str, key: str, body: bytes | None = None) -> urllib.request.Request:
+    """281: a request to the service with the key header (a POST when it has a body). A key with anything but visible
+    ASCII characters (a line break, a letter outside Latin-1) would make the HTTP client fail with the whole key in its
+    message; it is refused here, before anything is built or sent, naming only its variable (`AzureDiRefused`)."""
+    if not key or not all("!" <= ch <= "~" for ch in key):
+        raise AzureDiRefused(f"azure_di: {_UNSENDABLE_KEY}; nothing was sent")
+    headers = {_KEY_HEADER: key, **({"Content-Type": _CONTENT_TYPE} if body is not None else {})}
+    return urllib.request.Request(url, data=body, method="POST" if body is not None else "GET", headers=headers)
+
+
 def check_format(path: Path) -> None:
     """279: `AzureDiRefused` for a file the service does not read (by its extension)."""
     if Path(path).suffix.lower() not in SUFFIXES:
@@ -133,23 +170,42 @@ def check_sendable(path: Path, limits: Limits) -> None:
 
 def _start(url: str, body: bytes, key: str, limits: Limits, deadline: float) -> Any:
     """The analysis request, repeated while the service refuses it for load (`RETRY_STATUSES`) or the connection
-    cannot be made, at most `limits.retries` more times, waiting as the service asks (`Retry-After`) or 1, 2, 4… s."""
+    cannot be made, at most `limits.retries` more times, waiting as the service asks (`Retry-After`) or 1, 2, 4… s,
+    never longer than `limits.retry_max_wait_s`. 281: the last refusal's cause stays in the error's message and chain,
+    also when the time limit leaves no room for another repeat. A request that cannot be built (a key a header cannot
+    carry, or an error the HTTP client raises while building it) is refused at once, as nothing was sent, and its
+    message names the error's class only: the HTTP client's message may quote the key. An answer lost after the
+    document was sent (a reset, a broken status line) is an unknown outcome, never repeated by itself."""
     attempt = 0
     while True:
-        request = urllib.request.Request(url, data=body, method="POST", headers={_KEY_HEADER: key, "Content-Type": _CONTENT_TYPE})
+        request = _request(url, key, body)  # 281: a key a header cannot carry stops here, before anything is sent
+        unbuilt = None
         try:
             return urllib.request.urlopen(request, timeout=max(1.0, deadline - time.monotonic()))
         except urllib.error.HTTPError as exc:
+            failure, why = exc, f"the service refused the analysis (HTTP {exc.code})"
             if exc.code not in RETRY_STATUSES or attempt >= limits.retries:
-                raise AzureDiRefused(f"azure_di: the service refused the analysis (HTTP {exc.code})") from exc
-            wait = _retry_after(exc, 2.0 ** attempt, cap=limits.retry_max_wait_s)
+                raise AzureDiRefused(f"azure_di: {why}") from exc
+            wait = _retry_after(exc, _backoff(attempt, limits), cap=limits.retry_max_wait_s)
         except urllib.error.URLError as exc:
+            failure, why = exc, f"the service could not be reached ({_cause(exc)})"
             if attempt >= limits.retries:
-                raise AzureDiRefused(f"azure_di: the service could not be reached ({exc.reason})") from exc
-            wait = 2.0 ** attempt
+                raise AzureDiRefused(f"azure_di: {why}") from exc
+            wait = _backoff(attempt, limits)
+        except (ValueError, http.client.InvalidURL) as exc:  # 281: raised while the request is built: nothing was sent
+            unbuilt = type(exc).__name__
+        except (OSError, http.client.HTTPException) as exc:
+            # 281: urllib wraps only a failure while connecting or sending in URLError; an error here came while the
+            # answer was awaited (a reset, a broken status line), after the document was sent: Azure may have accepted
+            # it, so the outcome is unknown and a later run must not send it again by itself
+            lost = type(exc).__name__
+            raise AzureOutcomeUnknown(f"azure_di: the start's answer was lost ({lost}); the analysis may have been "
+                                      "accepted") from None
+        if unbuilt is not None:  # raised outside the handler, so that no error in its chain carries the key
+            raise AzureDiRefused(f"azure_di: the analysis request could not be built ({unbuilt}); nothing was sent")
         attempt += 1
         if time.monotonic() + wait >= deadline:
-            raise AzureDiRefused("azure_di: the service kept refusing the analysis until the time limit")
+            raise AzureDiRefused(f"azure_di: {why}, and the time limit leaves no room to repeat the start") from failure
         time.sleep(wait)
 
 
@@ -175,7 +231,7 @@ def analyze(path: Path, *, model: str, api_version: str, limits: Limits, pages: 
         if time.monotonic() >= deadline:
             raise AzureOutcomeUnknown(f"azure_di: no result within {limits.timeout_s} s")
         time.sleep(wait)
-        poll = urllib.request.Request(operation, method="GET", headers={_KEY_HEADER: key})
+        poll = _request(operation, key)  # 281: the one builder of a request carrying the key
         try:
             with urllib.request.urlopen(poll, timeout=max(1.0, deadline - time.monotonic())) as resp:
                 answer = _read_json(resp)
@@ -187,7 +243,7 @@ def analyze(path: Path, *, model: str, api_version: str, limits: Limits, pages: 
             raise AzureOutcomeUnknown(f"azure_di: the result could not be read (HTTP {exc.code})") from None
         except AzureOutcomeUnknown:
             raise
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, http.client.HTTPException) as exc:  # 281: or a broken or cut answer
             raise AzureOutcomeUnknown(f"azure_di: the result could not be read ({type(exc).__name__})") from None
         status = answer.get("status")
         if status == "succeeded":
@@ -207,40 +263,69 @@ def analyze_read(path: Path, *, model: str, api_version: str, timeout_s: float, 
 @dataclass(frozen=True)
 class CheckResult:
     """279: the outcome of the free check. `ok`: the endpoint answered and accepted the key. `reason`: why not
-    (`not_configured`, `not_https`, `refused_key` for 401/403, `not_found` for 404, `http_<code>`, `unreachable`,
-    `bad_answer`). `custom_models`: what the resource reported (its custom-model count and limit), as a sign that the
-    answer came from a Document Intelligence resource."""
+    (`not_configured`, also for a key a request header cannot carry or a request the HTTP client could not build;
+    `not_https`, `refused_key` for 401/403, `not_found` for 404, `http_<code>`, `unreachable` when no answer came,
+    `bad_answer` for an answer that is not JSON, too large or without the resource's details). `custom_models`: what
+    the resource reported (its custom-model count and limit), as a sign that the answer came from a Document
+    Intelligence resource. 281: `detail`, the cause of a failed check (the error's class and, after the request was
+    built, its message; or what the answer lacked), masked; never the answer itself or the key."""
 
     ok: bool
     reason: str | None = None
     host: str | None = None
     custom_models: dict[str, Any] | None = None
+    detail: str | None = None
 
 
 def check(*, api_version: str, timeout_s: float = 15.0) -> CheckResult:
     """279: a free check of the endpoint and the key: the resource's details (`GET /documentintelligence/info`, the
     SDK's `get_resource_details`), which analyse nothing and are not billed. The key is sent only to the configured
-    https host; the answer is never logged."""
+    https host; the answer is never logged. 281: every failed check is logged with its cause, which its `detail`
+    keeps."""
     if not configured():
-        return CheckResult(False, "not_configured")
+        return _check_failed("not_configured", None, f"{ENDPOINT_ENV} and {KEY_ENV} are not both set")
     try:
         endpoint, base = _base()
     except AzureDiError:
-        return CheckResult(False, "not_https")
+        return _check_failed("not_https", None, f"{ENDPOINT_ENV} must be an https address")
+    host = endpoint.hostname
     url = f"{base}/documentintelligence/info?{urllib.parse.urlencode({'api-version': api_version})}"
-    request = urllib.request.Request(url, method="GET", headers={_KEY_HEADER: os.environ[KEY_ENV].strip()})
     try:
-        with urllib.request.urlopen(request, timeout=timeout_s) as resp:
-            answer = _read_json(resp)
+        request = _request(url, os.environ[KEY_ENV].strip())
+    except AzureDiRefused:  # 281: a key that cannot be sent is no usable configuration; nothing was built
+        return _check_failed("not_configured", host, _UNSENDABLE_KEY)
+    try:
+        resp = urllib.request.urlopen(request, timeout=timeout_s)
     except urllib.error.HTTPError as exc:
         reason = "refused_key" if exc.code in (401, 403) else "not_found" if exc.code == 404 else f"http_{exc.code}"
-        return CheckResult(False, reason, endpoint.hostname)
-    except (OSError, ValueError, AzureOutcomeUnknown):
-        return CheckResult(False, "unreachable", endpoint.hostname)
+        return _check_failed(reason, host, _cause(exc))
+    except OSError as exc:  # no answer: the connection, the TLS handshake or the sending failed
+        return _check_failed("unreachable", host, _cause(exc))
+    except ValueError as exc:  # 281: the HTTP client could not build the request: nothing was sent, and no answer came
+        return _check_failed("not_configured", host, f"the request could not be built ({type(exc).__name__})")
+    except http.client.InvalidURL as exc:  # 281: the endpoint's address cannot be used (a port that is no number)
+        return _check_failed("not_configured", host, f"the endpoint's address cannot be used ({type(exc).__name__})")
+    except http.client.HTTPException as exc:  # 281: no usable answer (a broken status line, a header too long)
+        return _check_failed("unreachable", host, _cause(exc))
+    with resp:
+        try:
+            answer = _read_json(resp)
+        except (OSError, http.client.HTTPException) as exc:  # the answer broke off while it was read (281: or was cut)
+            return _check_failed("unreachable", host, _cause(exc))
+        except (ValueError, AzureOutcomeUnknown) as exc:  # 281: an answer came, but not JSON (or UTF-8), or too large
+            return _check_failed("bad_answer", host, _cause(exc))
     models = answer.get("customDocumentModels") if isinstance(answer, dict) else None
     if not isinstance(models, dict):
-        return CheckResult(False, "bad_answer", endpoint.hostname)
-    return CheckResult(True, None, endpoint.hostname, {k: models.get(k) for k in ("count", "limit")})
+        return _check_failed("bad_answer", host, "the answer has no customDocumentModels object")
+    return CheckResult(True, None, host, {k: models.get(k) for k in ("count", "limit")})
+
+
+def _check_failed(reason: str, host: str | None, detail: str) -> CheckResult:
+    """281: a failed check, logged with its cause. The cause is masked (`redact`) and never holds the answer or the
+    key."""
+    detail = redact(detail)
+    log.warning("Azure check failed: %s (%s)", reason, detail)
+    return CheckResult(False, reason, host, detail=detail)
 
 
 def evidence(result: dict[str, Any]) -> dict[str, Any]:

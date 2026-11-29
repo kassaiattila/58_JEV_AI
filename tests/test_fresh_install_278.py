@@ -106,12 +106,21 @@ def test_a_failed_download_is_an_outcome_not_a_crash(tmp_path, monkeypatch) -> N
     assert "URLError" in outcomes[0].detail
 
 
-def test_a_source_that_is_not_https_is_refused(monkeypatch) -> None:
+def test_a_source_that_is_not_https_is_refused(tmp_path, monkeypatch) -> None:
     real = tessdata._settings
     monkeypatch.setattr(tessdata, "_settings", lambda: {**real(), "language_packs": {
         "source": "http://example.invalid/{name}.traineddata", "files": {"hun": "0" * 64}}})
+    # 281 (P1): the test's own folder; a relative one left an empty `unused/` in the working directory every run
+    workdir, folder = tmp_path / "workdir", tmp_path / "tessdata"
+    workdir.mkdir()
+    monkeypatch.chdir(workdir)
+    asked: list[str] = []
     with pytest.raises(tessdata.LanguagePackError, match="https"):
-        tessdata.fetch(Path("unused"), opener=_opener({}, []))
+        tessdata.fetch(folder, opener=_opener({}, asked))
+    assert asked == []  # the address that is not https was never asked for
+    assert list(workdir.iterdir()) == []  # nothing was written into the working directory
+    # `fetch` makes the folder before it reads the source; nothing was downloaded into it
+    assert not folder.exists() or list(folder.iterdir()) == []
 
 
 def _no_engine(*_a, **_k):

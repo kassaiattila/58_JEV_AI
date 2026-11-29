@@ -71,6 +71,12 @@ without commit or close. Approval prevents adding another publication.
 Result-version fingerprints include immutable evidence identities. Their read
 path verifies saved artifacts before a cached result can be returned. Missing,
 redirected or changed evidence fails explicitly; it is never silently reparsed.
+The input guard refuses a link or a parent step in a file's own path and a file
+swapped while it is opened; a folder above the file reached through a short
+(8.3) name, a junction or a mapped drive is followed, and what is
+read there is bound by its digest. A file found by walking a selected folder
+must still lie inside that folder when it is read, and a saved reading's files
+inside the reading's own folder.
 
 ## Outcomes and receipts
 

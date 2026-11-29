@@ -105,6 +105,16 @@ def test_an_error_response_is_a_definite_failure_with_a_todo(weak_scan, keys):
     assert ocr.escalation_review_reasons(pdf.ocr) == ["ocr:escalation_blocked:unavailable"]
 
 
+def test_an_unavailable_escalation_logs_its_cause(weak_scan, keys, caplog):
+    """281: the escalation's to-do names no cause, so the cause goes to the log (it was silent before)."""
+    refused = urllib.error.HTTPError(ENDPOINT, 401, "Unauthorized", {}, io.BytesIO(b'{"error": {"code": "401"}}'))
+    with patch("urllib.request.urlopen", FakeAzure(post=refused)), caplog.at_level("WARNING", logger="jav.documents.ocr"):
+        pdf, escalated = _escalate(weak_scan)
+    assert not escalated and pdf.ocr["escalation_blocked"] == "unavailable"
+    lines = [r.getMessage() for r in caplog.records if r.name == "jav.documents.ocr"]
+    assert any(line.startswith(f"OCR escalation of {weak_scan.name} unavailable: ") for line in lines), lines
+
+
 def test_a_failed_analysis_is_a_definite_failure(weak_scan, keys):
     with patch("urllib.request.urlopen", FakeAzure([{"status": "failed", "error": {"code": "InvalidContent"}}])):
         pdf, escalated = _escalate(weak_scan)

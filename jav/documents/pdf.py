@@ -286,5 +286,7 @@ def read_document(path: str | Path, *, ocr: bool = True, every_page: bool = Fals
 
     try:
         return ocr_pdf(path, page_count=pdf.page_count, **({"max_pages": pdf.page_count} if every_page else {}))
-    except OcrUnavailableError:
+    except OcrUnavailableError as exc:  # 281: no longer silent; the document goes on without its recognised text
+        logging.getLogger("jav.documents.pdf").warning("OCR of %s unavailable: %s: %s", Path(path).name,
+                                                       type(exc).__name__, exc)
         return pdf

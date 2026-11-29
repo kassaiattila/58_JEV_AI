@@ -11,7 +11,8 @@ Engine (configs/ocr.json `engine`): `auto` = native tesseract (5.4 installed on 
 legacy sidecar's Docker image is no longer an engine, so the framework depends on nothing of the legacy project. With
 no local engine, `NoOcrEngine`: the flow escalates straight to Azure when the run allows it (`ocr_with_escalation`),
 otherwise it goes to the `needs_ocr` terminal with a to-do and does not crash. Azure Document Intelligence is the paid
-engine (`jav/documents/azure_di.py`), reached only directly with this installation's own endpoint and key.
+engine (`jav/documents/azure_di.py`), reached only directly with this installation's own endpoint and key. 281: an
+engine name that is none of `ENGINES` is `UnknownOcrEngine`, never read as a missing local engine.
 
 Disk cache `runs/ocr/<doc sha256>_<output-settings hash>_<tesseract version>.json` (PII, like the JEV cache): a second
 golden run needs no OCR, and the determinism measurement does not repeat the OCR (OCR is deterministic; we measure JEV).
@@ -23,6 +24,7 @@ from __future__ import annotations
 
 import csv
 import hashlib
+import http.client
 import io
 import json
 import logging
@@ -111,6 +113,12 @@ class NoOcrEngine(OcrUnavailableError):
     """279: no local engine on this machine (the native tesseract is not installed; the Docker engine is gone)."""
 
 
+class UnknownOcrEngine(OcrUnavailableError):
+    """281 (O1): the requested engine name is none of `ENGINES` (a mistyped parameter, `JAV_OCR_ENGINE` or
+    `configs/ocr.json` `engine`). Deliberately not a `NoOcrEngine`: the escalation hands a scan to the paid Azure only
+    when the local engine is truly missing, never because of a typo."""
+
+
 class OcrEngineFailed(OcrUnavailableError):
     """265 (code review AI-02): the OCR engine hung (over its time limit) or failed on a page."""
 
@@ -158,19 +166,26 @@ def native_exe() -> str | None:
 
 
 ENGINE_ENV = "JAV_OCR_ENGINE"  # runtime override (native / azure_di) for measurements; config = default
+ENGINES = ("auto", "native", "azure_di")  # 281 (O1): the engine names `engine` accepts
 
 
 @lru_cache(maxsize=None)
 def engine(want: str | None = None) -> str:
-    """`native` | `azure_di`, by the requested engine (parameter > env > config `engine`: auto / native / azure_di)
-    and by availability; `NoOcrEngine` if the local one is missing. `azure_di` is PAID: `auto` never picks it. 279: the
-    legacy Docker engine is gone; asking for it is an error that says so."""
+    """`native` | `azure_di`, by the requested engine (parameter > env > config `engine`: one of `ENGINES`) and by
+    availability; `NoOcrEngine` if the local one is missing. `azure_di` is PAID: `auto` never picks it. 279: the
+    legacy Docker engine is gone; asking for it is an error that says so. 281 (O1): any other name is
+    `UnknownOcrEngine`, so a typo is never read as a missing local engine (which the escalation hands to Azure); the
+    retired `docker` is one too, with its own message."""
     want = want or os.environ.get(ENGINE_ENV) or _CFG["engine"]
     if want == "azure_di":
         return "azure_di"
     if want == "docker":
-        raise NoOcrEngine("the Docker OCR engine (the legacy sidecar's image) was removed in 279; use native or azure_di")
-    if want in ("auto", "native") and native_exe():
+        raise UnknownOcrEngine("the Docker OCR engine (the legacy sidecar's image) was removed in 279; use native or "
+                               "azure_di")
+    if want not in ENGINES:
+        raise UnknownOcrEngine(f"unknown OCR engine {want!r}: the allowed values are {', '.join(ENGINES)} (the "
+                               f"parameter, {ENGINE_ENV} or configs/ocr.json engine)")
+    if native_exe():
         return "native"
     raise NoOcrEngine(f"no OCR engine ({want}): the native tesseract is not installed ({', '.join(_TESS['exe_candidates'])};"
                       " docs/guides/SETUP.md section 3)")
@@ -243,7 +258,8 @@ def azure_words(path: Path, *, pages: str | None = None) -> tuple[list[list[dict
         failure = OcrUnavailableError(f"azure_di: {exc}")
         failure.known_outcome = _calls().Outcome(response=None, model=AZURE_DI_MODEL, cost_usd=Decimal(0))  # type: ignore[attr-defined]
         raise failure from exc
-    except (azure_di.AzureDiError, azure_di.AzureOutcomeUnknown, OSError, ValueError) as exc:
+    except (azure_di.AzureDiError, azure_di.AzureOutcomeUnknown, OSError, ValueError,
+            http.client.HTTPException) as exc:  # 281: an answer the HTTP client could not read, too
         raise OcrUnavailableError(f"azure_di: {exc}") from exc
     save_recognition(found)  # 123: the original, for a verifiable handover to the native reader
     return azure_evidence_words(found)
@@ -633,7 +649,8 @@ def ocr_with_escalation(path: str | Path, *, page_count: int | None = None, use_
     thresholds and escalation is enabled (configs/ocr.json), the text of the more accurate, paid engine (`azure_di`)
     goes on. Returns (PdfText, whether escalated). If escalation is unavailable, the local result stays; 121: the
     reason is kept in the signals (`escalation_blocked`), and the flow raises a to-do for it (`escalation_review_reasons`).
-    279: with no local engine on the machine, Azure stands in when the rule allows it (`_without_local`)."""
+    279: with no local engine on the machine, Azure stands in when the rule allows it (`_without_local`). 281 (O1): an
+    unknown engine name (`UnknownOcrEngine`) is not a missing engine; it goes back to the caller and never to Azure."""
     try:
         first = ocr_pdf(path, page_count=page_count, use_cache=use_cache)
     except NoOcrEngine as missing:
@@ -653,7 +670,8 @@ def ocr_with_escalation(path: str | Path, *, page_count: int | None = None, use_
         first.ocr["escalation_blocked"] = exc.reason
         inputs["attempt"] = {"blocked": exc.reason}
         return first, False
-    except OcrUnavailableError:  # 121: the call failed or its outcome is unknown; before 121 this was silent
+    except OcrUnavailableError as exc:  # 121: the call failed or its outcome is unknown; before 121 this was silent
+        log.warning("OCR escalation of %s unavailable: %s: %s", Path(path).name, type(exc).__name__, exc)  # 281
         first.ocr["escalation_blocked"] = "unavailable"
         inputs["attempt"] = {"blocked": "unavailable"}
         return first, False
@@ -805,6 +823,7 @@ def status() -> dict[str, Any]:
     except OcrUnavailableError as exc:
         out["engine"] = None
         out["error"] = str(exc)
+        out["error_kind"] = type(exc).__name__  # 281: a mistyped engine name is no missing installation
     packs = tessdata.state(tessdata_dir())  # 278: the required ones missing, and pinned ones that differ
     out["tessdata"] = packs["present"]
     out["tessdata_dir"] = packs["folder"]

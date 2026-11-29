@@ -501,15 +501,17 @@ def item_result(run_id: str, item_id: str) -> dict[str, Any]:
     lists = {f: {"columns": list_columns(pack, f, machine.get(f))} for f, k in pack.fields.items() if k == "list"} if pack else {}
     simple = {f for f, k in pack.fields.items() if k != "list"} if pack else set()
     reasons = work_runs.item_reasons(run_id, item_id)
-    from jav.documents import isolated_pdf, page_image
+    from jav.documents import image_input, isolated_pdf, page_image
 
     src = work.source_file(item)  # the source instance if the item has one
     kind = item_kinds.of(item)  # 136: a statement read from a tabular export has no page image (177: the kind says)
     try:
         n_pages = page_image.page_count(src) if src.is_file() and kind.page_image else None
-    except (OSError, RuntimeError, isolated_pdf.PdfReaderError, isolated_pdf.PdfReaderLimit):
-        # a damaged PDF (in-process pypdfium: RuntimeError) or one over the isolated reader's limits (077): the word
-        # layer's page count is used
+    except (OSError, RuntimeError, isolated_pdf.PdfReaderError, isolated_pdf.PdfReaderLimit,
+            image_input.ImageUnreadable):
+        # a damaged PDF (in-process pypdfium: RuntimeError), one over the isolated reader's limits (077), or a TIFF the
+        # image reader cannot decode or that has more frames than the input limit (kalib-281): the word layer's page
+        # count is used (the worker records the reason as the item's failure)
         n_pages = None
     return {"run_id": run_id, "item_id": item_id, "kind": kind.name, "page_count": n_pages,
             "extraction": dp, "correction": corr, "engine": None if kind.by_code else engine,  # 136: a statement read by code
