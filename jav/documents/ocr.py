@@ -155,6 +155,11 @@ class NoPageListed(ValueError):
     """282: a page list without a page: the caller's mistake (`ocr_pages`)."""
 
 
+class EscalationOverPageCap(ValueError):
+    """282: a caller asked the scanned pages' escalation together with a page cap larger than the regular one: the paid
+    engine reads at most as many pages as the local recognition (`configs/ocr.json` `max_pages`)."""
+
+
 class PdfRenderLimit(OcrUnavailableError):
     """077: rendering the page images went over the isolated PDF reader's time or memory limit (`jav/documents/isolated_pdf.py`,
     `pdf_reader` in `configs/service.json`); the process raises a to-do (`ocr:unavailable:PdfRenderLimit`)."""
@@ -887,9 +892,9 @@ def _escalate_pages(path: Path, local: RecognisedPages | None, taken: list[int],
     """282: the escalation rule of a whole scan (`escalation_rule`) applied to a text document's scanned pages: weak
     local words (or no local engine at all, 279) asked of the paid engine for those pages only, within the run's Azure
     budget. Returns the recognition that goes on (the local one, the paid one, or None without either), what the
-    decision read (traced with the document's save, as a whole scan's) and the reason a blocked attempt gives. The paid
-    answer  is read (`attempt.read`) when it answered every page asked; without a local engine,
-    when it answered any (those pages go on, the others stay unread)."""
+    decision read (traced with the document's save, as a whole scan's) and the reason a blocked attempt gives. Beside
+    local words, a paid answer that left out a page asked is blocked as `unavailable`, as a failed call (the local
+    words go on, with its to-do); without a local engine the pages it answered go on and the others stay unread."""
     first = local.signals if local is not None else {}
     inputs = {**escalation_inputs(local.engine if local is not None else None, first), "pages": taken}
     if not escalation_rule(inputs)["attempt"]:
@@ -903,8 +908,10 @@ def _escalate_pages(path: Path, local: RecognisedPages | None, taken: list[int],
         log.warning("OCR escalation of pages %s of %s unavailable: %s: %s", taken, path.name, type(exc).__name__, exc)
         inputs["attempt"] = {"blocked": "unavailable"}
         return local, inputs, "unavailable"
-    read = bool(second.pages) if local is None else set(second.pages) == set(taken)
-    inputs["attempt"] = {"read": read, "mean_conf": second.signals.get("mean_conf")}
+    if local is not None and set(second.pages) != set(taken):  # logged by `azure_recognise_pages`
+        inputs["attempt"] = {"blocked": "unavailable"}
+        return local, inputs, "unavailable"
+    inputs["attempt"] = {"read": bool(second.pages), "mean_conf": second.signals.get("mean_conf")}
     return (second if escalation_rule(inputs)["text"] == "escalated" else local), inputs, None
 
 
@@ -943,12 +950,12 @@ def read_scanned_pages(pdf: PdfText, path: str | Path, *, use_cache: bool = True
     escalation rule (`_escalate_pages`): weak local words, or no local engine at all, are asked of the paid engine for
     those pages only, within the run's Azure budget; `page_recognition` keeps what the decision read (`escalation`), a
     block's reason (`escalation_blocked`) and, for the paid words, `escalated_from`. Only within the regular page cap
-    (a larger `max_pages` with it is a `ValueError`): the paid engine reads at most as many pages as the local one. The
+    (a larger `max_pages` with it is `EscalationOverPageCap`): the paid engine reads at most as many pages as the local one. The
     documents reader (`pdf.read_document`: the evals, the every-page reading) stays local, as for a whole scan."""
     from jav.documents.isolated_pdf import PdfReaderError
 
     if escalate and max_pages is not None:
-        raise ValueError("the scanned pages escalate within the regular page cap only")
+        raise EscalationOverPageCap("the scanned pages escalate within the regular page cap only")
     scans = list(pdf.pages_without_text)
     if not pdf.has_text_layer or not scans:
         return pdf
