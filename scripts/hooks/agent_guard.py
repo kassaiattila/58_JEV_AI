@@ -22,8 +22,9 @@ Subcommands (the hooks are registered in `.claude/settings.json`, through `scrip
   repository or its worktrees, and no start of a `jav-implementer` (only the lead starts one). A refusal exits with
   code 2 and is logged to `runs/parallel/guard.log` of the main checkout (best effort: a log that cannot be written
   does not undo a refusal). An input that is not a JSON object, and a failure of the guard, are refused for a helper
-  agent and for the lead's start of a `jav-implementer`, and warned about for the lead's other calls and for a
-  helper's hand-back (a helper that has finished is never trapped). A warning ends
+  agent and for the lead's start of a `jav-implementer`, and warned about for the lead's other calls. A helper's
+  hand-back is never refused for a failure of the guard: a reviewer's or an implementer's report goes on with a
+  warning, another helper's report is not checked at all, so a helper that has finished is never trapped. A warning ends
   the process with code 3 (`WARNING_EXIT`), which `run_hook.sh` turns into 1, so the launcher tells it from Python's
   own exit 1 (a guard that failed before it could decide, a syntax error say), which it refuses for a helper.
 - The implementer's final report (SubagentHandback, and `implementer-stop` on SubagentStop for a plain final message)
@@ -424,6 +425,10 @@ def pre_tool_use(payload: dict) -> int:
         return reviewer_handback(payload)
     if payload.get("tool_name") == HANDBACK and payload.get("agent_type") == IMPLEMENTER:
         return implementer_handback(payload)
+    if payload.get("tool_name") == HANDBACK and payload.get("agent_type"):
+        # 281: another helper's report: nothing of it is checked or recorded, so nothing is read for it either, and a
+        # guard that would fail here cannot trap a helper that has finished (the launcher lets it go on too)
+        return 0
     subagent = ""
     lead_starts_agent = payload.get("tool_name") == "Agent" and not payload.get("agent_type")
     unnoted = False

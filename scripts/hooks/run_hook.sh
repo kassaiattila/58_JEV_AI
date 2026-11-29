@@ -19,7 +19,7 @@
 # A missing hook script is never run: Python would exit 2 by itself, which would read as the guard's refusal of every
 # call, the lead's too; it is handled as a hook that did not decide.
 # A guard that runs and fails refuses on its own (agent_guard.py: exit 2 for a helper and an implementer's start; a
-# helper's hand-back goes on with exit 1, visibly).
+# helper's hand-back goes on).
 #
 # Usage: sh "$CLAUDE_PROJECT_DIR/scripts/hooks/run_hook.sh" [--guard] <script.py> [arguments...]
 # shell builtins only: every external program costs tens of milliseconds on Windows, on every tool call
@@ -77,9 +77,14 @@ if [ "$guard" = yes ]; then
   input=$(cat)
   case "$input" in
     '') exit 2 ;;  # read already: a helper cannot be told from the lead
-    # a helper that has finished is never trapped; quotes inside a string value are escaped, so only the payload's own
-    # tool name matches
+  esac
+  # a helper that has finished is never trapped. Quotes inside a string value are escaped, so only a key matches; an
+  # input naming the key twice is left to the refusals below, so a nested key cannot pass for the payload's own
+  case "$input" in
+    *'"tool_name"'*'"tool_name"'*) ;;
     *'"tool_name": "SubagentHandback"'*|*'"tool_name":"SubagentHandback"'*) exit 1 ;;
+  esac
+  case "$input" in
     *'"agent_type"'*) exit 2 ;;
     *'"subagent_type"'*'jav-implementer'*) exit 2 ;;  # no implementer starts unchecked
   esac
