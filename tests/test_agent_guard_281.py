@@ -903,6 +903,7 @@ def _run_raw(guard, monkeypatch, capsys, command: str, raw: str) -> tuple[int, s
     ('{"agent_type":"Explore","tool_name":"SubagentHandback",', 1),
     ('{"agent_type": "Explore", "tool_name": "Write", "tool_input": {"tool_name": "SubagentHandback"', 2),
     ('{"agent_type": "Explore", "tool_name": "Bash", "tool_input": {"command": "echo \\"SubagentHandback\\"', 2),
+    ('{"agent_type":"Explore","tool_name":"Write","tool_input":{"file_path":"SubagentHandback"', 2),  # another key's value
 ])
 def test_an_unreadable_input_is_refused_for_a_helper_and_warned_about_for_the_lead(guard, monkeypatch, capsys, raw,
                                                                                    expected) -> None:
