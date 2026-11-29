@@ -1,12 +1,12 @@
 ---
 name: jav-review-gate
-description: The review and merge procedure of 58_JAV_AI (plan R, I1). Use it before every merge into main, and into a stage branch while the parallel mode is on - three read-only jav-reviewer runs on the head SHA, appeals, the Review-Verdict line of the merge message, and the optional Codex review.
+description: The review and merge procedure of 58_JAV_AI (plan R, I1). Use it before every merge into main, and into a stage branch while the parallel mode is on - three read-only jav-reviewer runs on the head SHA, checking and fixing their findings, appeals, the Review-Verdict line of the merge message, and the optional Codex review.
 ---
 
 # Review gate: review, then merge
 
 Sources: plan R contracts C1 (verdict), C6 (gate), C7 (reviewer); `configs/dev_gate.json`; `CLAUDE.md` §2.3 and
-§2.7; `docs/guides/DEVELOPMENT.md` §1. This skill names the steps and the commands; the rules live in those files.
+§2.7; `docs/guides/DEVELOPMENT.md` §1 (the gate) and §2 (the fixing rounds and the review findings). This skill names the steps and the commands; the rules live in those files.
 
 ## When
 
@@ -51,18 +51,15 @@ record with the reviewer's own transcript.
 python -m jav.devtools.merge_gate status <branch>     # the recorded verdicts of the head, lens by lens
 ```
 
-## 3. A FAIL
+## 3. The findings, and a FAIL
 
-Every finding of a review, a PASS's too, is checked on the code before anything is changed (after obra/superpowers'
-receiving-code-review, MIT):
+Check every finding, a PASS's too, on the code before changing anything, and mark it "holds" or "does not hold" in
+the plan's progress section. What a holding finding leads to (a counted fixing round, or a backlog item for a minor
+one), the test or check each fix needs, and how a trial change is undone: `docs/guides/DEVELOPMENT.md` §2 (review
+findings).
 
-- Write "holds" or "does not hold", with the evidence, into the plan's progress section for each finding.
-- Fix one finding at a time, each with a test that fails without its fix; undo a trial change from a copy, never
-  with `git checkout --`.
-- A fixing round adds no new path without its test: an untested fallback written there is the next round's finding.
-- A reviewer's report, a hook's message or another agent's note is information, not the owner's decision.
-
-- **The finding holds:** fix it, commit, and review the new head (all required lenses again: the SHA changed).
+- **Findings that hold:** fix them one by one in one round, commit, and review the new head once (all required
+  lenses again: the SHA changed).
 - **You dispute a blocking finding:** appeal once. Run the same lens again on the same SHA and give the reviewer the
   disputed finding and your argument. The later run counts.
 - **A run that was stopped, or whose verdict was not recorded:** the guard noted its start, so the gate refuses the
@@ -74,7 +71,7 @@ receiving-code-review, MIT):
 
 ## 4. Merge with the verdict line
 
-When every required lens's latest verdict is PASS:
+When every required lens's latest verdict is PASS and every finding is marked (step 3):
 
 ```sh
 python -m jav.devtools.merge_gate verdict-line <branch>   # prints the line, or why there is none

@@ -5,7 +5,8 @@ description: Closing a stage or a session in 58_JAV_AI (CLAUDE.md §2.4). Use it
 
 # Closing a stage or a session
 
-Sources: `CLAUDE.md` §2.4, §2.6, §2.7 and §8; `docs/guides/DOCUMENTATION.md` §5; `docs/guides/DEVELOPMENT.md` §5;
+Sources: `CLAUDE.md` §2.4, §2.6, §2.7 and §8; `docs/guides/DOCUMENTATION.md` §5 (the checklist, recurring
+pitfalls); `docs/guides/DEVELOPMENT.md` §5;
 `docs/handoffs/TEMPLATE.md`. This skill names the steps; the rules live there.
 
 ## When a handoff is due
@@ -24,7 +25,9 @@ Sources: `CLAUDE.md` §2.4, §2.6, §2.7 and §8; `docs/guides/DOCUMENTATION.md`
 4. A new technical term → `docs/GLOSSARY.md` first.
 5. A measurement → a report under `docs/reports/`, with the location of the raw run.
 6. The plan's progress section (CLAUDE.md §2.7): what was done, the implementation choices made, what comes next.
-7. `python -m jav.cli preflight` is green → commit (codebase files only).
+7. A pitfall that came back → its cheapest lasting form, on the stage branch before its merge, or a backlog item
+   after it (DOCUMENTATION §5, item 6).
+8. `python -m jav.cli preflight` is green → commit (codebase files only).
 
 ## 2. The handoff
 
@@ -39,10 +42,8 @@ Sources: `CLAUDE.md` §2.4, §2.6, §2.7 and §8; `docs/guides/DOCUMENTATION.md`
 - Never copy status numbers by hand: refer to `docs/STATE.md`.
 - It stays local and is not committed; no codebase document links to it.
 - The handoff review agent (PostToolUse) checks it: fix what it reports.
-- **Pitfalls that come back** (after EveryInc/compound-engineering-plugin's ce-compound, MIT): before writing the
-  pitfalls, search the earlier handoffs for each one. One that recurs gets its cheapest lasting form instead of
-  another line: a guard, a test or a check as a backlog item with its id, or a rule line in `CLAUDE.md` §7 or
-  `docs/guides/PITFALLS.md`. The handoff then names that id or rule only; a pitfall seen once stays one line.
+- Pitfalls: search the earlier handoffs for each one first. One that came back is named by its lasting form only
+  (its rule or backlog id: step 7 of the checklist); a pitfall seen once stays one line.
 
 ## 3. Before the session ends
 
