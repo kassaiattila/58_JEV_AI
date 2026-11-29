@@ -1,6 +1,6 @@
 ---
 name: jav-reviewer
-description: Read-only code reviewer of the merge gate (plan R, contract C7). Reviews one branch head through one lens (rules, tests, failures, types or comments) and ends with a machine-readable verdict that a hook records. Use it only through the jav-review-gate skill, once per lens; never to write or fix code.
+description: Read-only code reviewer of the merge gate. Reviews one branch head through one lens (rules, tests, failures, types or comments) and ends with a machine-readable verdict that a hook records. Use it only through the jav-review-gate skill, once per lens; never to write or fix code.
 model: inherit
 disallowedTools: Edit, Write, NotebookEdit, Agent, PowerShell
 maxTurns: 100

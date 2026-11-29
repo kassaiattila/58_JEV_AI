@@ -237,6 +237,24 @@ def test_inside_offline_no_request_leaves_and_everything_is_put_back(tmp_path) -
 _URLLIB_ENTRIES = {"urllib": (urllib.request, "urlopen"), "the Azure client": (azure_di, "_urlopen")}
 
 
+def _refusing_probes(monkeypatch, *, but: str | None = None) -> None:
+    """Every probe but `but` is refused as at the closed port, so only the probe under test decides, even on a machine
+    where something listens on that port (281)."""
+    import httpx2
+
+    def refused_urllib(request, timeout):
+        raise urllib.error.URLError(ConnectionRefusedError(10061, "refused"))
+
+    def refused_httpx2(self, url, **kwargs):
+        raise _connect_error(ConnectionRefusedError(10061, "refused"))
+
+    for entry, target in _URLLIB_ENTRIES.items():
+        if entry != but:
+            monkeypatch.setattr(*target, refused_urllib)
+    if but != "httpx2":
+        monkeypatch.setattr(httpx2.Client, "get", refused_httpx2)
+
+
 @pytest.mark.parametrize("entry", list(_URLLIB_ENTRIES))
 @pytest.mark.parametrize("reached", ["answered", "http_error"])
 def test_offline_does_not_start_when_a_urllib_entry_reaches_the_network(tmp_path, monkeypatch, entry, reached) -> None:
@@ -247,6 +265,7 @@ def test_offline_does_not_start_when_a_urllib_entry_reaches_the_network(tmp_path
             return io.BytesIO(b"{}")
         raise urllib.error.HTTPError(request.full_url, 404, "not found", {}, io.BytesIO(b""))
 
+    _refusing_probes(monkeypatch, but=entry)
     monkeypatch.setattr(*_URLLIB_ENTRIES[entry], reaching)
     environment = dict(os.environ)
     with pytest.raises(before_after.SnapshotError, match=f"the network is open for {entry}"):
@@ -255,24 +274,47 @@ def test_offline_does_not_start_when_a_urllib_entry_reaches_the_network(tmp_path
     assert dict(os.environ) == environment
 
 
+def _as_urllib_raises(reason: OSError) -> None:
+    """Raises `URLError` as urllib does: while it handles the socket's error, so that error is its context too."""
+    try:
+        raise reason
+    except OSError as err:
+        raise urllib.error.URLError(err)  # urllib's own form, without `from`
+
+
+def _raises(error: BaseException) -> None:
+    raise error
+
+
+URLLIB_FAILURES = {  # how the probe failed, and the cause its refusal must name (none of it in the earlier message)
+    "timeout": (lambda: _as_urllib_raises(TimeoutError("timed out")), "URLError; TimeoutError: timed out"),
+    "lookup": (lambda: _as_urllib_raises(OSError("no such host")), "URLError; OSError: no such host"),
+    "text_reason": (lambda: _raises(urllib.error.URLError("a reason that is no error")),
+                    "URLError: <urlopen error a reason that is no error>"),
+    "reset": (lambda: _raises(ConnectionResetError("reset while the answer was read")),
+              "ConnectionResetError: reset while the answer was read"),
+}
+
+
 @pytest.mark.parametrize("entry", list(_URLLIB_ENTRIES))
-@pytest.mark.parametrize("failure", [urllib.error.URLError(TimeoutError("timed out")),
-                                     urllib.error.URLError(OSError("no such host")),
-                                     urllib.error.URLError("a reason that is no error"),
-                                     ConnectionResetError("reset while the answer was read")])
+@pytest.mark.parametrize("failure", list(URLLIB_FAILURES))
 def test_offline_does_not_start_when_the_probe_fails_otherwise_than_at_the_closed_port(tmp_path, monkeypatch, entry,
                                                                                        failure) -> None:
     """281: only a connection refused at the closed port proves that nothing left; a timeout, a failed lookup or a
-    reset while the answer was read may follow a request that did."""
-    def failing(request, timeout):
-        raise failure
+    reset while the answer was read may follow a request that did. The refusal names the failure and its cause."""
+    make, expected = URLLIB_FAILURES[failure]
 
+    def failing(request, timeout):
+        make()
+
+    _refusing_probes(monkeypatch, but=entry)
     monkeypatch.setattr(*_URLLIB_ENTRIES[entry], failing)
     environment = dict(os.environ)
-    with pytest.raises(before_after.SnapshotError, match=f"the network check for {entry} failed otherwise"):
+    with pytest.raises(before_after.SnapshotError, match=f"the network check for {entry} failed otherwise") as raised:
         with before_after_replay.offline(tmp_path):
             pass
     assert dict(os.environ) == environment
+    assert f"({expected})" in str(raised.value)
 
 
 def _connect_error(cause: BaseException) -> Exception:
@@ -283,31 +325,68 @@ def _connect_error(cause: BaseException) -> Exception:
     return error
 
 
-@pytest.mark.parametrize("failure", ["read_timeout", "read_error", "remote_protocol", "connect_lookup"])
+def _as_the_library_raises(cause: BaseException) -> Exception:
+    """The chain the library builds: httpx2's error raised from httpcore2's, which the connection pool re-raised
+    `from None`, so the socket error is a suppressed context two levels down."""
+    import httpcore2
+
+    lower = httpcore2.ConnectError("the connection failed")
+    lower.__context__ = cause
+    lower.__suppress_context__ = True
+    return _connect_error(lower)
+
+
+@pytest.mark.parametrize("failure", ["read_timeout", "read_error", "remote_protocol", "connect_lookup",
+                                     "connect_lookup_as_raised"])
 def test_offline_does_not_start_when_the_httpx2_probe_fails_otherwise_than_at_the_closed_port(tmp_path, monkeypatch,
                                                                                               failure) -> None:
     """281: the JEV and OpenAI clients' library too: only a connection refused at the closed port proves that nothing
     left; a timeout or a reset while the answer was read, or a name that could not be looked up, may not."""
     import httpx2
 
-    errors = {"read_timeout": lambda: httpx2.ReadTimeout("timed out"), "read_error": lambda: httpx2.ReadError("reset"),
+    def wrapped(error: Exception, cause: BaseException) -> Exception:  # as httpcore2 maps a socket error: `from` it
+        error.__cause__ = cause
+        return error
+
+    errors = {"read_timeout": lambda: wrapped(httpx2.ReadTimeout("read"), TimeoutError("timed out")),
+              "read_error": lambda: wrapped(httpx2.ReadError("read"), ConnectionResetError("reset")),
               "remote_protocol": lambda: httpx2.RemoteProtocolError("broken answer"),
-              "connect_lookup": lambda: _connect_error(OSError("no such host"))}
+              "connect_lookup": lambda: _connect_error(OSError("no such host")),
+              "connect_lookup_as_raised": lambda: _as_the_library_raises(OSError("no such host"))}
 
     def failing(self, url, **kwargs):
         raise errors[failure]()
 
+    _refusing_probes(monkeypatch, but="httpx2")
     monkeypatch.setattr(httpx2.Client, "get", failing)
     environment = dict(os.environ)
-    with pytest.raises(before_after.SnapshotError, match="the network check for httpx2 failed otherwise"):
+    with pytest.raises(before_after.SnapshotError, match="the network check for httpx2 failed otherwise") as raised:
         with before_after_replay.offline(tmp_path):
             pass
     assert dict(os.environ) == environment
+    # 281: the library's failure (the stage it failed at) and its innermost cause are both named
+    expected = {"read_timeout": "ReadTimeout; TimeoutError: timed out", "read_error": "ReadError; ConnectionResetError: reset",
+                "remote_protocol": "RemoteProtocolError: broken answer",
+                "connect_lookup": "ConnectError; OSError: no such host",
+                "connect_lookup_as_raised": "ConnectError; OSError: no such host"}
+    assert f"({expected[failure]})" in str(raised.value)
 
 
 def test_a_connection_refused_deep_in_the_chain_counts_as_refused() -> None:
     assert before_after_replay._refused(_connect_error(ConnectionRefusedError(10061, "refused")))
     assert not before_after_replay._refused(_connect_error(OSError("no such host")))
+    two_levels = _connect_error(_connect_error(ConnectionRefusedError(10061, "refused")))  # as httpx2 wraps httpcore2
+    assert before_after_replay._refused(two_levels)
+    by_context = _connect_error(OSError("wrapped"))
+    by_context.__cause__.__context__ = ConnectionRefusedError(10061, "refused")  # raised while handling, not from
+    assert before_after_replay._refused(by_context)
+    hidden = _connect_error(OSError("the pool's connect error"))
+    hidden.__cause__.__context__ = ConnectionRefusedError(10061, "refused")
+    hidden.__cause__.__suppress_context__ = True  # as httpcore2's pool re-raises it `from None`: still the refusal
+    assert before_after_replay._refused(hidden)
+    looping = _connect_error(OSError("a loop"))
+    looping.__cause__.__cause__ = looping  # a chain that comes back to itself ends, without a refusal
+    assert not before_after_replay._refused(looping)
 
 
 def test_random_identifiers_repeat_per_item_inside_a_replay_only() -> None:

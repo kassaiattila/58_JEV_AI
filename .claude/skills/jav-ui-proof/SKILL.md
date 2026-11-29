@@ -5,7 +5,7 @@ description: Any change under ui/ in 58_JAV_AI (CLAUDE.md §9, DESIGN). Use it b
 
 # A changed screen
 
-Sources: `CLAUDE.md` §9 and §2.7; `docs/guides/DESIGN.md` (§7 the owner's rules; §2–§5 tokens, type, components and
+Sources: `CLAUDE.md` §9 (the frontend rules) and §2.7 (a visible change is a stop for the owner); `docs/guides/DESIGN.md` (§7 the owner's rules; §2–§5 tokens, type, components and
 tables; §6 checking a screen). This skill names the steps; the rules live there.
 
 ## Before

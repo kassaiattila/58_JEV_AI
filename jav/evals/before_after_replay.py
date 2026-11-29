@@ -47,6 +47,7 @@ from typing import Any
 from urllib.parse import quote
 
 from jav.ai import engine as engines
+from jav.core import applog
 from jav.evals import before_after
 from jav.evals.before_after import SnapshotError
 
@@ -188,16 +189,31 @@ def sample(c: sqlite3.Connection, size: int = SAMPLE_SIZE, *, answered: set[tupl
 
 # --- offline ------------------------------------------------------------------------------------------------------
 
-def _refused(exc: BaseException) -> bool:
-    """Whether a connection refused (`ConnectionRefusedError`) is in the error's chain, as httpx2 wraps it twice."""
-    seen: set[int] = set()
+def _whole_chain(exc: BaseException) -> list[BaseException]:
+    """The error, then the one it was raised from, else the one it was raised while handling (a suppressed context too):
+    httpcore2's connection pool re-raises the connect error `from None`, which hides the refusal under it from the
+    printed chain (and from `calls._chain`, which follows the printed chain). A cycle ends the walk."""
+    chain: list[BaseException] = []
     current: BaseException | None = exc
-    while current is not None and id(current) not in seen:
-        if isinstance(current, ConnectionRefusedError):
-            return True
-        seen.add(id(current))
+    while current is not None and all(current is not e for e in chain):
+        chain.append(current)
         current = current.__cause__ or current.__context__
-    return False
+    return chain
+
+
+def _refused(exc: BaseException) -> bool:
+    """Whether a connection refused (`ConnectionRefusedError`) is in the error's whole chain (httpx2 wraps it twice)."""
+    return any(isinstance(e, ConnectionRefusedError) for e in _whole_chain(exc))
+
+
+def _probe_failed(name: str, exc: BaseException) -> SnapshotError:
+    """The refusal to replay after a probe failed otherwise than at the closed port, naming the failure the library
+    raised (it says at which stage: `ConnectError` while connecting, `ReadError` while the answer was read) and its
+    innermost cause, masked and cut (`applog.error_line`), so the operator sees why (281)."""
+    inner = _whole_chain(exc)[-1]
+    cause = applog.error_line(inner, limit=200)
+    return SnapshotError(f"the network check for {name} failed otherwise than at the closed port "
+                         f"({cause if inner is exc else f'{type(exc).__name__}; {cause}'}): the replay does not start")
 
 
 def _network_closed() -> None:
@@ -212,8 +228,7 @@ def _network_closed() -> None:
             client.get(_NETWORK_PROBE)
     except httpx2.HTTPError as exc:
         if not (isinstance(exc, httpx2.ConnectError) and _refused(exc)):
-            raise SnapshotError(f"the network check for httpx2 failed otherwise than at the closed port "
-                                f"({type(exc).__name__}): the replay does not start") from exc
+            raise _probe_failed("httpx2", exc) from exc
     else:
         raise SnapshotError("the network is open for httpx2: the replay could reach a provider")
     from jav.documents import azure_di
@@ -228,11 +243,9 @@ def _network_closed() -> None:
             # 281: only a connection the closed port refused proves the request never left; any other failure (a reset
             # or a timeout while the answer was read, a name that could not be looked up) may follow a request that did
             if not isinstance(exc.reason, ConnectionRefusedError):
-                raise SnapshotError(f"the network check for {name} failed otherwise than at the closed port "
-                                    f"({type(exc.reason).__name__}): the replay does not start") from exc
+                raise _probe_failed(name, exc) from exc
         except OSError as exc:
-            raise SnapshotError(f"the network check for {name} failed otherwise than at the closed port "
-                                f"({type(exc).__name__}): the replay does not start") from exc
+            raise _probe_failed(name, exc) from exc
         else:
             raise SnapshotError(f"the network is open for {name}: the replay could reach a provider")
 

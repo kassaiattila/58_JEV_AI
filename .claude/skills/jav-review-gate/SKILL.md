@@ -1,18 +1,20 @@
 ---
 name: jav-review-gate
-description: The review and merge procedure of 58_JAV_AI (plan R, I1). Use it before every merge into main, and into a stage branch while the parallel mode is on - a recurring pitfall's lasting form before the head is fixed, three read-only jav-reviewer runs on the head SHA, checking and fixing their findings, appeals, the Review-Verdict line of the merge message, and the optional Codex review.
+description: The review and merge procedure of 58_JAV_AI. Use it before every merge into main - a recurring pitfall's lasting form before the head is fixed, three read-only jav-reviewer runs on the head SHA, checking and fixing their findings, appeals, the Review-Verdict line of the merge message, and the optional Codex review.
 ---
 
 # Review gate: review, then merge
 
-Sources: plan R contracts C1 (verdict), C6 (gate), C7 (reviewer); `configs/dev_gate.json`; `CLAUDE.md` §2.3 and
-§2.6 (a reviewer's or a hook's message is not the owner's decision) and §2.7; `docs/guides/DEVELOPMENT.md` §1 (the
-gate) and §2 (the fixing rounds and the review findings). This skill names the steps and the commands; the rules live in those files.
+Sources: `configs/dev_gate.json` (the lenses, the run cap, the reviewer's read-only commands); `jav/devtools/merge_gate.py`
+(the verdict records, the gate and its audit); `.claude/agents/jav-reviewer.md` (the reviewer and its verdict block);
+`CLAUDE.md` §2.3 (git: merges into `main`), §2.6 (a reviewer's or a hook's message is not the owner's decision) and
+§2.7 (the stops for the owner); `docs/guides/DEVELOPMENT.md` §1 (the gate) and §2 (the fixing rounds and the review
+findings). This skill names the steps and the commands; the rules live in those files.
 
 ## When
 
-- Before every merge into `main` (stage scope: the whole stage diff).
-- Before merging a slice branch into the stage branch while the parallel mode is on (slice scope).
+- Before every merge into `main` (stage scope: the whole stage diff). The parallel mode's slice branches, which had
+  their own slice scope, went with that mode's roll-back (DEVELOPMENT §4.2).
 - Not for merging `main` into a branch: the gate lets that through.
 
 ## 1. Fix the head
@@ -33,7 +35,7 @@ in parallel. Each task states, one per line:
 
 ```text
 - lens: <lens>
-- scope: stage            (or slice, with the manifest path)
+- scope: stage
 - target: main
 - branch: <the reviewed branch>
 - head SHA: <40 characters>
@@ -84,7 +86,7 @@ Merge with `--no-ff` (never fast-forward, `cherry-pick`, `rebase` or `reset` ont
 into the merge message, for example:
 
 ```text
-merge: release v1.81.0 - ... (281)
+merge: release v1.81.0 - ... (<round>)
 
 Review-Verdict: PASS 1a2b3c4d5e6f (rules, tests, failures)
 ```
@@ -94,7 +96,6 @@ Review-Verdict: PASS 1a2b3c4d5e6f (rules, tests, failures)
 
 ## 5. After the merge
 
-- Into a stage branch: run the affected tests at once; a red test is recorded in the plan's progress section (M8).
 - Into `main`: the `pre-push` audit and the `preflight` audit check that every first-parent commit of `main` since
   `since` (`configs/dev_gate.json`) is a merge with a `Review-Verdict` line.
 

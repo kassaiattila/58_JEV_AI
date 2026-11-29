@@ -10,7 +10,7 @@ This page is one part of the [architecture](../ARCHITECTURE.md); the overview li
 
 ## 16.5 Editors, settings pages and every kind of work as a process pack
 
-**An editor's save behaviour (the reassessment of 2026-10-26, F15, P12).** The interface's shared
+**An editor's save behaviour (the reassessment of 2026-10-26).** The interface's shared
 save behaviour (`ui/src/components/editing.ts`, `SaveConflict.tsx`): an editor's save line names its state (no change,
 changed, saving, saved, conflict, not known; `saveState`, `SaveLine`). Its unsaved work lives in the page's memory only,
 by what it edits (`keepWork`, `useWork`, `updateWork`: a quote's by its case and step), so it survives switching to

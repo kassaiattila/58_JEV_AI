@@ -138,6 +138,33 @@ def test_a_folder_holding_every_pack_needs_no_source(tmp_path, monkeypatch) -> N
     assert asked == []
 
 
+def test_a_pack_gone_since_the_check_still_has_its_source_checked(tmp_path, monkeypatch) -> None:
+    """281: a pack present when the sources are checked and gone by the time it is reached is fetched only from a
+    source that passes the same check."""
+    real = tessdata._settings
+    monkeypatch.setattr(tessdata, "_settings", lambda: {**real(), "language_packs": {
+        "source": "http://example.invalid/{name}.traineddata", "files": {"hun": "0" * 64}}})
+    folder = tmp_path / "tessdata"
+    folder.mkdir()
+    pack = folder / "hun.traineddata"
+    pack.write_bytes(b"there at the check")
+    real_path = tessdata._path
+
+    def vanishing(where, name):  # the second look, in the loop, finds it gone
+        path = real_path(where, name)
+        if vanishing.calls == 1:
+            path.unlink(missing_ok=True)
+        vanishing.calls += 1
+        return path
+
+    vanishing.calls = 0
+    monkeypatch.setattr(tessdata, "_path", vanishing)
+    asked: list[str] = []
+    with pytest.raises(tessdata.LanguagePackError, match="https"):
+        tessdata.fetch(folder, opener=_opener({}, asked))
+    assert asked == [] and not pack.exists()
+
+
 def _no_engine(*_a, **_k):
     raise ocr.OcrUnavailableError("no OCR engine (auto)")
 

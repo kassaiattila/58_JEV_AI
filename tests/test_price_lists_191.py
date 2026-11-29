@@ -222,3 +222,20 @@ def test_an_unknown_list_or_version_and_the_states_that_do_not_allow_it(db, tmp_
     price_lists.activate(pl, 1, actor="anna")
     with pytest.raises(price_lists.PriceListStateError):
         price_lists.activate(pl, 1, actor="anna")  # already active
+
+
+def test_the_refusal_names_each_problem_with_its_place_and_detail():
+    """281: the reader's failure code of an unreadable table used to be left out ("refused: unreadable"), so a failed
+    test under load could not say why the isolated reader refused the file."""
+    refused = price_lists.PriceListRefused({"problems": [price_lists._problem("unreadable", "", "timeout"),
+                                                         price_lists._problem("not_a_number", "Prices!B4", "five"),
+                                                         price_lists._problem("no_items")]})
+    assert str(refused) == "the price list was refused: unreadable (timeout); not_a_number Prices!B4 (five); no_items"
+
+
+def test_an_unreadable_table_is_refused_with_the_readers_code(db):
+    with pytest.raises(price_lists.PriceListRefused) as refused:
+        price_lists.add("Broken", "p.xlsx", b"PK\x03\x04 not a workbook", actor="anna")
+    problem = refused.value.check["problems"][0]
+    assert problem["code"] == "unreadable" and problem["detail"]
+    assert f"unreadable ({problem['detail']})" in str(refused.value)

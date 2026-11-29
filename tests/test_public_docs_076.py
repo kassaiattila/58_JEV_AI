@@ -60,6 +60,9 @@ FORBIDDEN = {
     "count of real items": re.compile(r"\b(?:\d+|two|three|four|five|six|seven|eight|nine|ten)\s+real\b", re.I),
     # 281: the code of a development slice ("slice O1"), which the stage-code pattern does not know
     "slice code": re.compile(r"\b[Ss]lices? [A-Z]\d{1,2}[a-z]?\b"),
+    # 281: a plan's or a review's bare code closing a parenthesis after a comma ("(the review of 2026-10-29, F07)",
+    # "(..., F15, P12)"); the reference flows M1-M3 and a code alone in parentheses ("Standard (S0)", "(F0)") stay allowed
+    "code closing a parenthesis": re.compile(r", (?!M\d\b)[A-Z]\d{1,2}[a-z]?(?:, [A-Z]\d{1,2}[a-z]?)*\)"),
 }
 
 
@@ -126,6 +129,11 @@ def test_public_doc_has_no_internal_information(doc):
         "| 209 its rule file | 240 an answer | 265 a parallel session |",
         "Slice O1: a mistyped OCR engine name.",
         "the plan's slice P3b",
+        "slices R2 and R3 were merged",
+        "the basis of the planned preview of a changed rule, P3d). A person's",
+        "**An editor's save behaviour (the reassessment of 2026-10-26, F15, P12).**",
+        "while a default was in use (the review of 2026-10-29, F07).",
+        "a code before a reference flow (the review, F07, M1)",
     ],
 )
 def test_patterns_catch_internal_information(line):
@@ -150,6 +158,8 @@ def test_patterns_catch_internal_information(line):
         "the review (Settings > Rules), a decision's rule file, plan the release; 15 → 7",
         "| 250 candidates | 120 | # 300 pages at most",
         "One slice: a commit or a few; commits per slice; the M1 flow",
+        "Choose a region and the pricing tier: Standard (S0) or free (F0)",
+        "- `jav/flows/flow_detect.py` (M1); the reference flows (M1, M2, M3)",
     ],
 )
 def test_patterns_leave_ordinary_text_alone(line):

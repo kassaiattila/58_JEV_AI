@@ -74,3 +74,118 @@ def test_every_skill_named_in_a_tracked_document_exists() -> None:
     assert not [(s, n) for s, n in named if not (SKILLS / n / "SKILL.md").is_file()]
     claude = {n for n in NAMED.findall(texts["CLAUDE.md"]) if not n.startswith(("jav-reviewer", "jav-implementer"))}
     assert claude and all((SKILLS / n / "SKILL.md").is_file() for n in claude), claude
+
+
+# --- 281: what a skill names exists, and it carries no internal code ----------------------------------------------
+
+AGENT_FILES = sorted((ROOT / ".claude" / "agents").glob("*.md"))
+NAMED_FILE = re.compile(r"`((?:[\w.-]+/)*[\w.-]+\.(?:md|json))`")
+GUIDES = {"CLAUDE.md": "CLAUDE.md", "DEVELOPMENT": "docs/guides/DEVELOPMENT.md",
+          "DOCUMENTATION": "docs/guides/DOCUMENTATION.md", "DESIGN": "docs/guides/DESIGN.md"}
+_ONE = r"§\d+(?:\.\d+)?(?:,? item \d+)?"
+# a guide's name, then its pointers: each may carry a gloss in parentheses, and they may run over a line break
+POINTER = re.compile(r"`?(CLAUDE\.md|docs/guides/(?:DEVELOPMENT|DOCUMENTATION|DESIGN)\.md|DEVELOPMENT|DOCUMENTATION|DESIGN)`?"
+                     rf"\s+({_ONE}(?:(?:\s*\([^)]*\))?(?:,|\s+and|,\s+and)?\s+{_ONE})*)")
+SECTION = re.compile(r"§(\d+)(?:\.(\d+))?(?:,? item (\d+))?")
+
+
+def _section(doc: str, number: str) -> list[str]:
+    """The lines of section `number` of a guide: from its `## N.` heading to the next heading of that level."""
+    lines = (ROOT / doc).read_text(encoding="utf-8").splitlines()
+    start = next((i for i, line in enumerate(lines) if re.match(rf"## {number}\.? ", line)), None)
+    assert start is not None, f"{doc} has no section {number}"
+    end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
+    return lines[start:end]
+
+
+def _points_to(doc: str, number: str, sub: str | None, item: str | None) -> bool:
+    """§N.M is the `### N.M` heading where section N has such headings, else its M-th top-level numbered point (a
+    point at the start of a line, not a nested one); `item K` is the K-th top-level point of that part."""
+    lines = _section(doc, number)
+    if sub:
+        heads = [i for i, line in enumerate(lines) if re.match(rf"###+ {number}\.\d+\b", line)]
+        if heads:
+            start = next((i for i in heads if re.match(rf"###+ {number}\.{sub}\b", lines[i])), None)
+            if start is None:
+                return False
+            lines = lines[start:next((i for i in heads if i > start), len(lines))]
+        elif not any(re.match(rf"{sub}\. ", line) for line in lines):
+            return False
+    return item is None or any(re.match(rf"{item}\. ", line) for line in lines)
+
+
+# made while the project runs, so a fresh checkout has none: the autopilot's question to the owner, the generated
+# state page (git-ignored, written by `python -m jav.cli docs` and the hooks)
+LOCAL_STATE = (".claude/autopilot/", "docs/STATE.md")
+
+
+def _missing_documents(text: str, root: Path = ROOT) -> list[str]:
+    """The paths with a folder that `text` names and that do not exist, leaving out internal paths, local state and
+    placeholders. A bare file name is out of scope: a bare name of an internal document (the handoff template) cannot
+    be told from a misspelt one."""
+    from jav.core import doc_scope
+
+    named = {m for m in NAMED_FILE.findall(text) if "/" in m}
+    return sorted(m for m in named if not doc_scope.is_internal(m) and "<" not in m
+                  and not m.startswith(LOCAL_STATE) and not (root / m).is_file())
+
+
+@pytest.mark.parametrize("path", SKILL_FILES + AGENT_FILES, ids=lambda p: p.relative_to(ROOT).as_posix())
+def test_every_document_a_skill_names_exists(path: Path) -> None:
+    assert not _missing_documents(path.read_text(encoding="utf-8"))
+
+
+def test_the_document_check_reports_a_missing_path_and_spares_local_state(tmp_path) -> None:
+    """In a checkout holding only the design guide, as a fresh one holds no local state."""
+    (tmp_path / "docs" / "guides").mkdir(parents=True)
+    (tmp_path / "docs" / "guides" / "DESIGN.md").write_text("x", encoding="utf-8")
+    text = ("`docs/guides/MISSING.md`, `docs/guides/DESIGN.md`, `docs/STATE.md`, `.claude/autopilot/needs_owner.md`, "
+            "`docs/handoffs/TEMPLATE.md`, `runs/<run>/x.json` and `MISSING.md`")
+    assert _missing_documents(text, tmp_path) == ["docs/guides/MISSING.md"]
+
+
+@pytest.mark.parametrize("path", SKILL_FILES + AGENT_FILES, ids=lambda p: p.relative_to(ROOT).as_posix())
+def test_every_section_a_skill_points_to_exists(path: Path) -> None:
+    wrong = []
+    for guide, chain in POINTER.findall(path.read_text(encoding="utf-8")):
+        doc = GUIDES[guide] if guide in GUIDES else str(guide)
+        for number, sub, item in SECTION.findall(chain):
+            if not _points_to(doc, number, sub or None, item or None):
+                wrong.append(f"{guide} §{number}{'.' + sub if sub else ''}{' item ' + item if item else ''}")
+    assert not wrong
+
+
+def test_the_pointer_check_finds_a_wrong_section() -> None:
+    assert _points_to("CLAUDE.md", "2", "7", None) and _points_to("docs/guides/DOCUMENTATION.md", "5", None, "7")
+    assert not _points_to("CLAUDE.md", "2", "40", None)
+    assert not _points_to("docs/guides/DOCUMENTATION.md", "5", None, "40")
+    # a section with sub-headings: §4.2 is its heading; §4.3 is none, though a numbered point "3." stands in §4
+    assert _points_to("docs/guides/DEVELOPMENT.md", "4", "2", None)
+    assert not _points_to("docs/guides/DEVELOPMENT.md", "4", "3", None)
+    # a section without sub-headings: only a top-level point counts, not a nested "3." of a list inside it
+    assert not _points_to("docs/guides/DEVELOPMENT.md", "3", "3", None)
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("`CLAUDE.md` §2.3 and §2.6 (x)", [("2", "3", ""), ("2", "6", "")]),
+    ("`CLAUDE.md` §2.1 (the start), §2.2 (judgement), §2.6 (the owner) and §8 (writing)",
+     [("2", "1", ""), ("2", "2", ""), ("2", "6", ""), ("8", "", "")]),
+    ("`docs/guides/DEVELOPMENT.md`\n§4 (how a session runs)", [("4", "", "")]),
+    ("(DOCUMENTATION §5, item 6)", [("5", "", "6")]),
+])
+def test_the_pointer_check_reads_every_pointer_after_a_guide(text, expected) -> None:
+    assert SECTION.findall(POINTER.findall(text)[0][1]) == expected
+
+
+@pytest.mark.parametrize("path", SKILL_FILES + AGENT_FILES, ids=lambda p: p.relative_to(ROOT).as_posix())
+def test_a_skill_carries_no_internal_code(path: Path) -> None:
+    """The skills and the agents go to GitHub with the code. Like CLAUDE.md they name the internal working documents a
+    development model reads, so the pointer patterns do not apply; every other pattern of the public-text check does
+    (round numbers, plan and review codes, the owner's infrastructure)."""
+    from tests import test_public_docs_076 as public
+
+    pointers = {"internal pointer", "numbered handoff or plan", "internal report path"}
+    text = path.read_text(encoding="utf-8")
+    hits = [f"{n}: {name}: {m.group(0)!r}" for n, line in enumerate(text.splitlines(), 1)
+            for name, pattern in public.FORBIDDEN.items() if name not in pointers and (m := pattern.search(line))]
+    assert not hits

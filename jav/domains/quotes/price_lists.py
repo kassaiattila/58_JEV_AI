@@ -115,8 +115,10 @@ class PriceListRefused(ValueError):
     """An upload or a change of the settings whose check found problems (`check`: the check as a dict)."""
 
     def __init__(self, check: dict[str, Any]) -> None:
+        # 281: the detail too (the reader's failure code of an unreadable table, say), so a log or a failed test says why
         super().__init__("the price list was refused: " + "; ".join(
-            f"{p['code']} {p['where']}".strip() for p in check["problems"]))
+            " ".join(part for part in (p["code"], p["where"], f"({p['detail']})" if p.get("detail") else "") if part)
+            for p in check["problems"]))
         self.check = check
 
 
