@@ -136,7 +136,6 @@
   "GPT extraction for native documents": "GPT-adatkinyerés a natív dokumentumokhoz",
   "Versioned extracted facts with original proposals, source locations, reading gaps and human corrections.": "Verziózott kinyert adatok az eredeti javaslatokkal, forráshelyekkel, kiolvasási hiányokkal és emberi javításokkal.",
   "Resolve review reasons, check the source and approve the reviewed result version.": "Rendezd az ellenőrzési teendőket, ellenőrizd a forrást, majd hagyd jóvá az ellenőrzött eredményverziót.",
-  "Use this processing for a package containing PDF, Word, Excel, UTF-8 text or CSV documents. Native documents use GPT extraction with optional JEV verification. The JEV-only path is unavailable without a predefined field contract. Reading gaps remain visible after human review. Azure recognition applies only to PDF documents.": "PDF-, Word-, Excel-, UTF-8 szöveg- és CSV-dokumentumokat tartalmazó köteghez használd. A natív dokumentumokat GPT dolgozza fel, választható JEV-ellenőrzéssel. Előre megadott mezőszerződés nélkül a csak JEV-es út nem használható. A kiolvasási hiányok az emberi ellenőrzés után is láthatók. Az Azure-felismerés csak PDF-dokumentumokra vonatkozik.",
   "Show original source": "Eredeti forrás megjelenítése",
   "Unchecked citation text is kept in your draft. Check and attach it before saving its source.": "Az ellenőrizetlen idézet szövege a piszkozatban marad. Ellenőrizd és add hozzá, mielőtt forrásként mented.",
   "Not attempted": "Nem történt kísérlet",

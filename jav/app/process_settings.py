@@ -333,8 +333,8 @@ def propose(pack_id: str, key: str, value: Any, actor: identity.Who, *, kind: st
     if kind == RESOURCE and key in pack.derived:  # U3c: it follows its source (a product's tariff)
         raise explained(SettingError, "the {{what}} follows from the {{source}}: set the {{source}} instead",
                         what=_resource_title(pack, key), source=_resource_title(pack, pack.derived[key]))
-    if kind == RESOURCE and key in pack.option_resources():  # 277 (O3): a case's choice sets it
-        raise explained(SettingError, "the {{what}} is chosen when a case starts", what=_resource_title(pack, key))
+    if kind == RESOURCE:
+        _refuse_chosen(pack, key)
     if problems := _problems(pack, kind, key, value):
         raise explained(SettingError, "the process cannot take this value: {{problems}}", problems="; ".join(problems))
     sid = _id(pack_id, kind, key)
@@ -351,12 +351,19 @@ def propose(pack_id: str, key: str, value: Any, actor: identity.Who, *, kind: st
     return view(pack_id)
 
 
+def _refuse_chosen(pack: process_packs.ProcessPack, key: str) -> None:
+    """277 (O3): a resource a case's choice sets is never the process's own value: refused when it is proposed and when
+    it is made active, so a draft from before the choice existed stays a draft."""
+    if key in pack.option_resources():
+        raise explained(SettingError, "the {{what}} is chosen when a case starts", what=_resource_title(pack, key))
+
+
 def activate(pack_id: str, key: str, version: int, actor: identity.Who, *, kind: str = RESOURCE) -> dict[str, Any]:
     """The version becomes the process's value (checked again, as the store or the code may have changed since). A
     resource a choice sets is refused, as when it is proposed: a draft from before the choice existed stays a draft."""
     pack = process_packs.load(pack_id)
-    if _kind(kind) == RESOURCE and key in pack.option_resources():
-        raise explained(SettingError, "the {{what}} is chosen when a case starts", what=_resource_title(pack, key))
+    if _kind(kind) == RESOURCE:
+        _refuse_chosen(pack, key)
     sid = _id(pack_id, _kind(kind), key)
     with store.connect() as c:
         store.begin_immediate(c)

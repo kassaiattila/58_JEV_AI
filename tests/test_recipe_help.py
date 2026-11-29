@@ -21,6 +21,21 @@ def test_every_recipe_param_and_option_is_explained():
                 assert p["options"][value].strip(), f"{name}={value}"
 
 
+def test_a_recipe_s_azure_help_names_every_image_format_it_takes():
+    """281: Azure recognition reads the images a recipe takes as well as its PDF documents, so a recipe's own Azure
+    help names each image format its `when` text names, and its "off" text keeps local recognition for images."""
+    checked = 0
+    for recipe in cfg.load("recipe_help")["recipes"].values():
+        azure = recipe.get("params", {}).get("azure_ocr")
+        if azure is None:
+            continue
+        formats = [f for f in ("JPEG", "PNG", "TIFF") if f in recipe["when"]]
+        assert formats and all(f in azure["help"] for f in formats), recipe["title"]
+        assert "images" in azure["options"]["off"], recipe["title"]
+        checked += 1
+    assert checked
+
+
 def test_help_is_separate_from_the_recipe_fingerprint():
     # the explanation is not part of the recipe: the fingerprint recorded at assignment stays unchanged
     for r in work_recipes.recipes():

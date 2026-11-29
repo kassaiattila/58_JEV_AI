@@ -119,35 +119,56 @@ def _points_to(doc: str, number: str, sub: str | None, item: str | None) -> bool
 LOCAL_STATE = (".claude/autopilot/", "docs/STATE.md")
 
 
-def _tracked_paths() -> set[str]:
-    out = subprocess.run(["git", "ls-files"], cwd=ROOT, check=True, capture_output=True, text=True, encoding="utf-8")
-    return set(out.stdout.split())
+def _known_paths() -> set[str]:
+    """The files git tracks, and the new files it would take (untracked, not ignored: uncommitted work). Listed with
+    NUL separators, so a path with a space or an accented letter stays whole."""
+    known: set[str] = set()
+    for extra in ([], ["--others", "--exclude-standard"]):
+        out = subprocess.run(["git", "ls-files", "-z", *extra], cwd=ROOT, check=True, capture_output=True,
+                             text=True, encoding="utf-8")
+        known |= {p for p in out.stdout.split("\0") if p}
+    return known
 
 
-def _missing_documents(text: str, tracked: set[str]) -> list[str]:
-    """The paths with a folder that `text` names and that git does not track, leaving out internal paths, local state
-    and placeholders: a file that only exists on this machine would pass here and fail in a fresh checkout. A bare file
-    name is out of scope: a bare name of an internal document (the handoff template) cannot be told from a misspelt
-    one."""
+def _missing_documents(text: str, known: set[str], root: Path = ROOT) -> list[str]:
+    """The paths with a folder that `text` names and that git does not know or the disk does not hold, leaving out
+    internal paths, local state and placeholders: an ignored file that only exists on this machine would pass a disk
+    check and fail in a fresh checkout. A bare file name is out of scope: a bare name of an internal document (the
+    handoff template) cannot be told from a misspelt one."""
     from jav.core import doc_scope
 
     named = {m for m in NAMED_FILE.findall(text) if "/" in m}
     return sorted(m for m in named if not doc_scope.is_internal(m) and "<" not in m
-                  and not m.startswith(LOCAL_STATE) and m not in tracked)
+                  and not m.startswith(LOCAL_STATE) and (m not in known or not (root / m).is_file()))
 
 
 @pytest.mark.parametrize("path", SKILL_FILES + AGENT_FILES, ids=lambda p: p.relative_to(ROOT).as_posix())
 def test_every_document_a_skill_names_exists(path: Path) -> None:
-    assert not _missing_documents(path.read_text(encoding="utf-8"), _tracked_paths())
+    assert not _missing_documents(path.read_text(encoding="utf-8"), _known_paths())
 
 
-def test_the_document_check_reports_an_untracked_path_and_spares_local_state() -> None:
-    """Against a repository that tracks only the design guide: the development guide, which this one does track, is
-    reported too, so the check reads the set it is given."""
-    text = ("`docs/guides/MISSING.md`, `docs/guides/DESIGN.md`, `docs/guides/DEVELOPMENT.md`, `docs/STATE.md`, "
-            "`.claude/autopilot/needs_owner.md`, `docs/handoffs/TEMPLATE.md`, `runs/<run>/x.json` and `MISSING.md`")
-    assert "docs/guides/DEVELOPMENT.md" in _tracked_paths()
-    assert _missing_documents(text, {"docs/guides/DESIGN.md"}) == ["docs/guides/DEVELOPMENT.md", "docs/guides/MISSING.md"]
+def test_the_document_check_reports_an_unknown_or_gone_path_and_spares_local_state() -> None:
+    """Against a repository that knows only the design guide and a gone file: the development guide, which this one
+    does track, is reported (the check reads the set it is given), and so is the known file the disk does not hold."""
+    text = ("`docs/guides/MISSING.md`, `docs/guides/DESIGN.md`, `docs/guides/DEVELOPMENT.md`, `docs/guides/GONE.md`, "
+            "`docs/STATE.md`, `.claude/autopilot/needs_owner.md`, `docs/handoffs/TEMPLATE.md`, `runs/<run>/x.json` and "
+            "`MISSING.md`")
+    assert "docs/guides/DEVELOPMENT.md" in _known_paths()
+    known = {"docs/guides/DESIGN.md", "docs/guides/GONE.md"}
+    assert _missing_documents(text, known) == ["docs/guides/DEVELOPMENT.md", "docs/guides/GONE.md",
+                                               "docs/guides/MISSING.md"]
+
+
+def test_both_handoff_review_prompts_ask_a_recurring_pitfall_for_its_lasting_form() -> None:
+    """The documentation standard (§5, item 6) says the handoff review refuses a pitfall the previous handoff has too
+    unless it names its rule's place or its backlog id; both prompts (a written and an edited handoff) must ask it."""
+    import json
+
+    settings = json.loads((ROOT / ".claude" / "settings.json").read_text(encoding="utf-8"))
+    prompts = [h["prompt"] for group in settings["hooks"]["PostToolUse"] for h in group.get("hooks", [])
+               if h.get("type") == "agent" and "docs/handoffs" in h.get("if", "")]
+    assert len(prompts) == 2
+    assert all("CLAUDE.md §7" in p and "(docs/BACKLOG.md)" in p for p in prompts)
 
 
 @pytest.mark.parametrize("path", SKILL_FILES + AGENT_FILES, ids=lambda p: p.relative_to(ROOT).as_posix())
