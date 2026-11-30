@@ -623,6 +623,12 @@ def test_the_word_layer_marks_the_recognised_page_and_names_both_engines(tmp_pat
     assert [p.source for p in layer.pages] == [None, "ocr"] and layer.engine == "pdfplumber+native"
     assert [p.model_dump() for p in layer.pages][0] == {"page": 1, "width_pt": 595.0, "height_pt": 842.0}
     assert layer.model_dump()["pages"][1]["source"] == "ocr"
+    # V5: the item result hands the page source to the review, which marks the recognised page
+    from jav.app import corrections
+
+    view = corrections.source_view(layer)
+    assert view["text_source"] == "pdf" and [p.get("source") for p in view["pages"]] == [None, "ocr"]
+    assert "source" not in view["pages"][0] and corrections.source_view(None) is None
     assert {w.text for w in layer.words if w.page == 2} >= {"cabling", "Patch"}
 
 
@@ -1783,24 +1789,10 @@ def test_an_upper_case_pdf_name_takes_a_page_list(tmp_path, reader_ocr):
 def _published_letterhead(tmp_path: Path, **kwargs):
     """A native publication of the letterhead's reading (V5), as `tests/native_fixtures_109.py` makes one: a frozen run
     for the document, then a synthetic interpretation citing the first text line."""
-    import json
-
-    from jav.app import work  # noqa: F401 - register the work schema
-    from jav.core import store
-    from tests.native_fixtures_109 import publish_runtime
+    from tests.native_fixtures_109 import insert_native_run, publish_runtime
 
     letterhead = _letterhead(tmp_path)
-    sha = _sha(letterhead)
-    with store.connect() as c:
-        c.execute("INSERT INTO workpackages(id,name,source_kind,created_at,updated_at) VALUES (?,?,?,?,?)",
-                  ("native-wp", "Synthetic native package", "manual", "now", "now"))
-        c.execute("INSERT INTO runs(run_id,workpackage_id,dedup_key,mode,assignment_revision,recipe_id,recipe_version,"
-                  "recipe_hash,recipe,params,input,input_hash,status,actor,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                  ("native-run", "native-wp", "unique-native-run", "shadow", 1, "multi-format-processing", 1, "a" * 16,
-                   "{}", "{}", json.dumps({"items": [{"item_id": "native-item", "kind": "document", "sha256": sha,
-                                                      "source_path": str(letterhead)}]}), "b" * 16, "running", "synthetic", "now"))
-        c.execute("INSERT INTO run_items(run_id,item_id,status,flow_run_id,updated_at) VALUES (?,?,?,?,?)",
-                  ("native-run", "native-item", "running", "native-graph", "now"))
+    insert_native_run(letterhead, _sha(letterhead))
     ref, _ = _prepare(letterhead, **kwargs)
     return ref, publish_runtime(ref, value="Synthetic Supplier Ltd", quote="Synthetic Supplier Ltd")
 
@@ -1815,6 +1807,19 @@ def test_the_native_source_page_names_the_recognised_word_layers(tmp_path, reade
     on_layer = [e for e in page.elements if getattr(e.locator, "source_layer_id", None) == layers[0]]
     assert [e.text for e in on_layer] == ["SYNTHETIC"] and on_layer[0].locator.page == 2
     assert page.model_dump(mode="json")["recognised_layers"] == list(layers)
+
+
+def test_a_whole_scans_reading_names_its_word_layer_as_recognised(tmp_path, reader_ocr):
+    from jav.documents import native_results
+
+    scan = write_mixed_pdf(tmp_path / "scan.pdf", [("scan", SCANNED), ("scan", SCANNED)])
+    ref, result = _prepare(scan, ocr=True)
+    layers = native_results.recognised_layers(native_results.load_reading(ref.reading_id))
+    # each recognised page is a word layer of its own; the PDF's own (empty) text layer is not a recognised one
+    read = [e for e in result.elements if e.locator.kind == "pdf" and e.text]
+    assert len(layers) == 2 and {e.locator.source_layer_id for e in read} == set(layers)
+    assert sorted(e.locator.page for e in read) == [1, 2]
+    assert all(e.locator.source_layer_id not in layers for e in result.elements if e.locator.kind == "pdf" and not e.text)
 
 
 def test_a_reading_without_recognition_names_no_recognised_layer(tmp_path, reader_ocr):

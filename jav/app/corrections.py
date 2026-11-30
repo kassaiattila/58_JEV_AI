@@ -165,6 +165,14 @@ def layer_for(dp: dict[str, Any] | None) -> source_layer.SourceLayer | None:
     return source_layer.load(dp["source_layer_id"]) if dp and dp.get("source_layer_id") else None
 
 
+def source_view(layer: source_layer.SourceLayer | None) -> dict[str, Any] | None:
+    """The item result's word layer for the review: its identity, text source and pages (282: a page whose words came
+    from text recognition keeps its `source` "ocr", which the review marks)."""
+    if layer is None:
+        return None
+    return {"layer_id": layer.layer_id, "text_source": layer.text_source, "pages": [p.model_dump() for p in layer.pages]}
+
+
 def effective_provenance(dp: dict[str, Any] | None, corr: dict[str, Any],
                          layer: source_layer.SourceLayer | None) -> dict[str, dict[str, Any]]:
     """The valid source location per field: manual selection > a search for the corrected value > the machine location.
@@ -495,7 +503,7 @@ def item_result(run_id: str, item_id: str) -> dict[str, Any]:
     corr = current(run_id, item_id)
     machine = (dp or {}).get("datapoints") or {}
     layer = layer_for(dp)
-    source = {"layer_id": layer.layer_id, "text_source": layer.text_source, "pages": [p.model_dump() for p in layer.pages]} if layer else None
+    source = source_view(layer)
     effective = package_result.effective_values(machine, corr["fields"])
     pack = typepack.get(dp["doc_type"]) if dp else None
     lists = {f: {"columns": list_columns(pack, f, machine.get(f))} for f, k in pack.fields.items() if k == "list"} if pack else {}

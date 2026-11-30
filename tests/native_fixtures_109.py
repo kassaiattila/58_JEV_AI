@@ -157,10 +157,8 @@ def runtime_source(tmp_path, monkeypatch, *, text="😀 Order code: 0012\n", ras
                    name="frozen.txt", content=None):
     """Construct actual saved evidence with an explicitly in-process test parser."""
     import base64
-    import json
     from jav.app import work  # noqa: F401 - register the actual work schema
     from jav.documents import native_results  # register the actual work schema
-    from jav.core import store  # register the actual work schema
     from jav.documents.readers import native, pipeline
 
     source = tmp_path / name
@@ -176,6 +174,17 @@ def runtime_source(tmp_path, monkeypatch, *, text="😀 Order code: 0012\n", ras
         return response
 
     monkeypatch.setattr(pipeline, "run", read)
+    insert_native_run(source, source_sha)
+    ref = native_results.prepare_reading(source, original_name="original" + source.suffix, expected_sha256=source_sha)
+    return source, ref
+
+
+def insert_native_run(source, source_sha: str) -> None:
+    """The frozen work run a native publication is checked against (`native-run`, its one item `native-item`)."""
+    import json
+    from jav.app import work  # noqa: F401 - register the actual work schema
+    from jav.core import store
+
     with store.connect() as c:
         c.execute("INSERT INTO workpackages(id,name,source_kind,created_at,updated_at) VALUES (?,?,?,?,?)",
                   ("native-wp", "Synthetic native package", "manual", "now", "now"))
@@ -186,8 +195,6 @@ def runtime_source(tmp_path, monkeypatch, *, text="😀 Order code: 0012\n", ras
                        "sha256": source_sha, "source_path": str(source)}]}), "b" * 16, "running", "synthetic", "now"))
         c.execute("INSERT INTO run_items(run_id,item_id,status,flow_run_id,updated_at) VALUES (?,?,?,?,?)",
                   ("native-run", "native-item", "running", "native-graph", "now"))
-    ref = native_results.prepare_reading(source, original_name="original" + source.suffix, expected_sha256=source_sha)
-    return source, ref
 
 
 def publish_runtime(ref, *, value="0012", quote="Order code: 0012", c=None):
