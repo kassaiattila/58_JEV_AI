@@ -394,6 +394,8 @@ function PdfItemReview({ wpId, runId, itemId, approved, onChanged, onNext, onPre
     return data.provenance[f]?.method === "manual" ? BAND_COLOR.manual : BAND_COLOR[band(f)];
   };
   const pages = data.source?.pages ?? [];
+  // 282 (V5): a scan's every page, or a text PDF's scanned pages, whose text came from text recognition
+  const recognisedPages = pages.filter((p) => data.source?.text_source === "ocr" || p.source === "ocr").map((p) => p.page);
   const selText = words.data ? selectionText(words.data.words, selected) : "";
 
   return (
@@ -407,7 +409,7 @@ function PdfItemReview({ wpId, runId, itemId, approved, onChanged, onNext, onPre
         <PageViewer pageUrl={(n) => api.pageUrl(wpId, itemId, n)} pages={pages} pageCount={data.page_count} prov={viewerProv} activeField={active}
           focusRequest={focusRequest} colorOf={colorOf} labelOf={labelOf} onPickField={activate}
           onChooseAlternative={chooseAlternative} selectMode={selectMode} words={words.data?.words ?? null}
-          selected={selected} onSelect={setSelected} />
+          selected={selected} onSelect={setSelected} recognisedPages={recognisedPages} />
       ) : (
         <div className="viewer-stack">
           <p className="notice small">{t("This document has no word layer (earlier run or old OCR result), so field locations cannot be boxed and the view does not jump to the field. You can page through it; to get boxes, run the recipe again (local OCR fills in the word positions).")}</p>

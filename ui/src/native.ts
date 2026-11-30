@@ -35,6 +35,8 @@ export interface NativeFact {
 /** 123: a received fact left out for breaking the presence rule; the rest of the answer was kept. */
 export interface DiscardedFact { entity: string; property: string; state: string; reason: string }
 export interface NativeSourcePage {
+  /** 282 (V5): the word layers whose words came from text recognition; an element located on one is marked */
+  recognised_layers?: string[];
   publication_id: string; reading_id: string; result_version: string; bundle_sha256: string; source_sha256: string;
   occurrences: SourceOccurrence[]; results: ReadingResult[]; elements: NativeElement[]; texts: Record<string, string>;
   offset: number; limit: number; total: number; has_more: boolean; next_offset: number | null;

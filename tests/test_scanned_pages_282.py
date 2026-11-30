@@ -1767,3 +1767,47 @@ def test_a_page_list_names_a_pdfs_pages(tmp_path, reader_ocr):
         native_results.prepare_reading(letterhead, original_name="letterhead.docx", expected_sha256=_sha(letterhead),
                                        ocr_pages=[2])
     assert reader_ocr.calls == 0
+
+
+def _published_letterhead(tmp_path: Path, **kwargs):
+    """A native publication of the letterhead's reading (V5), as `tests/native_fixtures_109.py` makes one: a frozen run
+    for the document, then a synthetic interpretation citing the first text line."""
+    import json
+
+    from jav.app import work  # noqa: F401 - register the work schema
+    from jav.core import store
+    from tests.native_fixtures_109 import publish_runtime
+
+    letterhead = _letterhead(tmp_path)
+    sha = _sha(letterhead)
+    with store.connect() as c:
+        c.execute("INSERT INTO workpackages(id,name,source_kind,created_at,updated_at) VALUES (?,?,?,?,?)",
+                  ("native-wp", "Synthetic native package", "manual", "now", "now"))
+        c.execute("INSERT INTO runs(run_id,workpackage_id,dedup_key,mode,assignment_revision,recipe_id,recipe_version,"
+                  "recipe_hash,recipe,params,input,input_hash,status,actor,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                  ("native-run", "native-wp", "unique-native-run", "shadow", 1, "multi-format-processing", 1, "a" * 16,
+                   "{}", "{}", json.dumps({"items": [{"item_id": "native-item", "kind": "document", "sha256": sha,
+                                                      "source_path": str(letterhead)}]}), "b" * 16, "running", "synthetic", "now"))
+        c.execute("INSERT INTO run_items(run_id,item_id,status,flow_run_id,updated_at) VALUES (?,?,?,?,?)",
+                  ("native-run", "native-item", "running", "native-graph", "now"))
+    ref, _ = _prepare(letterhead, **kwargs)
+    return ref, publish_runtime(ref, value="Synthetic Supplier Ltd", quote="Synthetic Supplier Ltd")
+
+
+def test_the_native_source_page_names_the_recognised_word_layers(tmp_path, reader_ocr):
+    from jav.documents import native_results
+
+    ref, publication = _published_letterhead(tmp_path, ocr_pages=[2])
+    page = native_results.source_elements(publication)
+    layers = native_results.recognised_layers(native_results.load_reading(ref.reading_id))
+    assert len(layers) == 1 and page.recognised_layers == layers
+    on_layer = [e for e in page.elements if getattr(e.locator, "source_layer_id", None) == layers[0]]
+    assert [e.text for e in on_layer] == ["SYNTHETIC"] and on_layer[0].locator.page == 2
+    assert page.model_dump(mode="json")["recognised_layers"] == list(layers)
+
+
+def test_a_reading_without_recognition_names_no_recognised_layer(tmp_path, reader_ocr):
+    from jav.documents import native_results
+
+    _, publication = _published_letterhead(tmp_path)
+    assert native_results.source_elements(publication).recognised_layers == ()
