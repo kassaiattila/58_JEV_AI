@@ -85,7 +85,8 @@ def main(dependencies: Path):
         elif probe:
             raise ValueError("Unknown self-test operation")
         result = read(base64.b64decode(request["data"], validate=True), request["filename"], limits,
-                      recognise=request.get("recognise", False))
+                      recognise=request.get("recognise", False),
+                      recognise_pages=tuple(int(p) for p in request.get("recognise_pages") or ()))
         output = json.dumps(result, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
         structure = json.dumps(evidence_view(result), ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
         if len(structure) > limits.output_bytes or len(output) > limits.output_bytes + 2 * limits.expanded_bytes:

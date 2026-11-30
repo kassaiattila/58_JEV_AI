@@ -124,7 +124,8 @@ def _build_native(mod: ModuleType, b: Build) -> Any:
                          recipe_hash=b.recipe_hash, engine=b.engine, use_cache=b.use_cache,
                          requested_arm=b.params.get("arm", "auto"), persister=b.persister, tracker=False,
                          limits=estimate_limits(b.params), ocr=bool(b.params.get("native_ocr")),
-                         recognition=b.params.get("native_recognition"))
+                         recognition=b.params.get("native_recognition"),
+                         ocr_pages=list(b.params.get("native_ocr_pages") or []))
 
 
 # --- the graphs the contract lint compares with each contract ------------------------------------------------------

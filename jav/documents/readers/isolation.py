@@ -142,8 +142,9 @@ def exchange(command: list[str], request: bytes, limits: ReadLimits, *, output_b
 
 
 def run(data: bytes, filename: str, limits: ReadLimits, *, probe: str | None = None,
-        recognise: bool = False) -> dict:
-    """Parse source bytes under the existing Python and operating-system policy."""
+        recognise: bool = False, recognise_pages: tuple[int, ...] = ()) -> dict:
+    """Parse source bytes under the existing Python and operating-system policy. 282 (V4): `recognise_pages` are a PDF's pages to
+    rasterise for recognition when `recognise` is off (a text PDF's scanned pages)."""
     if len(data) > limits.input_bytes:
         raise ReadFailure("resource_limited", "resource_limit", "Input byte limit exceeded")
     script = Path(__file__).with_name("worker.py")
@@ -151,7 +152,7 @@ def run(data: bytes, filename: str, limits: ReadLimits, *, probe: str | None = N
     executable = getattr(sys, "_base_executable", sys.executable)
     request = json.dumps({"data": base64.b64encode(data).decode(), "filename": filename,
                           "limits": limits.model_dump(mode="json"), "probe": probe,
-                          "recognise": recognise}).encode()
+                          "recognise": recognise, **({"recognise_pages": list(recognise_pages)} if recognise_pages else {})}).encode()
     # 153 (review F2): the helper imports the packages of this interpreter, wherever the checkout is
     packages = sysconfig.get_paths()["purelib"]
     output = exchange([executable, "-I", "-B", str(script), packages], request, limits,

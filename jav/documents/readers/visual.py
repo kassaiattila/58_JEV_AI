@@ -49,14 +49,15 @@ def add_layer(reading: Reading, layer: source_layer.SourceLayer) -> None:
 
 
 def raster(reading: Reading, picture, *, element_id: str, kind: str, page: int = 1,
-           page_size: tuple[float, float] | None = None) -> None:
-    """Keep a canonical PNG and its exact source-frame transform in the attempt."""
+           page_size: tuple[float, float] | None = None, reserved: int = 0) -> None:
+    """Keep a canonical PNG and its exact source-frame transform in the attempt. 282 (V4): `reserved` bytes (a text
+    PDF's own, for its named pages) count with the rasters, as the delivery bound counts them (`pipeline.read_files`)."""
     pixels = picture.width * picture.height
     limited(reading.raster_pixels + pixels > reading.limits.image_pixels, "Combined raster pixel limit exceeded")
     stream = BytesIO()
     picture.convert("RGB").save(stream, format="PNG")
     data = stream.getvalue()
-    limited(sum(r["byte_size"] for r in reading.rasters) + len(data) > reading.limits.expanded_bytes,
+    limited(reserved + sum(r["byte_size"] for r in reading.rasters) + len(data) > reading.limits.expanded_bytes,
             "Combined raster byte limit exceeded")
     reading.raster_pixels += pixels
     reading.rasters.append({"sha256": hashlib.sha256(data).hexdigest(), "byte_size": len(data),
@@ -140,7 +141,13 @@ def _inert(document, bound: int) -> set[str]:
     return unread
 
 
-def read_pdf(data: bytes, reading: Reading, *, recognise: bool) -> None:
+def read_pdf(data: bytes, reading: Reading, *, recognise: bool, pages: tuple[int, ...] = ()) -> None:
+    """A PDF's native words and its visual pages (no words, or any image), each an unread element with its `needs_ocr`
+    issue. With `recognise` every visual page is rasterised for recognition, and a raster over the reading's limits fails
+    the reading (a scan has nothing else to read). 282 (V4): `pages` (a text PDF's scanned pages, `jav/documents/pdf.py`'s
+    rule) rasterises those visual pages only, so a page with words and a picture such as a logo stays an unread visual
+    element, as without recognition; a named page over the limits stays unread with its reason, the text layer and the
+    other pages are read, and a named page the document does not have is an issue of the reading."""
     pages_words, sizes, visual_pages = [], [], []
     source_sha = hashlib.sha256(data).hexdigest()
     try:
@@ -195,13 +202,16 @@ def read_pdf(data: bytes, reading: Reading, *, recognise: bool) -> None:
     pdfmod.build_layout(pages_words)
     layer = layer_for(source_sha, pages_words, sizes)
     add_layer(reading, layer)
-    rendering = pdfium.PdfDocument(data) if recognise and visual_pages else None
+    chosen = {index for index in visual_pages if recognise or index + 1 in pages}
+    for number in sorted(p for p in set(pages) if p > len(sizes)):
+        reading.issue("unread_content", f"PDF page {number} was named for recognition, but the PDF has {len(sizes)} pages")
+    rendering = pdfium.PdfDocument(data) if chosen else None
     try:
         for index in visual_pages:
             identity = reading.add("text", PdfLocator(source_layer_id=layer.layer_id, page=index + 1),
                                    text="", availability="unreadable")
             reading.issue("needs_ocr", "PDF visual content requires recognition; native words remain separate", identity)
-            if rendering is None:
+            if rendering is None or index not in chosen:
                 continue
             page = rendering[index]
             try:
@@ -210,24 +220,34 @@ def read_pdf(data: bytes, reading: Reading, *, recognise: bool) -> None:
                 if any(abs(a - b) > 0.01 for a, b in zip(render_size, (width, height), strict=True)):
                     reading.issue("unread_content", "PDF crop and media boxes disagree; OCR mapping was not guessed", identity)
                     continue
-                scale = RASTER_DPI / 72
-                limited(reading.raster_pixels + math.ceil(width * scale) * math.ceil(height * scale)
-                        > reading.limits.image_pixels, "PDF raster pixel limit exceeded")
-                bitmap = page.render(scale=scale, may_draw_forms=False)
-                try:
-                    picture = bitmap.to_pil()
-                    try:
-                        raster(reading, picture, element_id=identity, kind="pdf", page=index + 1,
-                               page_size=(width, height))
-                    finally:
-                        picture.close()
-                finally:
-                    bitmap.close()
+                try:  # a named page's raster leaves room for the PDF's own bytes in the delivery bound
+                    _render(reading, page, identity, index, width, height, reserved=0 if recognise else len(data))
+                except ReadFailure as exc:  # the raster limits: the page stays unread, with its reason
+                    if recognise:
+                        raise
+                    reading.issue(exc.code, f"PDF page {index + 1} was not recognised: {exc}", identity)
             finally:
                 page.close()
     finally:
         if rendering is not None:
             rendering.close()
+
+
+def _render(reading: Reading, page, identity: str, index: int, width: float, height: float, *,
+            reserved: int) -> None:
+    scale = RASTER_DPI / 72
+    limited(reading.raster_pixels + math.ceil(width * scale) * math.ceil(height * scale)
+            > reading.limits.image_pixels, "PDF raster pixel limit exceeded")
+    bitmap = page.render(scale=scale, may_draw_forms=False)
+    try:
+        picture = bitmap.to_pil()
+        try:
+            raster(reading, picture, element_id=identity, kind="pdf", page=index + 1, page_size=(width, height),
+                   reserved=reserved)
+        finally:
+            picture.close()
+    finally:
+        bitmap.close()
 
 
 def verify_layers(raw: dict, source_sha: str) -> None:

@@ -125,12 +125,21 @@ def _summary(delivery: Delivery) -> ReadingSummary:
 
 def prepare_reading(read_path: Path, *, original_name: str, expected_sha256: str,
                     limits: ReadLimits = DEFAULT_LIMITS, ocr: bool = False,
-                    recognition: str | None = None) -> ReadingRef:
+                    recognition: str | None = None, ocr_pages: list[int] | None = None) -> ReadingRef:
     """Read once for the exact source/name/reader configuration. OCR stays disabled, except for a scanned PDF that
     continued from document detection (120): its reading uses the reader's local OCR and has its own identity,
     while every reading without OCR keeps its earlier key. 124: `recognition` names a kept Azure recognition of the
-    source; it is taken over instead of local OCR, and its digest is part of the reading's identity."""
+    source; it is taken over instead of local OCR, and its digest is part of the reading's identity. 282 (V4):
+    `ocr_pages` (a text PDF's scanned pages) are read with the reader's local OCR, those pages only; the pages are part
+    of the reading's identity, and they exclude a whole document's OCR and a taken-over recognition
+    (`pipeline.PageListError`). A reading with the local OCR names the engine in its identity
+    (`pipeline.local_ocr_identity`), so a reading made without it is read again once the engine is there; the engine
+    is discovered once, for the identity and the reading."""
     path = Path(read_path)
+    pages = list(pipeline.page_list(ocr_pages))
+    if pages and (ocr or recognition is not None):
+        raise pipeline.PageListError(
+            "A text PDF's scanned pages are read without a whole document's OCR or a taken-over recognition")
     if Path(original_name).name != original_name or Path(original_name).suffix.lower() not in NATIVE_CAPABLE_SUFFIXES:
         raise ValueError("A native reading needs a supported original file name")
     source = pipeline.bounded_file(path, limits.input_bytes)
@@ -146,7 +155,10 @@ def prepare_reading(read_path: Path, *, original_name: str, expected_sha256: str
             raise NativeIntegrityError("The handed-over Azure recognition is missing or changed") from exc
         if digest(recognised) != recognition:
             raise NativeIntegrityError("The handed-over Azure recognition is not in its canonical form")
-    mode = {"recognition": recognition} if recognition is not None else {"ocr": True} if ocr else {}
+    local = pipeline.local_ocr() if recognition is None and (ocr or pages) else None
+    mode = ({"recognition": recognition} if recognition is not None
+            else {"ocr": True, "engine": pipeline.local_ocr_identity(local)} if ocr
+            else {"ocr_pages": pages, "engine": pipeline.local_ocr_identity(local)} if pages else {})
     key = digest(json_bytes({"source": expected_sha256, "name": original_name,
                             "reader": pipeline.implementation_version(), "limits": limits.model_dump(mode="json"),
                             **mode}))
@@ -156,7 +168,8 @@ def prepare_reading(read_path: Path, *, original_name: str, expected_sha256: str
             ref = _checked(row, ReadingRef)
             load_reading(ref.reading_id, c=c)
             return ref
-    delivery = pipeline.read_files([path], limits=limits, ocr=ocr and recognised is None, recognition=recognised)
+    delivery = pipeline.read_files([path], limits=limits, ocr=ocr and recognised is None, recognition=recognised,
+                                   ocr_pages=tuple(pages), local=local)
     roots = [o for o in delivery.bundle.manifest.occurrences if o.parent_id is None]
     if len(roots) != 1 or roots[0].object_sha256 != expected_sha256 or delivery.objects.get(expected_sha256) != source:
         raise NativeIntegrityError("Acquired source differs from the frozen work item")

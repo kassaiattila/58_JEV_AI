@@ -6,7 +6,7 @@
 ## Phases and steps
 
 ### load
-- **load_pdf** _(det)_ — pdfplumber word-level reconstruction, sha256 doc_id, year hint from the folder; the text-layer test of the document and of each page; the scanned pages without text of their own (images over the share in configs/ocr.json scanned_pages) are recognised locally by their own page numbers, a weak local recognition is escalated to Azure DI for those pages only by a scanned document's rule (a block raises ocr:escalation_blocked:*), and a page still unread is the pdf:pages_without_text to-do, kept open by the ocr_coverage producer
+- **load_pdf** _(det)_ — pdfplumber word-level reconstruction, sha256 doc_id, year hint from the folder; the text-layer test of the document and of each page; the scanned pages without text of their own (images over the share in configs/ocr.json scanned_pages) are recognised locally by their own page numbers, a weak local recognition is escalated to Azure DI for those pages only by a scanned document's rule (a block raises ocr:escalation_blocked:*), and a page still unread is the pdf:pages_without_text to-do, kept open by the ocr_coverage producer; the scanned pages are named for the document recipe's native reader
 - **ocr_pdf** _(det)_ — a PDF without text: OCR (jav/documents/ocr.py: page images and the native tesseract, Azure DI on a weak result, a disk cache) onto the same layout; the quality signals in the state
 
 ### classify
