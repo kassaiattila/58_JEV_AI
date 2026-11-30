@@ -248,8 +248,13 @@ def cmd_before_after_replay(args: argparse.Namespace) -> int:
 
 def cmd_before_after_diff(args: argparse.Namespace) -> int:
     """171 (plan 170, E0): the views missing on one side or differing between two snapshots; exit code 1 if any."""
-    from jav.evals import before_after
+    from jav.evals import before_after, before_after_replay
 
+    caches = before_after_replay.cache_differences(before_after.load(Path(args.before))[0],
+                                                   before_after.load(Path(args.after))[0])
+    if caches:  # 284 (W1): named first, so that a difference is not taken for the change's
+        print("WARNING: the two replays read different caches, so a view may differ because of them: "
+              + "; ".join(caches))
     differences = before_after.diff(Path(args.before), Path(args.after), limit=args.places)
     if not differences:
         print("no difference")

@@ -563,18 +563,39 @@ def answer_caches(cache: Path) -> dict[str, Path]:
 
 
 def empty_caches(baseline: Path, cache: Path) -> list[str]:
-    """284 (W1, T-visszajatszas-kornyezet-282): the answer caches holding no answer although the backup's ledger has
-    answers of their service. A replay from a worktree without the shared run folder read such an empty cache, and
-    every question of that service became a to-do: a false difference, not one the change made."""
+    """284 (W1, T-visszajatszas-kornyezet-282): the answer caches holding no answer although the backup's ledger
+    records answered questions of their service (a row without an error and with a cache key; a failed call, a refused
+    one or a probe leaves no answer). A replay from a worktree without the shared run folder read such an empty cache,
+    and every question of that service became a to-do: a false difference, not one the change made."""
     from contextlib import closing
 
     store_file = before_after._store_of(baseline)
     with closing(sqlite3.connect(f"file:{store_file.as_posix()}?mode=ro", uri=True)) as c:
         if not c.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'ledger'").fetchone():
             return []  # a store that never asked anyone: no cache is needed
-        used = dict(c.execute("SELECT provider, COUNT(*) FROM ledger GROUP BY provider").fetchall())
-    return [f"{provider}: {folder} holds no answer, though the backup's ledger has {used[provider]}"
+        used = dict(c.execute("SELECT provider, COUNT(*) FROM ledger WHERE error IS NULL AND cache_key IS NOT NULL"
+                              " GROUP BY provider").fetchall())
+    return [f"{provider}: {folder} holds no answer, though the backup's ledger records {used[provider]} answered "
+            "questions of that service"
             for provider, folder in answer_caches(cache).items() if used.get(provider) and not _answers(folder)]
+
+
+CACHE_FACTS = {"jev_cache": "answers", "decisions_cache": "answers", "ocr_cache": "files"}
+
+
+def cache_differences(before: dict[str, Any], after: dict[str, Any]) -> list[str]:
+    """284 (W1): the caches two replays' records name differently (the folder, or how many files it held); a view that
+    differs between such replays may differ because of the caches, not the change. Records without cache facts (a
+    static snapshot, or a replay recorded before) give nothing to compare."""
+    out = []
+    for name, count in CACHE_FACTS.items():
+        a, b = before.get(name), after.get(name)
+        if not isinstance(a, dict) or not isinstance(b, dict):
+            continue
+        for fact in ("path", count):
+            if a.get(fact) != b.get(fact):
+                out.append(f"{name} {fact}: {a.get(fact)} -> {b.get(fact)}")
+    return out
 
 
 def running_snapshot(baseline: Path, work_dir: Path, out: Path, *, size: int = SAMPLE_SIZE,
