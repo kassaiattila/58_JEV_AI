@@ -1818,6 +1818,7 @@ def test_a_whole_scans_reading_names_its_word_layer_as_recognised(tmp_path, read
     # each recognised page is a word layer of its own; the PDF's own (empty) text layer is not a recognised one
     read = [e for e in result.elements if e.locator.kind == "pdf" and e.text]
     assert len(layers) == 2 and {e.locator.source_layer_id for e in read} == set(layers)
+    assert list(layers) == sorted(layers)  # in order, whatever the set's iteration order in this process
     assert sorted(e.locator.page for e in read) == [1, 2]
     assert all(e.locator.source_layer_id not in layers for e in result.elements if e.locator.kind == "pdf" and not e.text)
 
