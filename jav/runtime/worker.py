@@ -248,8 +248,9 @@ def reading_path(item: dict[str, Any], src: Path) -> str | None:
 def native_fallback(params: dict[str, Any], item: dict[str, Any], detect_state) -> dict[str, Any] | None:
     """120 (the owner's decisions of 2026-10-06): a PDF whose recognised type has no fitting type pack continues
     into the native source-bound facts on the G path, when `unknown_documents` is `facts`. A text PDF is read as it
-    is; when detection only had OCR text (a scan), the native reader uses its own local OCR (`native_ocr`), and such
-    a reading is always partial, so it keeps a to-do. It does not continue after a failed classification step (JEV
+    is, except for the scanned pages detection named (282: `native_ocr_pages`), which the native reader's local OCR
+    reads; when detection only had OCR text (a scan), the native reader uses its own local OCR (`native_ocr`), and
+    such a reading is always partial, so it keeps a to-do. It does not continue after a failed classification step (JEV
     or GPT unavailable), without any text, or for a type that has a fitting pack. Returns the native stage's
     parameters, or None."""
     from jav.documents.native_contracts import NATIVE_FALLBACK_SUFFIXES

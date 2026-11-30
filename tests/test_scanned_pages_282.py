@@ -1576,7 +1576,9 @@ def test_a_page_list_names_the_pages_of_one_document(tmp_path, reader_ocr):
     assert reader_ocr.calls == 0
 
 
-def test_an_attached_pdf_is_not_read_by_the_root_documents_page_list(tmp_path, reader_ocr):
+def test_an_email_with_an_attached_pdf_takes_no_page_list(tmp_path, reader_ocr):
+    """A page list names a PDF's pages: an email's attached PDF is not read by it (the root's list), and the email is
+    refused one; without a list the attachment's visual pages stay unread."""
     from email.message import EmailMessage
 
     from jav.documents.readers import pipeline
@@ -1588,7 +1590,9 @@ def test_an_attached_pdf_is_not_read_by_the_root_documents_page_list(tmp_path, r
                            filename="letterhead.pdf")
     mail = tmp_path / "message.eml"
     mail.write_bytes(message.as_bytes())
-    results = pipeline.read_files([mail], ocr_pages=(2,)).bundle.results
+    with pytest.raises(pipeline.PageListError, match="names a PDF's pages"):
+        pipeline.read_files([mail], ocr_pages=(2,))
+    results = pipeline.read_files([mail]).bundle.results
     assert reader_ocr.calls == 0 and not any(e.text == "SYNTHETIC" for r in results for e in r.elements)
     attached = next(r for r in results if r.attempt.parser_name == "native-pdf")
     assert len([i for i in attached.issues if i.code == "needs_ocr"]) == 2  # both visual pages stay unread
@@ -1746,3 +1750,20 @@ def test_local_ocr_files_that_cannot_be_read_leave_the_named_page_unread_with_th
     page_two = {e.element_id for e in _page_elements(result, 2)}
     assert "Local OCR files are unavailable" in {i.message for i in result.issues if i.element_id in page_two}
     assert "the reader's local OCR is unavailable (OSError: the language model cannot be opened)" in caplog.text
+
+
+def test_a_page_list_names_a_pdfs_pages(tmp_path, reader_ocr):
+    from jav.documents import native_results
+    from jav.documents.readers import pipeline
+
+    note = tmp_path / "note.txt"
+    note.write_text("Synthetic note\n", encoding="utf-8")
+    with pytest.raises(pipeline.PageListError, match="names a PDF's pages"):
+        native_results.prepare_reading(note, original_name="note.txt", expected_sha256=_sha(note), ocr_pages=[1])
+    with pytest.raises(pipeline.PageListError, match="names a PDF's pages"):
+        pipeline.read_files([note], ocr_pages=(1,))
+    letterhead = _letterhead(tmp_path)  # a PDF's bytes whose original name is not a PDF's: the original name decides
+    with pytest.raises(pipeline.PageListError, match="names a PDF's pages"):
+        native_results.prepare_reading(letterhead, original_name="letterhead.docx", expected_sha256=_sha(letterhead),
+                                       ocr_pages=[2])
+    assert reader_ocr.calls == 0

@@ -140,6 +140,8 @@ def prepare_reading(read_path: Path, *, original_name: str, expected_sha256: str
     if pages and (ocr or recognition is not None):
         raise pipeline.PageListError(
             "A text PDF's scanned pages are read without a whole document's OCR or a taken-over recognition")
+    if pages and Path(original_name).suffix.lower() != ".pdf":
+        raise pipeline.PageListError("A page list names a PDF's pages")
     if Path(original_name).name != original_name or Path(original_name).suffix.lower() not in NATIVE_CAPABLE_SUFFIXES:
         raise ValueError("A native reading needs a supported original file name")
     source = pipeline.bounded_file(path, limits.input_bytes)
