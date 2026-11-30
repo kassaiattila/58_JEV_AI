@@ -39,6 +39,8 @@ class NativeState(BaseModel):
     recognition: str | None = None
     # 124: why the native step got no Azure recognition of its own (`native_processing.azure_recognition`)
     recognition_blocked: str | None = None
+    # 282 (V4): a text PDF's scanned pages detection named; the reader's local OCR reads those pages only
+    ocr_pages: list[int] = Field(default_factory=list)
     reading_id: str | None = None
     outcome_id: str | None = None
     publication_id: str | None = None
@@ -48,7 +50,7 @@ class NativeState(BaseModel):
 
 
 _INPUTS = ["work_run_id", "item_id", "graph_id", "source_path", "read_path", "original_name",
-           "expected_sha256", "recipe_hash", "engine", "use_cache", "limits", "ocr", "recognition"]
+           "expected_sha256", "recipe_hash", "engine", "use_cache", "limits", "ocr", "recognition", "ocr_pages"]
 
 
 @action.pydantic(reads=_INPUTS, writes=["reading_id", "recognition", "recognition_blocked"])
@@ -66,7 +68,7 @@ def read_native(state: NativeState) -> NativeState:
         state.reading_id = native_results.prepare_reading(Path(state.read_path),
             original_name=state.original_name, expected_sha256=state.expected_sha256,
             limits=NativeLimits.model_validate_json(json_bytes(state.limits)).read_limits, ocr=state.ocr,
-            recognition=state.recognition).reading_id
+            recognition=state.recognition, ocr_pages=state.ocr_pages).reading_id
     return state
 
 
@@ -181,7 +183,7 @@ CONTRACT = {
               ("publish_native", "review_native"), ("review_native", "needs_review", "Review reasons remain"),
               ("review_native", "done", "No automatic review reason")],
     "step_meta": {
-        "read_native": {"kind": "store", "note": "Verify the frozen source and save the complete bounded native Delivery; OCR is disabled, except for a scanned PDF continuing from detection: it takes over detection's Azure recognition, or one asked for within the run's Azure budget, otherwise the reader's local OCR."},
+        "read_native": {"kind": "store", "note": "Verify the frozen source and save the complete bounded native Delivery; OCR is disabled, except for a scanned PDF continuing from detection: it takes over detection's Azure recognition, or one asked for within the run's Azure budget, otherwise the reader's local OCR; a text PDF's scanned pages detection named are read by the reader's local OCR, those pages only."},
         "interpret_native": {"kind": "llm", "note": "Use the shared GPT receipt and budget boundary, with optional JEV support; persist a terminal outcome reference."},
         "publish_native": {"kind": "store", "note": "Verify saved evidence and publish exactly once for the frozen run item."},
         "review_native": {"kind": "store", "note": "Add reading, interpretation, grounding and content-check gaps and no-band JEV support to the existing review queue."},
@@ -197,7 +199,7 @@ def build_app(*, work_run_id: str, item_id: str, graph_id: str, source_path: str
               read_path: str, original_name: str, expected_sha256: str, recipe_hash: str,
               engine: str = "jev", use_cache: bool = True, requested_arm: str = "G",
               persister=None, tracker: bool = False, limits: NativeLimits | None = None,
-              ocr: bool = False, recognition: str | None = None) -> Application:
+              ocr: bool = False, recognition: str | None = None, ocr_pages: list[int] | None = None) -> Application:
     """Build the native graph from explicit frozen work identities and limits."""
     if requested_arm not in {"G", "auto"}:
         raise ValueError("Native interpretation requires the G path")
@@ -208,7 +210,7 @@ def build_app(*, work_run_id: str, item_id: str, graph_id: str, source_path: str
     initial = NativeState(work_run_id=work_run_id, item_id=item_id, graph_id=graph_id,
         source_path=source_path, read_path=read_path, original_name=original_name, expected_sha256=expected_sha256,
         recipe_hash=recipe_hash, engine=e.id, use_cache=use_cache, limits=limits.model_dump(mode="json"), ocr=ocr,
-        recognition=recognition)
+        recognition=recognition, ocr_pages=list(ocr_pages or []))
     builder = (ApplicationBuilder().with_typing(PydanticTypingSystem(NativeState))
         .with_actions(read_native, interpret_native, publish_native, review_native, done, needs_review)
         .with_transitions(*TRANSITIONS).with_identifiers(app_id=graph_id, partition_key=PARTITION if persister else None))

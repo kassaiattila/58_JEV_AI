@@ -256,11 +256,14 @@ class Delivery:
 
 
 def read_files(paths: list[Path], *, limits: ReadLimits = DEFAULT_LIMITS, ocr: bool = False,
-               recognition: bytes | None = None) -> Delivery:
+               recognition: bytes | None = None, ocr_pages: tuple[int, ...] = ()) -> Delivery:
     """124: `recognition` (the canonical bytes of a kept Azure recognition of the root document) is taken over for
-    its unread visual pages instead of local OCR, which it excludes."""
+    its unread visual pages instead of local OCR, which it excludes. 282 (V4): `ocr_pages` are the root document's
+    pages (a text PDF's scanned pages) its local OCR reads, those pages only; they exclude both."""
     if recognition is not None and ocr:
         raise ValueError("A taken-over recognition excludes local OCR")
+    if ocr_pages and (ocr or recognition is not None):
+        raise ValueError("A document's page list excludes a whole document's OCR and a taken-over recognition")
     inputs = []
     selected_in: dict[Path, Path] = {}  # 281: a walked file -> the resolved folder it was selected in
     for selected in map(Path, paths):
@@ -280,17 +283,22 @@ def read_files(paths: list[Path], *, limits: ReadLimits = DEFAULT_LIMITS, ocr: b
             inputs.append(selected)
     if not inputs:
         raise ValueError("No input files were offered")
+    if ocr_pages and len(inputs) != 1:
+        raise ValueError("A page list names the pages of one document")
     limited(len(inputs) > 500, "Input inventory exceeds the experiment limit")
     version = implementation_version()
     engine, missing_ocr = None, None
-    if ocr:
+    local = ocr or bool(ocr_pages)
+    if local:
         from .visual_ocr import LocalOCR
         try:
             engine = LocalOCR.discover()
         except (ReadFailure, OSError) as exc:
             missing_ocr = str(exc) if isinstance(exc, ReadFailure) else "Local OCR files are unavailable"
-    model_sha = engine.fingerprint if engine else digest(b"ocr-unavailable" if ocr else b"no-models")
-    config_sha = digest(json_bytes({"limits": limits.model_dump(mode="json"), "local_ocr": True})) if ocr else limits.digest()
+    model_sha = engine.fingerprint if engine else digest(b"ocr-unavailable" if local else b"no-models")
+    config_sha = (digest(json_bytes({"limits": limits.model_dump(mode="json"), "local_ocr": True})) if ocr
+                  else digest(json_bytes({"limits": limits.model_dump(mode="json"), "local_ocr": True,
+                                          "pages": list(ocr_pages)})) if ocr_pages else limits.digest())
     source_version = "intake:" + uuid4().hex
     objects, object_models, evidence, texts, invocations, cache = {}, {}, {}, {}, {}, {}
     rasters, recognitions, externals = {}, {}, {}
@@ -320,6 +328,8 @@ def read_files(paths: list[Path], *, limits: ReadLimits = DEFAULT_LIMITS, ocr: b
             acquisition="received", object_sha256=content_sha))
         failure = None
         take_over = recognition is not None and parent is None
+        # 282 (V4): the one root document's pages only; no child is the root itself, so the key needs no pages
+        pages = ocr_pages if parent is None else ()
         key = (content_sha, Path(name).suffix.lower(), take_over)
         response = cache.get(key)
         if response is None:
@@ -328,11 +338,11 @@ def read_files(paths: list[Path], *, limits: ReadLimits = DEFAULT_LIMITS, ocr: b
                     raise ReadFailure("resource_limited", "resource_limit", "Source tree depth limit exceeded")
                 invocations[content_sha] = invocations.get(content_sha, 0) + 1
                 started = time.monotonic()
-                response = run(data, name, limits, recognise=ocr)
+                response = run(data, name, limits, recognise=ocr, recognise_pages=pages)
                 if take_over:
                     from .external_recognition import finish as take_recognition
                     response, externals[key] = take_recognition(response, content_sha, recognition, limits)
-                elif ocr and response.get("rasters"):
+                elif (ocr or pages) and response.get("rasters"):
                     from .visual_ocr import finish
                     response = finish(response, content_sha, engine, limits, started=started, missing=missing_ocr)
                 if response.get("ocr"):

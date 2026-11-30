@@ -55,7 +55,8 @@ def write_mixed_pdf(path: Path, pages: list[tuple[str, list[str]] | tuple[str, l
     (`("scan", lines)`: a full-page picture of the lines, no text layer), in the given order. The scans' words are known,
     so a recognition of them can be measured against `lines`. A `("stamped", lines)` page is a scan of `lines[1:]` with
     `lines[0]` over it in the text layer, as an electronic signature stamps a scanned page. A page is A4 unless a third
-    item gives its size in points (`("text", lines, (2380, 3368))`). ASCII text only; built by hand, like
+    item gives its size in points (`("text", lines, (2380, 3368))`). A `("logo", lines)` page is a text page with a
+    small picture in its top right corner, as a letterhead's logo: not a scan. ASCII text only; built by hand, like
     `write_text_pdf`."""
     import zlib
 
@@ -80,12 +81,19 @@ def write_mixed_pdf(path: Path, pages: list[tuple[str, list[str]] | tuple[str, l
             if kind == "stamped":
                 stream += f" BT /F1 8 Tf 40 30 Td ({_escape(lines[0])}) Tj ET".encode("latin-1")
                 resources += " /Font << /F1 3 0 R >>"
-        elif kind == "text":
+        elif kind in ("text", "logo"):
             objects[picture] = b"<< >>"  # keeps the numbering regular
             stream = (f"BT /F1 11 Tf 14 TL 50 {height_pt - 42} Td " + " ".join(f"({_escape(ln)}) Tj T*" for ln in lines) + " ET").encode("latin-1")
             resources = "/Font << /F1 3 0 R >>"
+            if kind == "logo":
+                data = zlib.compress(bytes([0, 128] * 32 * 16))
+                objects[picture] = (b"<< /Type /XObject /Subtype /Image /Width 32 /Height 32 /ColorSpace /DeviceGray"
+                                    b" /BitsPerComponent 8 /Filter /FlateDecode /Length " + str(len(data)).encode()
+                                    + b" >>\nstream\n" + data + b"\nendstream")
+                stream += f" q 60 0 0 60 {width_pt - 100} {height_pt - 100} cm /Logo Do Q".encode()
+                resources += f" /XObject << /Logo {picture} 0 R >>"
         else:
-            raise ValueError(f"a page is text, scan or stamped, not {kind!r}")
+            raise ValueError(f"a page is text, scan, stamped or logo, not {kind!r}")
         objects[page] = (f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {width_pt} {height_pt}] /Resources << {resources} >>"
                          f" /Contents {contents} 0 R >>").encode()
         objects[contents] = f"<< /Length {len(stream)} >>\nstream\n".encode() + stream + b"\nendstream"

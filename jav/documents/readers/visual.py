@@ -140,7 +140,11 @@ def _inert(document, bound: int) -> set[str]:
     return unread
 
 
-def read_pdf(data: bytes, reading: Reading, *, recognise: bool) -> None:
+def read_pdf(data: bytes, reading: Reading, *, recognise: bool, pages: tuple[int, ...] = ()) -> None:
+    """A PDF's native words and its visual pages (no words, or any image), each an unread element with its `needs_ocr`
+    issue. With `recognise` every visual page is rasterised for recognition; 282 (V4): `pages` (a text PDF's scanned
+    pages, `jav/documents/pdf.py`'s rule) rasterises those visual pages only, so a page with words and a picture such as
+    a logo stays an unread visual element, as without recognition."""
     pages_words, sizes, visual_pages = [], [], []
     source_sha = hashlib.sha256(data).hexdigest()
     try:
@@ -195,13 +199,14 @@ def read_pdf(data: bytes, reading: Reading, *, recognise: bool) -> None:
     pdfmod.build_layout(pages_words)
     layer = layer_for(source_sha, pages_words, sizes)
     add_layer(reading, layer)
-    rendering = pdfium.PdfDocument(data) if recognise and visual_pages else None
+    chosen = {index for index in visual_pages if recognise or index + 1 in pages}
+    rendering = pdfium.PdfDocument(data) if chosen else None
     try:
         for index in visual_pages:
             identity = reading.add("text", PdfLocator(source_layer_id=layer.layer_id, page=index + 1),
                                    text="", availability="unreadable")
             reading.issue("needs_ocr", "PDF visual content requires recognition; native words remain separate", identity)
-            if rendering is None:
+            if rendering is None or index not in chosen:
                 continue
             page = rendering[index]
             try:

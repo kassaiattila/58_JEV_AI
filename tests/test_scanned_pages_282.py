@@ -51,7 +51,7 @@ def test_today_the_scans_words_are_not_read_and_it_raises_only_a_to_do(tmp_path)
 
 
 def test_the_helper_refuses_a_page_kind_it_does_not_know(tmp_path):
-    with pytest.raises(ValueError, match="text, scan or stamped"):
+    with pytest.raises(ValueError, match="text, scan, stamped or logo"):
         write_mixed_pdf(tmp_path / "bad.pdf", [("photo", ["x"])])
 
 
@@ -1319,3 +1319,261 @@ def test_the_paid_page_list_counts_each_page_once_in_order(tmp_path, paid_pages)
     with _budget("run-two"):
         ocr.azure_recognise_pages(five, [5, 2, 4, 2])
     assert paid_pages.asked[-1] == [2, 4, 5]  # sent as "2,4-5"
+
+
+# --- V4: the document recipe's native reader reads the scanned pages detection named ------------------------------
+
+_FAKE_TSV = ("level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext\n"
+             "5\t1\t1\t1\t1\t1\t40\t60\t220\t42\t95\tSYNTHETIC\n")
+
+
+class _ReaderOCR:
+    """The native reader's local engine, a stand-in: every raster reads "SYNTHETIC"; counts the rasters recognised."""
+    fingerprint = "a" * 64
+
+    def __init__(self):
+        self.calls = 0
+
+    def recognise(self, png, limits, *, timeout):
+        self.calls += 1
+        return _FAKE_TSV
+
+
+@pytest.fixture()
+def reader_ocr(tmp_path, monkeypatch):
+    from jav.core import store
+    from jav.documents.readers import visual_ocr
+
+    engine = _ReaderOCR()
+    monkeypatch.setattr(visual_ocr.LocalOCR, "discover", lambda: engine)
+    with store.use_store(tmp_path / "native.sqlite"):
+        yield engine
+
+
+def _letterhead(tmp_path: Path) -> Path:
+    """A text page, a scan, and a text page with a logo (words and a small picture: not a scan)."""
+    return write_mixed_pdf(tmp_path / "letterhead.pdf", [("text", COVER), ("scan", SCANNED), ("logo", COVER)])
+
+
+def _sha(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _prepare(path: Path, **kwargs):
+    from jav.documents import native_results
+
+    ref = native_results.prepare_reading(path, original_name=path.name, expected_sha256=_sha(path), **kwargs)
+    return ref, native_results.load_reading(ref.reading_id).bundle.results[0]
+
+
+def _page_elements(result, page: int) -> list:
+    return [e for e in result.elements if getattr(e.locator, "page", None) == page]
+
+
+def test_the_letterhead_page_is_no_scan_by_the_pdf_readers_rule(tmp_path):
+    """The test material: only page 2 is a scan; page 3's logo covers far less than a scan's share."""
+    read = _read(_letterhead(tmp_path))
+    assert read.has_text_layer and read.pages_without_text == [2]
+    assert 0 < read.page_image_shares[2] < pdf.min_scan_image_share()
+
+
+def test_the_native_reader_rasterises_only_the_named_visual_pages(tmp_path):
+    from jav.documents.readers import native
+    from jav.documents.readers.limits import DEFAULT_LIMITS
+
+    data = _letterhead(tmp_path).read_bytes()
+
+    def rastered(**kwargs) -> list[int]:
+        return sorted(r["page"] for r in native.read(data, "letterhead.pdf", DEFAULT_LIMITS, **kwargs).get("rasters", []))
+
+    assert rastered() == []
+    assert rastered(recognise=True) == [2, 3]  # a whole document's OCR: every visual page, the logo page too
+    assert rastered(recognise_pages=(2,)) == [2]
+    assert rastered(recognise_pages=(1, 2)) == [2]  # a page with words and no picture is no visual page
+    unread = native.read(data, "letterhead.pdf", DEFAULT_LIMITS, recognise_pages=(2,))
+    needs = {i["element_id"] for i in unread["issues"] if i["code"] == "needs_ocr"}
+    assert len(needs) == 2  # both visual pages stay unread elements until the recognition reads one
+
+
+def test_a_mixed_pdfs_scanned_page_is_read_by_the_readers_local_ocr(tmp_path, reader_ocr):
+    ref, result = _prepare(_letterhead(tmp_path), ocr_pages=[2])
+    assert reader_ocr.calls == 1  # page 2 only: the logo page is not recognised
+    assert any(e.text == "SYNTHETIC" for e in _page_elements(result, 2))
+    assert not any(e.text == "SYNTHETIC" for e in _page_elements(result, 3))
+    assert any(e.text and "Synthetic Supplier" in e.text for e in _page_elements(result, 1))  # the text layer stays
+    needs = [i for i in result.issues if i.code == "needs_ocr"]
+    assert [next(e for e in result.elements if e.element_id == i.element_id).locator.page for i in needs] == [3]
+    # the recognition has no filesystem or network isolation, so the reading stays partial, as a whole scan's (120)
+    assert ref.reading.status == "partial" and "protection_unavailable" in {i.code for i in result.issues}
+
+
+def test_without_a_local_engine_the_named_page_stays_unread_with_the_reason(tmp_path, monkeypatch):
+    from jav.core import store
+    from jav.documents.readers import visual_ocr
+    from jav.documents.readers.limits import ReadFailure
+
+    def missing():
+        raise ReadFailure("unsupported", "unsupported", "Local OCR is not installed")
+
+    monkeypatch.setattr(visual_ocr.LocalOCR, "discover", missing)
+    with store.use_store(tmp_path / "native.sqlite"):
+        _, result = _prepare(_letterhead(tmp_path), ocr_pages=[2])
+    page_two = {e.element_id for e in _page_elements(result, 2)}
+    reasons = [i.message for i in result.issues if i.code == "needs_ocr" and i.element_id in page_two]
+    assert "Local OCR is not installed" in reasons
+    assert not any(e.text == "SYNTHETIC" for e in result.elements)
+
+
+def test_a_page_reading_has_its_own_identity_and_a_plain_reading_keeps_its_old_one(tmp_path, reader_ocr):
+    from jav.documents.readers import pipeline
+    from jav.documents.readers.limits import DEFAULT_LIMITS
+    from jav.documents.readers.pipeline import digest, json_bytes
+
+    letterhead = _letterhead(tmp_path)
+    plain, _ = _prepare(letterhead)
+    empty, _ = _prepare(letterhead, ocr_pages=[])
+    old_key = digest(json_bytes({"source": _sha(letterhead), "name": "letterhead.pdf",
+                                 "reader": pipeline.implementation_version(),
+                                 "limits": DEFAULT_LIMITS.model_dump(mode="json")}))
+    assert plain.reading_id == empty.reading_id == "reading:" + old_key
+    paged, _ = _prepare(letterhead, ocr_pages=[2])
+    again, _ = _prepare(letterhead, ocr_pages=[2, 2])
+    other, _ = _prepare(letterhead, ocr_pages=[2, 3])
+    assert paged.reading_id == again.reading_id and len({plain.reading_id, paged.reading_id, other.reading_id}) == 3
+    assert reader_ocr.calls == 1 + 2  # the same pages are read once; the logo page is a visual page when named
+
+
+def test_the_page_list_is_part_of_the_readers_configuration(tmp_path, reader_ocr):
+    from jav.documents.readers import pipeline
+
+    letterhead = _letterhead(tmp_path)
+
+    def config(**kwargs) -> str:
+        return pipeline.read_files([letterhead], **kwargs).bundle.results[0].attempt.config_sha256
+
+    assert len({config(), config(ocr=True), config(ocr_pages=(2,)), config(ocr_pages=(2, 3))}) == 4
+
+
+@pytest.mark.parametrize("other", [{"ocr": True}, {"recognition": "b" * 64}])
+def test_a_page_list_excludes_a_whole_documents_ocr_and_a_taken_over_recognition(tmp_path, reader_ocr, other):
+    from jav.documents.readers import pipeline
+
+    letterhead = _letterhead(tmp_path)
+    with pytest.raises(ValueError, match="scanned pages are read without"):
+        _prepare(letterhead, ocr_pages=[2], **other)
+    taken = {"ocr": True} if "ocr" in other else {"recognition": b"{}"}
+    with pytest.raises(ValueError, match="page list excludes"):
+        pipeline.read_files([letterhead], ocr_pages=(2,), **taken)
+    assert reader_ocr.calls == 0
+
+
+def _named(path: Path) -> list[int]:
+    from jav.flows.flow_detect import DetectState, load_pdf
+
+    return _declared(load_pdf, DetectState, source_path=str(path), read_path=None, review_reasons=[]).scanned_pages
+
+
+def test_detection_names_a_text_documents_scanned_pages(tmp_path, local_engine, flow_store):
+    local_engine.lines = SCANNED
+    assert _named(_letterhead(tmp_path)) == [2]  # recognised; the logo page is no scan
+    two_scans = write_mixed_pdf(tmp_path / "two.pdf", [("scan", ["x"]), ("text", COVER), ("stamped", ["SIGNED", *SCANNED])])
+    assert _named(two_scans) == [1, 3]  # a stamped scan too
+    assert _named(write_mixed_pdf(tmp_path / "text.pdf", [("text", COVER)])) == []
+    assert _named(write_mixed_pdf(tmp_path / "scan.pdf", [("scan", SCANNED)])) == []  # a whole scan: `native_ocr`
+
+
+def test_detection_names_the_scanned_pages_it_could_not_read_too(tmp_path, monkeypatch, local_engine, flow_store):
+    monkeypatch.setattr(ocr, "native_exe", lambda: None)  # no local engine, and no Azure budget: nothing is read
+    ocr.engine.cache_clear()
+    mixed = _mixed(tmp_path)
+    assert _read(mixed).pages_without_text == [2] and _named(mixed) == [2]
+
+
+def test_detection_names_the_scanned_pages_in_page_order(tmp_path, local_engine, flow_store):
+    """Pages 2 and 9: a set of them iterates 9 before 2, so only a sort gives the page order."""
+    pages = [("text", COVER)] * 10
+    pages[1], pages[8] = ("scan", SCANNED), ("scan", SCANNED)
+    assert list({2, 9}) == [9, 2] and _named(write_mixed_pdf(tmp_path / "ten.pdf", pages)) == [2, 9]
+
+
+@pytest.mark.parametrize("text_source, pages, expected", [
+    ("pdf", [3, 2], [2, 3]), ("pdf", [], None), ("ocr", [2], None),
+])
+def test_the_handover_names_a_text_documents_scanned_pages_only(text_source, pages, expected):
+    from jav.runtime import worker
+
+    detect = {"final_status": "done", "text_source": text_source, "result": {"doc_type": "unknown"}, "detail": None,
+              "detail_reasons": [], "scanned_pages": pages}
+    params = worker.native_fallback({"unknown_documents": "facts", "jev": "on", "arm": "S"},
+                                    {"kind": "document", "source_path": "C:/synthetic/letterhead.pdf"}, detect)
+    assert params.get("native_ocr_pages") == expected
+    assert params["native_ocr"] is (text_source == "ocr")
+
+
+@pytest.mark.parametrize("given, expected", [({"native_ocr_pages": [2, 3]}, [2, 3]), ({}, [])])
+def test_the_continuing_stage_hands_the_pages_to_the_native_graph(monkeypatch, given, expected):
+    from jav.flows import flow_native
+    from jav.runtime import worker
+
+    seen = {}
+
+    def build_app(**kwargs):
+        seen.update(kwargs)
+        return "app"
+
+    monkeypatch.setattr(flow_native, "build_app", build_app)
+    worker._build({"flow": "native"}, {"arm": "G", "jev": "on", **given}, "C:/synthetic/letterhead.pdf", "graph-1", None,
+                  run_id="run-1", item={"item_id": "a" * 64, "sha256": "a" * 64}, recipe_hash="b" * 16)
+    assert seen["ocr_pages"] == expected and seen["ocr"] is False
+
+
+def test_the_native_graph_reads_the_named_pages(tmp_path, monkeypatch):
+    from jav.core import store
+    from jav.documents import native_results
+    from jav.flows import flow_native
+
+    asked = []
+
+    def prepare(read_path, **kwargs):
+        asked.append((kwargs.get("ocr"), kwargs.get("ocr_pages")))
+        raise RuntimeError("stop after the reading request")
+
+    monkeypatch.setattr(native_results, "prepare_reading", prepare)
+    with store.use_store(tmp_path / "native.sqlite"):
+        for n, pages in enumerate((None, [2, 3])):
+            app = flow_native.build_app(work_run_id="r", item_id="i", graph_id=f"g{n}", source_path="C:/s/letterhead.pdf",
+                                        read_path="C:/s/letterhead.pdf", original_name="letterhead.pdf",
+                                        expected_sha256="a" * 64, recipe_hash="b" * 16, engine="gpt", ocr_pages=pages)
+            with pytest.raises(RuntimeError):
+                app.run(halt_after=flow_native.TERMINALS)
+    assert asked == [(False, []), (False, [2, 3])]
+
+
+def test_a_page_list_names_the_pages_of_one_document(tmp_path, reader_ocr):
+    from jav.documents.readers import pipeline
+
+    folder = tmp_path / "two"
+    folder.mkdir()
+    first, second = _letterhead(folder), write_mixed_pdf(folder / "other.pdf", [("scan", SCANNED), ("text", COVER)])
+    for given in ([first, second], [folder]):
+        with pytest.raises(ValueError, match="pages of one document"):
+            pipeline.read_files(given, ocr_pages=(2,))
+    assert reader_ocr.calls == 0
+
+
+def test_an_attached_pdf_is_not_read_by_the_root_documents_page_list(tmp_path, reader_ocr):
+    from email.message import EmailMessage
+
+    from jav.documents.readers import pipeline
+
+    message = EmailMessage()
+    message["From"], message["To"], message["Subject"] = "a@example.invalid", "b@example.invalid", "Synthetic"
+    message.set_content("The delivery note is attached.")
+    message.add_attachment(_letterhead(tmp_path).read_bytes(), maintype="application", subtype="pdf",
+                           filename="letterhead.pdf")
+    mail = tmp_path / "message.eml"
+    mail.write_bytes(message.as_bytes())
+    results = pipeline.read_files([mail], ocr_pages=(2,)).bundle.results
+    assert reader_ocr.calls == 0 and not any(e.text == "SYNTHETIC" for r in results for e in r.elements)
+    attached = next(r for r in results if r.attempt.parser_name == "native-pdf")
+    assert len([i for i in attached.issues if i.code == "needs_ocr"]) == 2  # both visual pages stay unread

@@ -269,7 +269,9 @@ def image(data: bytes, reading: Reading, *, recognise: bool = False):
                 raster(reading, picture, element_id=identity, kind="image", page=index + 1)
 
 
-def read(data: bytes, filename: str, limits: ReadLimits, *, recognise: bool = False) -> dict:
+def read(data: bytes, filename: str, limits: ReadLimits, *, recognise: bool = False,
+         recognise_pages: tuple[int, ...] = ()) -> dict:
+    """282 (V4): `recognise_pages` are a PDF's pages rasterised for recognition when `recognise` is off."""
     limited(len(data) > limits.input_bytes, "Input byte limit exceeded")
     if not data:
         raise ReadFailure("corrupt", "corrupt", "Empty input")
@@ -279,7 +281,7 @@ def read(data: bytes, filename: str, limits: ReadLimits, *, recognise: bool = Fa
     if data.startswith(b"%PDF-"):
         from .visual import read_pdf
         reading = Reading("native-pdf", "application/pdf", limits)
-        read_pdf(data, reading, recognise=recognise)
+        read_pdf(data, reading, recognise=recognise, pages=recognise_pages)
     elif data.startswith(b"PK"):
         parts = inspect_package(data, limits)
         if "word/document.xml" in parts:

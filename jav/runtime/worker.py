@@ -272,6 +272,9 @@ def native_fallback(params: dict[str, Any], item: dict[str, Any], detect_state) 
         if any(str(r).startswith(failed) for r in detect_state.get("detail_reasons") or []):
             return None
     out = {**params, "arm": "G", "native_ocr": detect_state.get("text_source") == "ocr"}
+    # 282 (V4): a text document's scanned pages are recognised by the native reader's local OCR, those pages only
+    if (pages := detect_state.get("scanned_pages")) and not out["native_ocr"]:
+        out["native_ocr_pages"] = sorted(int(p) for p in pages)
     # 124: the Azure recognition whose text detection used is taken over by the native reader
     recognition = detect_state.get("ocr_recognition")
     return {**out, "native_recognition": recognition} if recognition else out

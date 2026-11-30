@@ -16,7 +16,13 @@ PDF continues through the existing document graph. Native formats use
 whose recognised type has no fitting type pack (no pack for its category, "none
 of these" for the detailed type, or the unknown type) continues from detection into this graph
 on the G path, when the recipe's `unknown_documents` setting is `facts` (the
-default; `review` keeps the earlier stop). A text PDF is read as it is.
+default; `review` keeps the earlier stop). A text PDF is read as it is, except
+for its scanned pages (pages without text of their own whose images cover a
+scan's share, the PDF reader's rule in `jav/documents/pdf.py`): detection names
+them (`scanned_pages`), the worker hands them on (`native_ocr_pages`), and the
+reader's local OCR reads those pages only, under a reading identity of their own;
+a page with words and a small picture, such as a letterhead's logo, stays an
+unread visual element. Such a reading is `partial` too, for the reason below.
 A scan whose detection text came from an Azure recognition takes that recognition
 over: detection names the kept original (`ocr_recognition`), the worker
 hands it on (`native_recognition`), and the reading, identified by the recognition's
