@@ -1466,16 +1466,16 @@ def test_the_page_list_is_part_of_the_readers_configuration(tmp_path, reader_ocr
     assert len({config(), config(ocr=True), config(ocr_pages=(2,)), config(ocr_pages=(2, 3))}) == 4
 
 
-@pytest.mark.parametrize("other", [{"ocr": True}, {"recognition": "b" * 64}])
-def test_a_page_list_excludes_a_whole_documents_ocr_and_a_taken_over_recognition(tmp_path, reader_ocr, other):
+def test_a_page_list_excludes_a_whole_documents_ocr(tmp_path, reader_ocr):
+    """284 (W2): a taken-over recognition no longer excludes a page list: it reads the named pages
+    (`tests/test_native_azure_pages_284.py`)."""
     from jav.documents.readers import pipeline
 
     letterhead = _letterhead(tmp_path)
     with pytest.raises(pipeline.PageListError, match="scanned pages are read without"):
-        _prepare(letterhead, ocr_pages=[2], **other)
-    taken = {"ocr": True} if "ocr" in other else {"recognition": b"{}"}
+        _prepare(letterhead, ocr_pages=[2], ocr=True)
     with pytest.raises(pipeline.PageListError, match="page list excludes"):
-        pipeline.read_files([letterhead], ocr_pages=(2,), **taken)
+        pipeline.read_files([letterhead], ocr_pages=(2,), ocr=True)
     assert reader_ocr.calls == 0
 
 

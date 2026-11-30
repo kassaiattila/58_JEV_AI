@@ -249,7 +249,8 @@ def native_fallback(params: dict[str, Any], item: dict[str, Any], detect_state) 
     """120 (the owner's decisions of 2026-10-06): a PDF whose recognised type has no fitting type pack continues
     into the native source-bound facts on the G path, when `unknown_documents` is `facts`. A text PDF is read as it
     is, except for the scanned pages detection named (282: `native_ocr_pages`), which the native reader's local OCR
-    reads; when detection only had OCR text (a scan), the native reader uses its own local OCR (`native_ocr`), and
+    reads, or takes over from detection's Azure recognition of those pages (284: `native_recognition`); when detection
+    only had OCR text (a scan), the native reader uses its own local OCR (`native_ocr`), and
     such a reading is always partial, so it keeps a to-do. It does not continue after a failed classification step (JEV
     or GPT unavailable), without any text, or for a type that has a fitting pack. Returns the native stage's
     parameters, or None."""
@@ -276,8 +277,10 @@ def native_fallback(params: dict[str, Any], item: dict[str, Any], detect_state) 
     # 282 (V4): a text document's scanned pages are recognised by the native reader's local OCR, those pages only
     if (pages := detect_state.get("scanned_pages")) and not out["native_ocr"]:
         out["native_ocr_pages"] = sorted(int(p) for p in pages)
-    # 124: the Azure recognition whose text detection used is taken over by the native reader
-    recognition = detect_state.get("ocr_recognition")
+    # 124: the Azure recognition whose text detection used is taken over by the native reader; 284 (W2): for a text
+    # document, the recognition of its scanned pages, for those pages
+    recognition = (detect_state.get("ocr_recognition") if out["native_ocr"]
+                   else detect_state.get("scanned_pages_recognition") if out.get("native_ocr_pages") else None)
     return {**out, "native_recognition": recognition} if recognition else out
 
 

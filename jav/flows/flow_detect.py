@@ -60,6 +60,9 @@ class DetectState(BaseModel):
     # 282 (V4): a text document's scanned pages (`jav/documents/pdf.py`'s rule, recognised or not), which the document
     # recipe's native reader recognises with its local OCR
     scanned_pages: list[int] = Field(default_factory=list)
+    # 284 (W2): the digest of the kept Azure recognition of those pages, when its words went on (an escalation); the
+    # native reader takes those pages over from it instead of recognising them locally
+    scanned_pages_recognition: str | None = None
     year: int | None = None
     result: DetectResult | None = None
     detail: DetailResult | None = None  # 047 T1.2: detailed type within the coarse category
@@ -80,15 +83,18 @@ def _year_hint(path: str) -> int | None:
 
 @action.pydantic(reads=["source_path", "read_path", "review_reasons"],
                  writes=["text", "lines", "layout", "page_count", "has_text_layer", "text_source", "doc_id", "year",
-                         "ocr_escalation", "scanned_pages", "review_reasons"])
+                         "ocr_escalation", "scanned_pages", "scanned_pages_recognition", "review_reasons"])
 def load_pdf(state: DetectState) -> DetectState:
     from jav.documents import pdf_input
-    from jav.documents.ocr import escalation_review_reasons
+    from jav.documents.ocr import AZURE_PROVIDER, escalation_review_reasons
 
     pdf, state.doc_id, coverage = pdf_input.read_source(state.source_path, state.read_path)
     # 282 (V3): the scanned pages' escalation, traced with the save, and a blocked one's to-do, as for a scanned document
     state.ocr_escalation = (pdf.page_recognition or {}).get("escalation")
     state.scanned_pages = sorted(set(pdf.recognised_pages) | set(pdf.pages_without_text)) if pdf.has_text_layer else []
+    recognition = pdf.page_recognition or {}
+    state.scanned_pages_recognition = (recognition.get("recognition_sha256")
+                                       if state.scanned_pages and recognition.get("engine") == AZURE_PROVIDER else None)
     coverage = [*coverage, *escalation_review_reasons(pdf.page_recognition)]
     state.text, state.lines, state.layout = pdf.text, pdf.lines, pdf.layout
     state.page_count, state.has_text_layer, state.text_source = pdf.page_count, pdf.has_text_layer, pdf.text_source

@@ -36,9 +36,9 @@ log = logging.getLogger(__name__)
 
 
 class PageListError(ValueError):
-    """282 (V4): a page list (a text PDF's scanned pages for the reader's local OCR) that cannot be read as asked: no
-    whole page number, one below 1, more than one document, a document that is not a PDF, or together with a whole
-    document's OCR or a taken-over recognition."""
+    """282 (V4): a page list (a text PDF's scanned pages for the reader's local OCR, or 284 for a taken-over
+    recognition) that cannot be read as asked: no whole page number, one below 1, more than one document, a document
+    that is not a PDF, or together with a whole document's OCR."""
 
 
 def page_list(pages: Iterable[int] | None) -> tuple[int, ...]:
@@ -307,13 +307,15 @@ def read_files(paths: list[Path], *, limits: ReadLimits = DEFAULT_LIMITS, ocr: b
                local: LocalEngine | None = None) -> Delivery:
     """124: `recognition` (the canonical bytes of a kept Azure recognition of the root document) is taken over for
     its unread visual pages instead of local OCR, which it excludes. 282 (V4): `ocr_pages` are the root document's
-    pages (a text PDF's scanned pages) its local OCR reads, those pages only; they exclude both. `local` is the engine
+    pages (a text PDF's scanned pages) its local OCR reads, those pages only; they exclude a whole document's OCR. 284
+    (W2): with a `recognition` too, the named pages are taken over from it instead (detection's Azure recognition of
+    those pages), never recognised locally, and the reading's other visual pages stay as without it. `local` is the engine
     the caller discovered (`local_ocr`) for the identity it gave the reading; without it the engine is discovered here."""
     if recognition is not None and ocr:
         raise ValueError("A taken-over recognition excludes local OCR")
     ocr_pages = page_list(ocr_pages)
-    if ocr_pages and (ocr or recognition is not None):
-        raise PageListError("A document's page list excludes a whole document's OCR and a taken-over recognition")
+    if ocr_pages and ocr:
+        raise PageListError("A document's page list excludes a whole document's OCR")
     inputs = []
     selected_in: dict[Path, Path] = {}  # 281: a walked file -> the resolved folder it was selected in
     for selected in map(Path, paths):
@@ -340,11 +342,13 @@ def read_files(paths: list[Path], *, limits: ReadLimits = DEFAULT_LIMITS, ocr: b
     limited(len(inputs) > 500, "Input inventory exceeds the experiment limit")
     version = implementation_version()
     engine, missing_ocr = None, None
-    recognises = ocr or bool(ocr_pages)
+    recognises = ocr or (bool(ocr_pages) and recognition is None)  # 284 (W2): taken-over pages need no engine
     if recognises:
         engine, missing_ocr = local if local is not None else local_ocr()
     model_sha = engine.fingerprint if engine else digest(b"ocr-unavailable" if recognises else b"no-models")
     config_sha = (digest(json_bytes({"limits": limits.model_dump(mode="json"), "local_ocr": True})) if ocr
+                  else digest(json_bytes({"limits": limits.model_dump(mode="json"), "recognition_pages": list(ocr_pages)}))
+                  if ocr_pages and recognition is not None
                   else digest(json_bytes({"limits": limits.model_dump(mode="json"), "local_ocr": True,
                                           "pages": list(ocr_pages)})) if ocr_pages else limits.digest())
     source_version = "intake:" + uuid4().hex
@@ -387,10 +391,11 @@ def read_files(paths: list[Path], *, limits: ReadLimits = DEFAULT_LIMITS, ocr: b
                     raise ReadFailure("resource_limited", "resource_limit", "Source tree depth limit exceeded")
                 invocations[content_sha] = invocations.get(content_sha, 0) + 1
                 started = time.monotonic()
-                response = run(data, name, limits, recognise=ocr, recognise_pages=pages)
+                # 284 (W2): the named pages of a take-over come from the recognition, so none is rasterised
+                response = run(data, name, limits, recognise=ocr, recognise_pages=() if take_over else pages)
                 if take_over:
                     from .external_recognition import finish as take_recognition
-                    response, externals[key] = take_recognition(response, content_sha, recognition, limits)
+                    response, externals[key] = take_recognition(response, content_sha, recognition, limits, pages=pages)
                 elif (ocr or pages) and response.get("rasters"):
                     from .visual_ocr import finish
                     response = finish(response, content_sha, engine, limits, started=started, missing=missing_ocr)

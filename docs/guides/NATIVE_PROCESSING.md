@@ -22,7 +22,12 @@ scan's share, the PDF reader's rule in `jav/documents/pdf.py`): detection names
 them (`scanned_pages`), the worker hands them on (`native_ocr_pages`), and the
 reader's local OCR reads those pages only, under a reading identity of their own;
 a page with words and a small picture, such as a letterhead's logo, stays an
-unread visual element. A named page over the reading's raster limits (the
+unread visual element. When detection read those pages with Azure (a weak local
+recognition escalated, for those pages only), it names that kept recognition too
+(`scanned_pages_recognition`), the worker hands it on (`native_recognition`), and
+the reader takes the named pages over from it instead of recognising them locally
+(no local OCR runs, the reading is identified by the recognition's digest and the
+pages); a named page the recognition does not cover stays unread with its reason. A named page over the reading's raster limits (the
 PDF's own bytes counted with its rasters) stays unread with its reason
 (`resource_limit`), while the text layer and the other
 pages are read; a whole scan over them still fails its reading. The reader renders a page at 300 DPI

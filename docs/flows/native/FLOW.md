@@ -6,7 +6,7 @@
 ## Phases and steps
 
 ### read
-- **read_native** _(store)_ — Verify the frozen source and save the complete bounded native Delivery; OCR is disabled, except for a scanned PDF continuing from detection: it takes over detection's Azure recognition, or one asked for within the run's Azure budget, otherwise the reader's local OCR; a text PDF's scanned pages detection named are read by the reader's local OCR, those pages only.
+- **read_native** _(store)_ — Verify the frozen source and save the complete bounded native Delivery; OCR is disabled, except for a scanned PDF continuing from detection: it takes over detection's Azure recognition, or one asked for within the run's Azure budget, otherwise the reader's local OCR; a text PDF's scanned pages detection named are read by the reader's local OCR, those pages only, or taken over from detection's Azure recognition of those pages.
 
 ### interpret
 - **interpret_native** _(llm)_ — Use the shared GPT receipt and budget boundary, with optional JEV support; persist a terminal outcome reference.
