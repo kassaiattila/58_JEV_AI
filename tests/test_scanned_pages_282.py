@@ -519,6 +519,7 @@ def test_a_recognition_that_cannot_run_leaves_the_document_as_read_and_names_why
         monkeypatch.setattr(ocr, "engine_version", _raises(FileNotFoundError(2, "No such file", "tesseract")))
     assert ocr.read_scanned_pages(read, mixed) == replace(read, page_recognition_failed=cause)
     assert f"the scanned pages [2] of mixed.pdf were not recognised: {cause}" in caplog.text
+    assert "could not stand in" not in caplog.text  # a reader that does not escalate claims no Azure attempt
 
 
 @pytest.mark.parametrize("failure", ["write", "folder"])
@@ -857,6 +858,14 @@ class _PagedAzure:
         self.extra: list = []
         self.confidence = 0.99
         self.extra_confidence = 0.2  # the extra pages' words: weak, so they would show in the mean if counted
+        self.no_confidence = False  # True: the first word of every page comes without a confidence
+
+    def _words(self, n) -> list[dict]:
+        words = _azure_page_words(n if isinstance(n, int) else 0,
+                                  self.extra_confidence if n in self.extra else self.confidence)
+        if self.no_confidence:
+            words[0] = {k: v for k, v in words[0].items() if k != "confidence"}
+        return words
 
     def __call__(self, request, timeout=None):
         import urllib.parse
@@ -868,8 +877,7 @@ class _PagedAzure:
             self.fake.polls[:] = [{"status": "running"}, {"status": "succeeded", "analyzeResult": {
                 "apiVersion": "2024-11-30", "modelId": "prebuilt-read", "content": " ".join(AZURE_LINES),
                 "pages": [{"pageNumber": n, "angle": 0, "width": 8.27, "height": 11.69, "unit": "inch",
-                           "words": _azure_page_words(n if isinstance(n, int) else 0,
-                                                      self.extra_confidence if n in self.extra else self.confidence),
+                           "words": self._words(n),
                            "lines": [{"content": line} for line in _azure_lines(n if isinstance(n, int) else 0)]}
                           for n in [*reversed(pages), *self.extra] if n not in self.drop]}}]
         return self.fake(request, timeout)
@@ -1072,9 +1080,12 @@ def test_the_documents_reader_never_escalates(tmp_path, paid_pages, every_page):
     assert "escalation" not in merged.page_recognition and merged.recognised_pages == [2]
 
 
-def test_an_escalation_past_the_regular_page_cap_is_refused(tmp_path, paid_pages):
+@pytest.mark.parametrize("cap", [300, 12, 1])
+def test_an_escalation_with_a_page_cap_of_its_own_is_refused(tmp_path, paid_pages, cap):
+    """Larger, equal to or smaller than the regular cap (12): the escalation reads within the regular cap only."""
     with pytest.raises(ocr.EscalationOverPageCap, match="within the regular page cap"):
-        ocr.read_scanned_pages(_read(_mixed(tmp_path)), _mixed(tmp_path), max_pages=300, escalate=True)
+        ocr.read_scanned_pages(_read(_mixed(tmp_path)), _mixed(tmp_path), max_pages=cap, escalate=True)
+    assert not paid_pages.asked
 
 
 def test_without_a_local_engine_azure_reads_the_scanned_pages(tmp_path, monkeypatch, paid_pages):
@@ -1139,7 +1150,7 @@ def test_a_cache_entry_of_another_engine_is_not_taken_for_the_paid_pages(tmp_pat
     assert "an unusable cache entry is recognised again" in caplog.text
 
 
-def test_without_a_local_engine_azure_reads_no_more_pages_than_the_cap(tmp_path, monkeypatch, paid_pages):
+def test_without_a_local_engine_azure_reads_no_more_pages_than_the_cap(tmp_path, monkeypatch, paid_pages, caplog):
     monkeypatch.setattr(ocr, "native_exe", lambda: None)
     monkeypatch.setitem(ocr._CFG, "max_pages", 1)
     ocr.engine.cache_clear()
@@ -1148,6 +1159,7 @@ def test_without_a_local_engine_azure_reads_no_more_pages_than_the_cap(tmp_path,
         state = _invoice_load(three)
     assert paid_pages.asked == [[2]] and state.ocr_engine == "azure_di"
     assert state.review_reasons == ["pdf:pages_without_text:1/3"]  # page 3, past the cap, stays unread
+    assert "three.pdf: pages [3] are past the 1 pages recognised" in caplog.text
 
 
 def test_a_reading_without_the_cache_neither_reads_nor_writes_the_paid_pages_entry(tmp_path, paid_pages):
@@ -1286,3 +1298,24 @@ def test_paid_pages_read_before_count_where_azure_may_not_be_asked(tmp_path, pai
     assert paid_pages.asked == [[2]] and again.page_recognition["engine"] == "azure_di"
     assert again.page_recognition["cached"] and "escalation_blocked" not in again.page_recognition
     assert [ln.text for ln in again.layout if ln.page == 2] == _azure_lines(2)
+
+
+def test_a_paid_word_without_a_confidence_stays_out_of_the_mean(tmp_path, paid_pages):
+    paid_pages.no_confidence = True  # the first word of every answered page comes without a confidence
+    with _budget("run-on"):
+        merged = _flows_read(_mixed(tmp_path))
+    assert merged.page_recognition["engine"] == "azure_di" and merged.page_recognition["mean_conf"] == 0.99
+    assert [ln.text for ln in merged.layout if ln.page == 2] == _azure_lines(2)  # the word itself is kept
+
+
+def test_the_paid_page_list_counts_each_page_once_in_order(tmp_path, paid_pages):
+    with _budget("run-on"):
+        got = ocr.azure_recognise_pages(_mixed(tmp_path), [2, 2])
+    assert paid_pages.asked == [[2]] and list(got.pages) == [2]
+    (max_cost,), = _rows("SELECT max_cost_usd FROM invocations")
+    assert Decimal(max_cost) == ocr.AZURE_USD_PER_PAGE  # one page reserved
+    five = write_mixed_pdf(tmp_path / "five.pdf", [("text", COVER), ("scan", SCANNED), ("text", COVER),
+                                                   ("scan", SCANNED), ("scan", SCANNED)])
+    with _budget("run-two"):
+        ocr.azure_recognise_pages(five, [5, 2, 4, 2])
+    assert paid_pages.asked[-1] == [2, 4, 5]  # sent as "2,4-5"

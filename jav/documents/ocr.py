@@ -156,8 +156,9 @@ class NoPageListed(ValueError):
 
 
 class EscalationOverPageCap(ValueError):
-    """282: a caller asked the scanned pages' escalation together with a page cap larger than the regular one: the paid
-    engine reads at most as many pages as the local recognition (`configs/ocr.json` `max_pages`)."""
+    """282: a caller asked the scanned pages' escalation together with a page cap of its own: the escalation reads within
+    the regular cap only (`configs/ocr.json` `max_pages`), as the paid engine reads at most as many pages as the local
+    recognition."""
 
 
 class PdfRenderLimit(OcrUnavailableError):
@@ -950,7 +951,7 @@ def read_scanned_pages(pdf: PdfText, path: str | Path, *, use_cache: bool = True
     escalation rule (`_escalate_pages`): weak local words, or no local engine at all, are asked of the paid engine for
     those pages only, within the run's Azure budget; `page_recognition` keeps what the decision read (`escalation`), a
     block's reason (`escalation_blocked`) and, for the paid words, `escalated_from`. Only within the regular page cap
-    (a larger `max_pages` with it is `EscalationOverPageCap`): the paid engine reads at most as many pages as the local one. The
+    (any `max_pages` with it is `EscalationOverPageCap`): the paid engine reads at most as many pages as the local one. The
     documents reader (`pdf.read_document`: the evals, the every-page reading) stays local, as for a whole scan."""
     from jav.documents.isolated_pdf import PdfReaderError
 
@@ -971,7 +972,7 @@ def read_scanned_pages(pdf: PdfText, path: str | Path, *, use_cache: bool = True
             taken, left_out = sorted(local.pages), set(local.too_large) | set(local.over_cap)
         else:  # only within the regular cap (`escalate`): the paid engine reads at most as many pages as the local one
             wanted, cap = sorted(dict.fromkeys(scans)), int(_CFG["max_pages"])
-            taken, left_out = wanted[:cap], set(wanted[cap:])
+            taken, left_out = wanted[:cap], set(wanted[cap:])  # `ocr_pages` logged them before it looked for the engine
         inputs: dict[str, Any] | None = None
         blocked: str | None = None
         got = local
