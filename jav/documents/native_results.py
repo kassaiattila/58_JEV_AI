@@ -131,11 +131,14 @@ def prepare_reading(read_path: Path, *, original_name: str, expected_sha256: str
     while every reading without OCR keeps its earlier key. 124: `recognition` names a kept Azure recognition of the
     source; it is taken over instead of local OCR, and its digest is part of the reading's identity. 282 (V4):
     `ocr_pages` (a text PDF's scanned pages) are read with the reader's local OCR, those pages only; the pages are part
-    of the reading's identity, and they exclude a whole document's OCR and a taken-over recognition."""
+    of the reading's identity, and they exclude a whole document's OCR and a taken-over recognition
+    (`pipeline.PageListError`). A reading with the local OCR names the engine in its identity
+    (`pipeline.local_ocr_identity`), so a reading made without it is read again once the engine is there."""
     path = Path(read_path)
-    pages = sorted(dict.fromkeys(int(p) for p in ocr_pages or []))
+    pages = list(pipeline.page_list(ocr_pages))
     if pages and (ocr or recognition is not None):
-        raise ValueError("A text PDF's scanned pages are read without a whole document's OCR or a taken-over recognition")
+        raise pipeline.PageListError(
+            "A text PDF's scanned pages are read without a whole document's OCR or a taken-over recognition")
     if Path(original_name).name != original_name or Path(original_name).suffix.lower() not in NATIVE_CAPABLE_SUFFIXES:
         raise ValueError("A native reading needs a supported original file name")
     source = pipeline.bounded_file(path, limits.input_bytes)
@@ -151,8 +154,9 @@ def prepare_reading(read_path: Path, *, original_name: str, expected_sha256: str
             raise NativeIntegrityError("The handed-over Azure recognition is missing or changed") from exc
         if digest(recognised) != recognition:
             raise NativeIntegrityError("The handed-over Azure recognition is not in its canonical form")
-    mode = ({"recognition": recognition} if recognition is not None else {"ocr": True} if ocr
-            else {"ocr_pages": pages} if pages else {})
+    mode = ({"recognition": recognition} if recognition is not None
+            else {"ocr": True, "engine": pipeline.local_ocr_identity()} if ocr
+            else {"ocr_pages": pages, "engine": pipeline.local_ocr_identity()} if pages else {})
     key = digest(json_bytes({"source": expected_sha256, "name": original_name,
                             "reader": pipeline.implementation_version(), "limits": limits.model_dump(mode="json"),
                             **mode}))

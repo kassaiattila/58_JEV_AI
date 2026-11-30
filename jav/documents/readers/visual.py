@@ -142,9 +142,11 @@ def _inert(document, bound: int) -> set[str]:
 
 def read_pdf(data: bytes, reading: Reading, *, recognise: bool, pages: tuple[int, ...] = ()) -> None:
     """A PDF's native words and its visual pages (no words, or any image), each an unread element with its `needs_ocr`
-    issue. With `recognise` every visual page is rasterised for recognition; 282 (V4): `pages` (a text PDF's scanned
-    pages, `jav/documents/pdf.py`'s rule) rasterises those visual pages only, so a page with words and a picture such as
-    a logo stays an unread visual element, as without recognition."""
+    issue. With `recognise` every visual page is rasterised for recognition, and a raster over the reading's limits fails
+    the reading (a scan has nothing else to read). 282 (V4): `pages` (a text PDF's scanned pages, `jav/documents/pdf.py`'s
+    rule) rasterises those visual pages only, so a page with words and a picture such as a logo stays an unread visual
+    element, as without recognition; a named page over the limits stays unread with its reason, the text layer and the
+    other pages are read, and a named page the document does not have is an issue of the reading."""
     pages_words, sizes, visual_pages = [], [], []
     source_sha = hashlib.sha256(data).hexdigest()
     try:
@@ -200,6 +202,8 @@ def read_pdf(data: bytes, reading: Reading, *, recognise: bool, pages: tuple[int
     layer = layer_for(source_sha, pages_words, sizes)
     add_layer(reading, layer)
     chosen = {index for index in visual_pages if recognise or index + 1 in pages}
+    for number in sorted(p for p in set(pages) if p > len(sizes)):
+        reading.issue("unread_content", f"PDF page {number} was named for recognition, but the PDF has {len(sizes)} pages")
     rendering = pdfium.PdfDocument(data) if chosen else None
     try:
         for index in visual_pages:
@@ -215,24 +219,32 @@ def read_pdf(data: bytes, reading: Reading, *, recognise: bool, pages: tuple[int
                 if any(abs(a - b) > 0.01 for a, b in zip(render_size, (width, height), strict=True)):
                     reading.issue("unread_content", "PDF crop and media boxes disagree; OCR mapping was not guessed", identity)
                     continue
-                scale = RASTER_DPI / 72
-                limited(reading.raster_pixels + math.ceil(width * scale) * math.ceil(height * scale)
-                        > reading.limits.image_pixels, "PDF raster pixel limit exceeded")
-                bitmap = page.render(scale=scale, may_draw_forms=False)
                 try:
-                    picture = bitmap.to_pil()
-                    try:
-                        raster(reading, picture, element_id=identity, kind="pdf", page=index + 1,
-                               page_size=(width, height))
-                    finally:
-                        picture.close()
-                finally:
-                    bitmap.close()
+                    _render(reading, page, identity, index, width, height)
+                except ReadFailure as exc:  # the raster limits: the page stays unread, with its reason
+                    if recognise:
+                        raise
+                    reading.issue(exc.code, f"PDF page {index + 1} was not recognised: {exc}", identity)
             finally:
                 page.close()
     finally:
         if rendering is not None:
             rendering.close()
+
+
+def _render(reading: Reading, page, identity: str, index: int, width: float, height: float) -> None:
+    scale = RASTER_DPI / 72
+    limited(reading.raster_pixels + math.ceil(width * scale) * math.ceil(height * scale)
+            > reading.limits.image_pixels, "PDF raster pixel limit exceeded")
+    bitmap = page.render(scale=scale, may_draw_forms=False)
+    try:
+        picture = bitmap.to_pil()
+        try:
+            raster(reading, picture, element_id=identity, kind="pdf", page=index + 1, page_size=(width, height))
+        finally:
+            picture.close()
+    finally:
+        bitmap.close()
 
 
 def verify_layers(raw: dict, source_sha: str) -> None:
