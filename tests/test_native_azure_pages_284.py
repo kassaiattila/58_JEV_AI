@@ -20,7 +20,7 @@ from jav.documents import ocr
 from tests.pdfgen import write_mixed_pdf
 from tests.test_azure_native_124 import azure_page, azure_recognition, no_local_ocr  # noqa: F401 - a fixture
 from tests.test_scanned_pages_282 import (COVER, SCANNED, _budget, _detect_load, _mixed, flow_store,  # noqa: F401
-                                          local_engine, paid_pages)
+                                          local_engine, paid_pages, reader_ocr)
 
 A4_INCHES = (595.28 / 72, 841.89 / 72)  # the synthetic PDFs' page size, as Azure states it
 
@@ -93,12 +93,55 @@ def test_a_named_page_the_recognition_does_not_cover_stays_unread_with_the_reaso
     assert _unread(result) == {3: "Azure recognition was not taken over for page 3: the recognition does not cover this page"}
 
 
-def test_a_named_page_the_pdf_does_not_have_is_an_issue_with_a_recognition_too(tmp_path, reading_store):
+MISSING_PAGE = "PDF page 9 was named for recognition, but the PDF has 3 pages"
+
+
+def test_a_named_page_the_pdf_does_not_have_is_an_issue_with_a_recognition_too(tmp_path, reading_store, monkeypatch):
+    """The take-over rasterises no page (the reader is asked for none), so the issue is named once, by the take-over."""
+    from jav.documents.readers import pipeline
+
+    asked = []
+    run = pipeline.run
+
+    def watched(*args, **kwargs):
+        asked.append(kwargs.get("recognise_pages"))
+        return run(*args, **kwargs)
+
+    monkeypatch.setattr(pipeline, "run", watched)
     letterhead = _letterhead(tmp_path)
     digest = ocr.save_recognition(azure_recognition(_page(2, "DELIVERY", "NOTE", "Azure")))
     _, result = _prepare(letterhead, ocr_pages=[2, 9], recognition=digest)
+    assert asked == [()]
     assert _texts(result, 2) == ["DELIVERY NOTE Azure"]
-    assert "PDF page 9 was named for recognition, but the PDF has 3 pages" in {i.message for i in result.issues}
+    assert [i.message for i in result.issues].count(MISSING_PAGE) == 1
+
+
+def test_a_page_list_naming_only_pages_the_pdf_does_not_have_takes_nothing_over(tmp_path, reading_store):
+    letterhead = _letterhead(tmp_path)
+    digest = ocr.save_recognition(azure_recognition(_page(2, "DELIVERY", "NOTE", "Azure")))
+    _, result = _prepare(letterhead, ocr_pages=[9], recognition=digest)
+    assert [i.message for i in result.issues].count(MISSING_PAGE) == 1
+    assert result.attempt.external_recognition is None and _texts(result, 2) == []
+    assert set(_unread(result)) == {2, 3}  # both visual pages stay unread as without a recognition
+
+
+def test_a_page_recognition_is_part_of_the_readers_configuration(tmp_path, reader_ocr):  # noqa: F811
+    """The take-over of named pages has a configuration of its own, apart from the local OCR of the same pages, from a
+    scan's take-over and from another page list's take-over."""
+    from jav.documents.readers import pipeline
+
+    letterhead = _letterhead(tmp_path)
+    recognition = pipeline.json_bytes(azure_recognition(_page(2, "DELIVERY", "NOTE", "Azure")))
+
+    def config(**kwargs) -> str:
+        return pipeline.read_files([letterhead], **kwargs).bundle.results[0].attempt.config_sha256
+
+    named = config(ocr_pages=(2,), recognition=recognition)
+    assert reader_ocr.calls == 0  # the take-over recognised nothing locally
+    # a scan's take-over keeps the plain configuration (its recognition is named by the attempt's external recognition)
+    assert config(recognition=recognition) == config()
+    others = {config(ocr_pages=(2,)), config(), config(ocr_pages=(3,), recognition=recognition)}
+    assert named not in others and len(others) == 3
 
 
 def test_a_page_list_with_a_whole_documents_ocr_is_still_refused(tmp_path, reading_store):

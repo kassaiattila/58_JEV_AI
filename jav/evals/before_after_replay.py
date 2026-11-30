@@ -588,10 +588,13 @@ def empty_caches(baseline: Path, cache: Path) -> list[str]:
 
 def _recorded_caches(meta: dict[str, Any]) -> dict[str, dict[str, Any]]:
     """The cache facts a record names: each answer cache by its service's provider (`answer_caches`) and the OCR cache
-    (`ocr`). A replay recorded before 284 named the JEV cache only (`jev_cache`); a static snapshot names none."""
+    (`ocr`). Older records named them otherwise: a replay recorded before 284 the JEV cache only (`jev_cache`), one of
+    284's first stage the JEV and the Decisions cache by their own keys (`jev_cache`, `decisions_cache`); a static
+    snapshot names none."""
     out = {str(p): f for p, f in (meta.get("answer_caches") or {}).items() if isinstance(f, dict)}
-    if "jev" not in out and isinstance(meta.get("jev_cache"), dict):
-        out["jev"] = meta["jev_cache"]
+    for provider, key in (("jev", "jev_cache"), ("openai_decisions", "decisions_cache")):
+        if provider not in out and isinstance(meta.get(key), dict):
+            out[provider] = meta[key]
     if isinstance(meta.get("ocr_cache"), dict):
         out["ocr"] = meta["ocr_cache"]
     return out

@@ -17,7 +17,7 @@ from jav.documents import pdf as pdfmod
 from .contracts import ExternalRecognition, Issue, ReadLimits, SourceElement
 from .limits import ReadFailure, limited
 from .native import Reading
-from .visual import add_layer, layer_for
+from .visual import add_layer, layer_for, name_missing_pages
 
 PROVIDER = "azure_di"
 MAPPING_VERSION = "azure-read-1"
@@ -128,15 +128,10 @@ def finish(response: dict, source_sha: str, recognition: bytes, limits: ReadLimi
     visual = {e.locator.page: e.element_id for e in reading.elements
               if e.locator.kind == "pdf" and not e.locator.word_ids and e.element_id in pending}
     if pages:
-        count = len(_native_sizes(reading.source_layers))
-        for number in sorted(p for p in set(pages) if p > count):
-            reading.issue("unread_content", f"PDF page {number} was named for recognition, but the PDF has {count} pages")
+        name_missing_pages(reading, pages, len(_native_sizes(reading.source_layers)))
         visual = {number: element for number, element in visual.items() if number in pages}
-    if not visual:
-        if pages:  # the issue of a page the PDF does not have stays with the reading
-            output = reading.output()
-            return output, None
-        return response, None
+    if not visual:  # a page list's issue of a page the PDF does not have stays with the reading
+        return (reading.output() if pages else response), None
     try:
         evidence = _evidence(recognition, limits)
         accepted, rejected = map_pages(evidence, _native_sizes(reading.source_layers), sorted(visual), limits)

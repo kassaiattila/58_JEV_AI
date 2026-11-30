@@ -208,8 +208,7 @@ def read_pdf(data: bytes, reading: Reading, *, recognise: bool, pages: tuple[int
     layer = layer_for(source_sha, pages_words, sizes)
     add_layer(reading, layer)
     chosen = {index for index in visual_pages if recognise or index + 1 in pages}
-    for number in sorted(p for p in set(pages) if p > len(sizes)):
-        reading.issue("unread_content", f"PDF page {number} was named for recognition, but the PDF has {len(sizes)} pages")
+    name_missing_pages(reading, pages, len(sizes))
     rendering = pdfium.PdfDocument(data) if chosen else None
     try:
         for index in visual_pages:
@@ -236,6 +235,13 @@ def read_pdf(data: bytes, reading: Reading, *, recognise: bool, pages: tuple[int
     finally:
         if rendering is not None:
             rendering.close()
+
+
+def name_missing_pages(reading: Reading, pages: tuple[int, ...], count: int) -> None:
+    """282 (V4): a page named for recognition that the PDF does not have is an issue of the reading (284: the same
+    issue whether the local OCR or a taken-over recognition reads the named pages)."""
+    for number in sorted(p for p in set(pages) if p > count):
+        reading.issue("unread_content", f"PDF page {number} was named for recognition, but the PDF has {count} pages")
 
 
 def _render(reading: Reading, page, identity: str, index: int, width: float, height: float, *,
