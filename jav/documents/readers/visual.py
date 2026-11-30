@@ -49,14 +49,15 @@ def add_layer(reading: Reading, layer: source_layer.SourceLayer) -> None:
 
 
 def raster(reading: Reading, picture, *, element_id: str, kind: str, page: int = 1,
-           page_size: tuple[float, float] | None = None) -> None:
-    """Keep a canonical PNG and its exact source-frame transform in the attempt."""
+           page_size: tuple[float, float] | None = None, reserved: int = 0) -> None:
+    """Keep a canonical PNG and its exact source-frame transform in the attempt. 282 (V4): `reserved` bytes (a text
+    PDF's own, for its named pages) count with the rasters, as the delivery bound counts them (`pipeline.read_files`)."""
     pixels = picture.width * picture.height
     limited(reading.raster_pixels + pixels > reading.limits.image_pixels, "Combined raster pixel limit exceeded")
     stream = BytesIO()
     picture.convert("RGB").save(stream, format="PNG")
     data = stream.getvalue()
-    limited(sum(r["byte_size"] for r in reading.rasters) + len(data) > reading.limits.expanded_bytes,
+    limited(reserved + sum(r["byte_size"] for r in reading.rasters) + len(data) > reading.limits.expanded_bytes,
             "Combined raster byte limit exceeded")
     reading.raster_pixels += pixels
     reading.rasters.append({"sha256": hashlib.sha256(data).hexdigest(), "byte_size": len(data),
@@ -219,8 +220,8 @@ def read_pdf(data: bytes, reading: Reading, *, recognise: bool, pages: tuple[int
                 if any(abs(a - b) > 0.01 for a, b in zip(render_size, (width, height), strict=True)):
                     reading.issue("unread_content", "PDF crop and media boxes disagree; OCR mapping was not guessed", identity)
                     continue
-                try:
-                    _render(reading, page, identity, index, width, height)
+                try:  # a named page's raster leaves room for the PDF's own bytes in the delivery bound
+                    _render(reading, page, identity, index, width, height, reserved=0 if recognise else len(data))
                 except ReadFailure as exc:  # the raster limits: the page stays unread, with its reason
                     if recognise:
                         raise
@@ -232,7 +233,8 @@ def read_pdf(data: bytes, reading: Reading, *, recognise: bool, pages: tuple[int
             rendering.close()
 
 
-def _render(reading: Reading, page, identity: str, index: int, width: float, height: float) -> None:
+def _render(reading: Reading, page, identity: str, index: int, width: float, height: float, *,
+            reserved: int) -> None:
     scale = RASTER_DPI / 72
     limited(reading.raster_pixels + math.ceil(width * scale) * math.ceil(height * scale)
             > reading.limits.image_pixels, "PDF raster pixel limit exceeded")
@@ -240,7 +242,8 @@ def _render(reading: Reading, page, identity: str, index: int, width: float, hei
     try:
         picture = bitmap.to_pil()
         try:
-            raster(reading, picture, element_id=identity, kind="pdf", page=index + 1, page_size=(width, height))
+            raster(reading, picture, element_id=identity, kind="pdf", page=index + 1, page_size=(width, height),
+                   reserved=reserved)
         finally:
             picture.close()
     finally:

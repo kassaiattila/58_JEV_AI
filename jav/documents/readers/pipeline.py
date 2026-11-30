@@ -15,6 +15,7 @@ import os
 from pathlib import Path
 import stat
 import time
+from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from .contracts import (
@@ -26,30 +27,50 @@ from .isolation import run
 from .limits import DEFAULT_LIMITS, ReadFailure, limited
 from .native import evidence_view
 
+if TYPE_CHECKING:
+    from collections.abc import Iterable
+
+    from .visual_ocr import LocalOCR
+
 log = logging.getLogger(__name__)
 
 
 class PageListError(ValueError):
-    """282 (V4): a page list (a text PDF's scanned pages for the reader's local OCR) that cannot be read as asked: a page
-    number below 1, more than one document, or together with a whole document's OCR or a taken-over recognition."""
+    """282 (V4): a page list (a text PDF's scanned pages for the reader's local OCR) that cannot be read as asked: no
+    whole page number, one below 1, more than one document, or together with a whole document's OCR or a taken-over
+    recognition."""
 
 
-def page_list(pages) -> tuple[int, ...]:
-    """282 (V4): a page list, each page once and in order; a page number below 1 is a `PageListError`."""
-    taken = tuple(sorted(dict.fromkeys(int(p) for p in pages or ())))
+def page_list(pages: Iterable[int] | None) -> tuple[int, ...]:
+    """282 (V4): a page list, each page once and in order; anything but a whole page number from 1 (a fraction, a text,
+    `True`) is a `PageListError`."""
+    given = list(pages or ())
+    if any(isinstance(p, bool) or not isinstance(p, int) for p in given):
+        raise PageListError(f"A page list holds whole page numbers only, not {given!r}")
+    taken = tuple(sorted(dict.fromkeys(given)))
     if taken and taken[0] < 1:
         raise PageListError(f"A page number starts at 1, not {taken[0]}")
     return taken
 
 
-def local_ocr_identity() -> str:
-    """282 (V4): the reader's local OCR engine's fingerprint, or "unavailable". A reading with the local OCR names it in
-    its identity, so a reading made without the engine (its pages unread) is read again once the engine is there."""
+LocalEngine = tuple["LocalOCR | None", "str | None"]
+
+
+def local_ocr() -> LocalEngine:
+    """282 (V4): the reader's local OCR engine, or None with the reason it is unavailable (logged). A reading with the
+    local OCR discovers it once: its identity names the engine (`local_ocr_identity`) and `read_files` reads with it."""
     from .visual_ocr import LocalOCR
     try:
-        return LocalOCR.discover().fingerprint
-    except (ReadFailure, OSError):
-        return "unavailable"
+        return LocalOCR.discover(), None
+    except (ReadFailure, OSError) as exc:
+        log.warning("the reader's local OCR is unavailable (%s: %s)", type(exc).__name__, exc)
+        return None, str(exc) if isinstance(exc, ReadFailure) else "Local OCR files are unavailable"
+
+
+def local_ocr_identity(local: LocalEngine) -> str:
+    """282 (V4): the engine's fingerprint, or "unavailable": a reading made without the engine (its pages unread) is
+    read again once the engine is there."""
+    return local[0].fingerprint if local[0] is not None else "unavailable"
 
 
 def digest(data: bytes) -> str:
@@ -282,10 +303,12 @@ class Delivery:
 
 
 def read_files(paths: list[Path], *, limits: ReadLimits = DEFAULT_LIMITS, ocr: bool = False,
-               recognition: bytes | None = None, ocr_pages: tuple[int, ...] = ()) -> Delivery:
+               recognition: bytes | None = None, ocr_pages: tuple[int, ...] = (),
+               local: LocalEngine | None = None) -> Delivery:
     """124: `recognition` (the canonical bytes of a kept Azure recognition of the root document) is taken over for
     its unread visual pages instead of local OCR, which it excludes. 282 (V4): `ocr_pages` are the root document's
-    pages (a text PDF's scanned pages) its local OCR reads, those pages only; they exclude both."""
+    pages (a text PDF's scanned pages) its local OCR reads, those pages only; they exclude both. `local` is the engine
+    the caller discovered (`local_ocr`) for the identity it gave the reading; without it the engine is discovered here."""
     if recognition is not None and ocr:
         raise ValueError("A taken-over recognition excludes local OCR")
     ocr_pages = page_list(ocr_pages)
@@ -315,15 +338,10 @@ def read_files(paths: list[Path], *, limits: ReadLimits = DEFAULT_LIMITS, ocr: b
     limited(len(inputs) > 500, "Input inventory exceeds the experiment limit")
     version = implementation_version()
     engine, missing_ocr = None, None
-    local = ocr or bool(ocr_pages)
-    if local:
-        from .visual_ocr import LocalOCR
-        try:
-            engine = LocalOCR.discover()
-        except (ReadFailure, OSError) as exc:
-            log.warning("the reader's local OCR is unavailable (%s: %s)", type(exc).__name__, exc)
-            missing_ocr = str(exc) if isinstance(exc, ReadFailure) else "Local OCR files are unavailable"
-    model_sha = engine.fingerprint if engine else digest(b"ocr-unavailable" if local else b"no-models")
+    recognises = ocr or bool(ocr_pages)
+    if recognises:
+        engine, missing_ocr = local if local is not None else local_ocr()
+    model_sha = engine.fingerprint if engine else digest(b"ocr-unavailable" if recognises else b"no-models")
     config_sha = (digest(json_bytes({"limits": limits.model_dump(mode="json"), "local_ocr": True})) if ocr
                   else digest(json_bytes({"limits": limits.model_dump(mode="json"), "local_ocr": True,
                                           "pages": list(ocr_pages)})) if ocr_pages else limits.digest())

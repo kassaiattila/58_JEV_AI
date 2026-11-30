@@ -1678,3 +1678,71 @@ def test_a_named_page_the_pdf_does_not_have_is_an_issue_of_the_reading(tmp_path,
     ref, result = _prepare(_letterhead(tmp_path), ocr_pages=[2, 7])
     assert reader_ocr.calls == 1 and any(e.text == "SYNTHETIC" for e in _page_elements(result, 2))
     assert "PDF page 7 was named for recognition, but the PDF has 3 pages" in {i.message for i in result.issues}
+
+
+def test_a_named_pages_raster_leaves_room_for_the_pdfs_own_bytes_in_the_delivery_bound(tmp_path, reader_ocr):
+    """The raster fits the reading's byte limit alone, but not with the PDF's own bytes, which the delivery counts:
+    the page stays unread, and the text PDF is read."""
+    from jav.documents.readers import native, pipeline
+    from jav.documents.readers.limits import DEFAULT_LIMITS
+
+    letterhead = _letterhead(tmp_path)
+    source = letterhead.read_bytes()
+    alone = native.read(source, "letterhead.pdf", DEFAULT_LIMITS, recognise_pages=(2,))["rasters"]
+    raster_bytes = sum(r["byte_size"] for r in alone)
+    tight = DEFAULT_LIMITS.model_copy(update={"expanded_bytes": raster_bytes + len(source) - 1})
+    assert raster_bytes <= tight.expanded_bytes < raster_bytes + len(source)
+    result = pipeline.read_files([letterhead], limits=tight, ocr_pages=(2,)).bundle.results[0]
+    assert reader_ocr.calls == 0 and result.status == "partial"
+    assert any(e.text and "Synthetic Supplier" in e.text for e in _page_elements(result, 1))
+    assert "PDF page 2 was not recognised: Combined raster byte limit exceeded" in {i.message for i in result.issues}
+
+
+@pytest.mark.parametrize("pages", [[True], [2.5], ["2"], [2, None]])
+def test_a_page_list_holds_whole_page_numbers_only(tmp_path, reader_ocr, pages):
+    from jav.documents.readers import pipeline
+
+    with pytest.raises(pipeline.PageListError, match="whole page numbers only"):
+        _prepare(_letterhead(tmp_path), ocr_pages=pages)
+    assert reader_ocr.calls == 0
+
+
+def test_a_reading_discovers_the_local_engine_once_for_its_identity_and_its_reading(tmp_path, monkeypatch):
+    """A second discovery could fail where the first found the engine, and save an unread page under the engine's key."""
+    from jav.core import store
+    from jav.documents.readers import visual_ocr
+
+    engine, found = _ReaderOCR(), []
+
+    def discover():
+        found.append(1)
+        if len(found) > 1:
+            raise OSError("a second discovery fails")
+        return engine
+
+    monkeypatch.setattr(visual_ocr.LocalOCR, "discover", discover)
+    with store.use_store(tmp_path / "native.sqlite"):
+        _, result = _prepare(_letterhead(tmp_path), ocr_pages=[2])
+    assert len(found) == 1 and engine.calls == 1 and result.attempt.models_sha256 == engine.fingerprint
+
+
+def test_local_ocr_files_that_cannot_be_read_leave_the_named_page_unread_with_the_reason(tmp_path, monkeypatch, caplog):
+    from jav.core import store
+    from jav.documents.readers import pipeline, visual_ocr
+    from jav.documents.readers.limits import DEFAULT_LIMITS
+
+    def unreadable():
+        raise OSError("the language model cannot be opened")
+
+    monkeypatch.setattr(visual_ocr.LocalOCR, "discover", unreadable)
+    letterhead = _letterhead(tmp_path)
+    with store.use_store(tmp_path / "native.sqlite"):
+        ref, result = _prepare(letterhead, ocr_pages=[2])
+    key = pipeline.digest(pipeline.json_bytes({"source": _sha(letterhead), "name": "letterhead.pdf",
+                                               "reader": pipeline.implementation_version(),
+                                               "limits": DEFAULT_LIMITS.model_dump(mode="json"),
+                                               "ocr_pages": [2], "engine": "unavailable"}))
+    assert ref.reading_id == "reading:" + key
+    page_two = {e.element_id for e in _page_elements(result, 2)}
+    assert "Local OCR files are unavailable" in {i.message for i in result.issues if i.element_id in page_two}
+    assert "the reader's local OCR is unavailable (OSError: the language model cannot be opened)" in caplog.text
