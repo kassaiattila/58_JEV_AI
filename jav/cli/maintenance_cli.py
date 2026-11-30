@@ -248,8 +248,13 @@ def cmd_before_after_replay(args: argparse.Namespace) -> int:
 
 def cmd_before_after_diff(args: argparse.Namespace) -> int:
     """171 (plan 170, E0): the views missing on one side or differing between two snapshots; exit code 1 if any."""
-    from jav.evals import before_after
+    from jav.evals import before_after, before_after_replay
 
+    caches = before_after_replay.cache_differences(before_after.load(Path(args.before))[0],
+                                                   before_after.load(Path(args.after))[0])
+    if caches:  # 284 (W1): named first, so that a difference is not taken for the change's
+        print("WARNING: the two replays read different caches, so a view may differ because of them: "
+              + "; ".join(caches))
     differences = before_after.diff(Path(args.before), Path(args.after), limit=args.places)
     if not differences:
         print("no difference")
@@ -986,7 +991,7 @@ def register(sub) -> None:
     p.add_argument("--work", required=True, help="the folder of the fresh copy (a new or empty one, or an earlier copy of this tool, which is replaced; outside git; the same for both replays)")
     p.add_argument("--out", required=True, help="the replay file to write (JSON lines; personal data, outside git)")
     p.add_argument("--size", type=int, default=150, help="about how many units to replay (default 150; every stratum at least once)")
-    p.add_argument("--jev-cache", help="the JEV answer cache to read (default: runs/cache)")
+    p.add_argument("--jev-cache", help="the answer cache folder to read: JEV's answers in it, the OpenAI Decisions' in its decisions folder (default: runs/cache)")
     p.set_defaults(fn=cmd_before_after_replay)
     p = sub.add_parser("before-after-diff", help="the views that differ between two snapshots (exit code 1 if any)")
     p.add_argument("before")
@@ -1043,7 +1048,7 @@ def register(sub) -> None:
     p.add_argument("--work", help="with --replay: the folder of the fresh copy (a new or empty one, or an earlier copy of this tool, which is replaced; outside git)")
     p.add_argument("--out-dir", help="with --replay: where the two replays are written (outside git)")
     p.add_argument("--size", type=int, default=150, help="with --replay: about how many units (default 150)")
-    p.add_argument("--jev-cache", help="with --replay: the JEV answer cache to read (default: runs/cache)")
+    p.add_argument("--jev-cache", help="with --replay: the answer cache folder to read: JEV's answers in it, the OpenAI Decisions' in its decisions folder (default: runs/cache)")
     p.set_defaults(fn=cmd_rules_preview)
     p = sub.add_parser("store", help="store statistics (documents, datapoints, review_queue, ledger)")
     p.set_defaults(fn=cmd_store)

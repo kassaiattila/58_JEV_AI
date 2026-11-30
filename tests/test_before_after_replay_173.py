@@ -8,10 +8,12 @@ leaves stopped runs out; the queue hands over one given job.
 
 from __future__ import annotations
 
+import argparse
 import io
 import json
 import os
 import shutil
+import sqlite3
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -25,7 +27,8 @@ from jav.core import store
 from jav.ai import jev as jev_mod
 from jav.runtime import worker
 from jav.core import queue
-from jav.documents import azure_di
+from jav.documents import azure_di, ocr
+from jav.cli import maintenance_cli
 from tests.pdfgen import INVOICE_LINES, write_text_pdf
 
 
@@ -117,8 +120,9 @@ def test_a_replay_taken_twice_is_the_same_and_asks_no_one(processed) -> None:
 
 def test_a_missing_earlier_answer_becomes_a_to_do_not_a_call(processed) -> None:
     tmp = processed["tmp"]
-    empty = tmp / "empty-cache"
+    empty = tmp / "other-cache"  # 284 (W1): answers of other questions only, so this one has none
     _versions(empty)
+    (empty / ("0" * 64 + ".json")).write_text("{}", encoding="utf-8")
     out = tmp / "missing.jsonl"
     summary = before_after_replay.running_snapshot(processed["backup"], tmp / "work", out, jev_cache=empty)
     assert summary["live_calls"] == 0 and summary["passed"] is True
@@ -131,6 +135,115 @@ def test_a_missing_earlier_answer_becomes_a_to_do_not_a_call(processed) -> None:
     assert len(rows) == 1
     assert "jev_unavailable:budget_exceeded" in [r["reason"] for r in rows[0]["body"]["reasons"]]
     assert processed["client"].calls > 0  # the fixture's own run; the replay added nothing (no client to call)
+
+
+def _ledger_provider(backup: Path, provider: str, *, error: str | None = None) -> None:
+    """One of the backup's answered ledger rows, as if that service had answered it (or failed, with `error`)."""
+    with sqlite3.connect(backup / "jav.sqlite") as c:
+        row = c.execute("SELECT MIN(rowid) FROM ledger WHERE error IS NULL AND cache_key IS NOT NULL").fetchone()[0]
+        assert row is not None
+        c.execute("UPDATE ledger SET provider = ?, error = ? WHERE rowid = ?", (provider, error, row))
+
+
+@pytest.mark.parametrize("provider", ["jev", "openai_decisions"])
+def test_the_replay_stops_when_an_answer_cache_the_backup_used_is_empty(processed, provider) -> None:
+    """284 (W1, T-visszajatszas-kornyezet-282): a replay from a worktree without the shared run folder read empty answer
+    caches, and every question of that service became a to-do; the replay stops instead and names the folder."""
+    tmp, backup = processed["tmp"], processed["backup"]
+    cache = processed["cache"]
+    if provider == "jev":
+        cache = tmp / "versions-only"  # the alias file is not an answer
+        _versions(cache)
+    else:
+        _ledger_provider(backup, provider)  # the JEV answers are there; the Decisions folder under them is not
+    default, out = store.STORE_PATH, tmp / "stopped.jsonl"
+    folder = cache / "decisions" if provider == "openai_decisions" else cache
+    with pytest.raises(before_after.SnapshotError, match="answer cache") as stopped:
+        before_after_replay.running_snapshot(backup, tmp / "work", out, jev_cache=cache)
+    assert str(folder) in str(stopped.value) and provider in str(stopped.value)
+    assert not out.exists() and store.STORE_PATH == default
+    assert not (tmp / "work").exists()  # before anything: the fresh copy is never made
+
+
+def test_a_failed_call_leaves_no_answer_so_it_needs_no_cache(processed) -> None:
+    """284 (W1): a ledger row of a failed call (or a refused one, a probe: no cache key) left no answer in any cache,
+    so a service whose rows are all such needs none."""
+    backup, cache = processed["backup"], processed["cache"]
+    _ledger_provider(backup, "openai_decisions", error="missing_key")
+    assert not (cache / "decisions").exists()
+    assert before_after_replay.empty_caches(backup, cache) == []
+    with sqlite3.connect(backup / "jav.sqlite") as c:
+        c.execute("UPDATE ledger SET cache_key = NULL WHERE provider = 'jev'")
+    assert before_after_replay.empty_caches(backup, processed["tmp"] / "nowhere") == []
+
+
+def test_a_store_that_never_asked_anyone_needs_no_answer_cache(tmp_path) -> None:
+    """284 (W1): without a ledger (a store no run ever asked anything) no cache is required, and an empty or missing
+    one is then no reason to stop; a ledger without rows of a service needs no cache for it either."""
+    bare = tmp_path / "bare.sqlite"
+    sqlite3.connect(bare).close()
+    assert before_after_replay.empty_caches(bare, tmp_path / "nowhere") == []
+    with sqlite3.connect(tmp_path / "jev-only.sqlite") as c:
+        c.execute("CREATE TABLE ledger (provider TEXT, error TEXT, cache_key TEXT)")
+        c.execute("INSERT INTO ledger VALUES ('jev', NULL, 'k')")
+    cache = tmp_path / "cache"
+    _versions(cache)
+    (cache / ("2" * 64 + ".json")).write_text("{}", encoding="utf-8")
+    assert before_after_replay.empty_caches(tmp_path / "jev-only.sqlite", cache) == []  # no Decisions answer needed
+    assert before_after_replay.answer_caches(cache) == {"jev": cache, "openai_decisions": cache / "decisions"}
+
+
+def test_the_decisions_answers_follow_the_named_cache_and_the_record_names_every_cache(processed, monkeypatch) -> None:
+    """284 (W1): `--jev-cache` names the answer cache folder, the Decisions answers in its `decisions` folder; the
+    record names each cache read and how many files it held."""
+    tmp, cache = processed["tmp"], processed["cache"]
+    (cache / "decisions").mkdir()
+    (cache / "decisions" / ("1" * 64 + ".json")).write_text("{}", encoding="utf-8")
+    seen: list[Path] = []
+    replay = before_after_replay._replay
+    ocr_cache = tmp / "ocr-cache-read"
+    ocr_cache.mkdir()
+    (ocr_cache / ("3" * 64 + ".json")).write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(ocr, "CACHE_DIR", ocr_cache)
+
+    def watched(units):
+        with jev_mod.use_judge("decisions"):
+            seen.append(Path(jev_mod.get_adapter().cache_dir))
+        replay(units)
+
+    monkeypatch.setattr(before_after_replay, "_replay", watched)
+    out = tmp / "caches.jsonl"
+    before_after_replay.running_snapshot(processed["backup"], tmp / "work", out, jev_cache=cache)
+    assert seen and set(seen) == {cache / "decisions"}
+    meta, _ = before_after.load(out)
+    answers = len(list(cache.glob("*.json"))) - 1  # the alias file is not an answer
+    assert answers >= 1 and meta["jev_cache"]["path"] == str(cache) and meta["jev_cache"]["answers"] == answers
+    assert meta["decisions_cache"] == {"path": str(cache / "decisions"), "answers": 1, "versions": {}}
+    assert meta["ocr_cache"] == {"path": str(ocr_cache), "files": 1}  # the one read, not the work copy
+
+
+def test_the_diff_warns_when_two_replays_read_different_caches(tmp_path, capsys) -> None:
+    """284 (W1): a view may differ because the replays read different caches; the diff says so first, and records
+    without cache facts (a static snapshot, an older replay) give nothing to compare."""
+    facts = {"jev_cache": {"path": "a", "answers": 5, "versions": {}},
+             "decisions_cache": {"path": "a/decisions", "answers": 2, "versions": {}},
+             "ocr_cache": {"path": "o", "files": 7}}
+    other = {**facts, "decisions_cache": {**facts["decisions_cache"], "answers": 0},
+             "ocr_cache": {"path": "p", "files": 7}}
+    assert before_after_replay.cache_differences(facts, facts) == []
+    assert before_after_replay.cache_differences(facts, other) == ["decisions_cache answers: 2 -> 0",
+                                                                   "ocr_cache path: o -> p"]
+    assert before_after_replay.cache_differences({}, other) == []
+    files = []
+    for name, meta in (("before", facts), ("after", other)):
+        path = tmp_path / f"{name}.jsonl"
+        path.write_text(json.dumps({"meta": {"kind": "replay", **meta}}) + "\n", encoding="utf-8")
+        files.append(path)
+    args = argparse.Namespace(before=str(files[0]), after=str(files[1]), places=20, show=10)
+    assert maintenance_cli.cmd_before_after_diff(args) == 0  # no view differs: only the warning
+    shown = capsys.readouterr().out
+    assert shown.startswith("WARNING: the two replays read different caches") and "decisions_cache answers: 2 -> 0" in shown
+    assert "no difference" in shown
 
 
 def test_the_gate_names_every_call_that_was_not_an_earlier_answer(tmp_path) -> None:
