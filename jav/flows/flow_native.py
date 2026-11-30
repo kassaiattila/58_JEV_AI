@@ -183,7 +183,7 @@ CONTRACT = {
               ("publish_native", "review_native"), ("review_native", "needs_review", "Review reasons remain"),
               ("review_native", "done", "No automatic review reason")],
     "step_meta": {
-        "read_native": {"kind": "store", "note": "Verify the frozen source and save the complete bounded native Delivery; OCR is disabled, except for a scanned PDF continuing from detection: it takes over detection's Azure recognition, or one asked for within the run's Azure budget, otherwise the reader's local OCR; a text PDF's scanned pages detection named are read by the reader's local OCR, those pages only."},
+        "read_native": {"kind": "store", "note": "Verify the frozen source and save the complete bounded native Delivery; OCR is disabled, except for a scanned PDF continuing from detection: it takes over detection's Azure recognition, or one asked for within the run's Azure budget, otherwise the reader's local OCR; a text PDF's scanned pages detection named are read by the reader's local OCR, those pages only, or taken over from detection's Azure recognition of those pages."},
         "interpret_native": {"kind": "llm", "note": "Use the shared GPT receipt and budget boundary, with optional JEV support; persist a terminal outcome reference."},
         "publish_native": {"kind": "store", "note": "Verify saved evidence and publish exactly once for the frozen run item."},
         "review_native": {"kind": "store", "note": "Add reading, interpretation, grounding and content-check gaps and no-band JEV support to the existing review queue."},

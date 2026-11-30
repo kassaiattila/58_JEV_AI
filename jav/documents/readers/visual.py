@@ -49,11 +49,14 @@ def add_layer(reading: Reading, layer: source_layer.SourceLayer) -> None:
 
 
 def raster(reading: Reading, picture, *, element_id: str, kind: str, page: int = 1,
-           page_size: tuple[float, float] | None = None, reserved: int = 0) -> None:
+           page_size: tuple[float, float] | None = None, reserved: int = 0, per_page: bool = False) -> None:
     """Keep a canonical PNG and its exact source-frame transform in the attempt. 282 (V4): `reserved` bytes (a text
-    PDF's own, for its named pages) count with the rasters, as the delivery bound counts them (`pipeline.read_files`)."""
+    PDF's own, for its named pages) count with the rasters, as the delivery bound counts them (`pipeline.read_files`).
+    284 (W3): `per_page` (a PDF page's raster) bounds this raster's pixels on their own; an image's frames stay bounded
+    together. The raster bytes are bounded together either way."""
     pixels = picture.width * picture.height
-    limited(reading.raster_pixels + pixels > reading.limits.image_pixels, "Combined raster pixel limit exceeded")
+    limited((pixels if per_page else reading.raster_pixels + pixels) > reading.limits.image_pixels,
+            "PDF raster pixel limit exceeded" if per_page else "Combined raster pixel limit exceeded")
     stream = BytesIO()
     picture.convert("RGB").save(stream, format="PNG")
     data = stream.getvalue()
@@ -205,8 +208,7 @@ def read_pdf(data: bytes, reading: Reading, *, recognise: bool, pages: tuple[int
     layer = layer_for(source_sha, pages_words, sizes)
     add_layer(reading, layer)
     chosen = {index for index in visual_pages if recognise or index + 1 in pages}
-    for number in sorted(p for p in set(pages) if p > len(sizes)):
-        reading.issue("unread_content", f"PDF page {number} was named for recognition, but the PDF has {len(sizes)} pages")
+    name_missing_pages(reading, pages, len(sizes))
     rendering = pdfium.PdfDocument(data) if chosen else None
     try:
         for index in visual_pages:
@@ -235,17 +237,28 @@ def read_pdf(data: bytes, reading: Reading, *, recognise: bool, pages: tuple[int
             rendering.close()
 
 
+def name_missing_pages(reading: Reading, pages: tuple[int, ...], count: int) -> None:
+    """282 (V4): a page named for recognition that the PDF does not have is an issue of the reading (284: the same
+    issue whether the local OCR or a taken-over recognition reads the named pages)."""
+    for number in sorted(p for p in set(pages) if p > count):
+        reading.issue("unread_content", f"PDF page {number} was named for recognition, but the PDF has {count} pages")
+
+
 def _render(reading: Reading, page, identity: str, index: int, width: float, height: float, *,
             reserved: int) -> None:
+    """284 (W3): a PDF page's raster is bounded by the reading's pixel limit on its own, as the recognition of detection
+    bounds each page (`jav/documents/ocr.py`); the pages together are bounded by the reading's raster bytes, its page
+    count and its deadline. Before, the pixel limit held for all of a reading's pages together, so only about two A4
+    pages at 300 DPI were recognised in one reading."""
     scale = RASTER_DPI / 72
-    limited(reading.raster_pixels + math.ceil(width * scale) * math.ceil(height * scale)
-            > reading.limits.image_pixels, "PDF raster pixel limit exceeded")
+    limited(math.ceil(width * scale) * math.ceil(height * scale) > reading.limits.image_pixels,
+            "PDF raster pixel limit exceeded")
     bitmap = page.render(scale=scale, may_draw_forms=False)
     try:
         picture = bitmap.to_pil()
         try:
             raster(reading, picture, element_id=identity, kind="pdf", page=index + 1, page_size=(width, height),
-                   reserved=reserved)
+                   reserved=reserved, per_page=True)
         finally:
             picture.close()
     finally:

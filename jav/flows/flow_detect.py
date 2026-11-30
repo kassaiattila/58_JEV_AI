@@ -60,6 +60,9 @@ class DetectState(BaseModel):
     # 282 (V4): a text document's scanned pages (`jav/documents/pdf.py`'s rule, recognised or not), which the document
     # recipe's native reader recognises with its local OCR
     scanned_pages: list[int] = Field(default_factory=list)
+    # 284 (W2): the digest of the kept Azure recognition of those pages, when its words went on (an escalation); the
+    # native reader takes those pages over from it instead of recognising them locally
+    scanned_pages_recognition: str | None = None
     year: int | None = None
     result: DetectResult | None = None
     detail: DetailResult | None = None  # 047 T1.2: detailed type within the coarse category
@@ -80,15 +83,18 @@ def _year_hint(path: str) -> int | None:
 
 @action.pydantic(reads=["source_path", "read_path", "review_reasons"],
                  writes=["text", "lines", "layout", "page_count", "has_text_layer", "text_source", "doc_id", "year",
-                         "ocr_escalation", "scanned_pages", "review_reasons"])
+                         "ocr_escalation", "scanned_pages", "scanned_pages_recognition", "review_reasons"])
 def load_pdf(state: DetectState) -> DetectState:
     from jav.documents import pdf_input
-    from jav.documents.ocr import escalation_review_reasons
+    from jav.documents.ocr import AZURE_PROVIDER, escalation_review_reasons
 
     pdf, state.doc_id, coverage = pdf_input.read_source(state.source_path, state.read_path)
     # 282 (V3): the scanned pages' escalation, traced with the save, and a blocked one's to-do, as for a scanned document
     state.ocr_escalation = (pdf.page_recognition or {}).get("escalation")
     state.scanned_pages = sorted(set(pdf.recognised_pages) | set(pdf.pages_without_text)) if pdf.has_text_layer else []
+    recognition = pdf.page_recognition or {}
+    state.scanned_pages_recognition = (recognition.get("recognition_sha256")
+                                       if state.scanned_pages and recognition.get("engine") == AZURE_PROVIDER else None)
     coverage = [*coverage, *escalation_review_reasons(pdf.page_recognition)]
     state.text, state.lines, state.layout = pdf.text, pdf.lines, pdf.layout
     state.page_count, state.has_text_layer, state.text_source = pdf.page_count, pdf.has_text_layer, pdf.text_source
@@ -403,7 +409,7 @@ CONTRACT = {  # graph declaration: FLOW.md + Mermaid + lint come from it (jav/fl
     "edges": [("load_pdf", "ocr_pdf", "no text layer"), ("load_pdf", "detect"), ("ocr_pdf", "needs_ocr", "no OCR / no text"), ("ocr_pdf", "detect", "OCR text"),
               ("detect", "save"), ("save", "done")],
     "step_meta": {
-        "load_pdf": {"kind": "det", "note": "pdfplumber word-level reconstruction, sha256 doc_id, year hint from the folder; the text-layer test of the document and of each page; the scanned pages without text of their own (images over the share in configs/ocr.json scanned_pages) are recognised locally by their own page numbers, a weak local recognition is escalated to Azure DI for those pages only by a scanned document's rule (a block raises ocr:escalation_blocked:*), and a page still unread is the pdf:pages_without_text to-do, kept open by the ocr_coverage producer; the scanned pages are named for the document recipe's native reader"},
+        "load_pdf": {"kind": "det", "note": "pdfplumber word-level reconstruction, sha256 doc_id, year hint from the folder; the text-layer test of the document and of each page; the scanned pages without text of their own (images over the share in configs/ocr.json scanned_pages) are recognised locally by their own page numbers, a weak local recognition is escalated to Azure DI for those pages only by a scanned document's rule (a block raises ocr:escalation_blocked:*), and a page still unread is the pdf:pages_without_text to-do, kept open by the ocr_coverage producer; the scanned pages are named for the document recipe's native reader, and so is the kept Azure recognition of them when its words went on (the reader takes those pages over from it)"},
         "ocr_pdf": {"kind": "det", "note": "a PDF without text: OCR (jav/documents/ocr.py: page images and the native tesseract, Azure DI on a weak result, a disk cache) onto the same layout; the quality signals in the state"},
         "detect": {"kind": "jev", "note": "one request, three judgements: Choice doc_type (the registry and unknown), Noul issuer_is_hungarian, Choice language; anchor hits as features; then the detailed type among the category's packs (jav/ai/detect_detail.py: the legacy anchor score, a JEV Choice when needed). Without JEV: the same three questions to GPT in one structured request, the confidence from the answer's token log-probabilities (jav/ai/detect_gpt.py); a failed call is a detect:gpt_failed to-do"},
         "save": {"kind": "store", "note": "the documents table (the detailed type too; a detailed type left open is a detect_detail to-do; a category without a type pack too); conf < policy.detect.low_confidence -> review_queue (by reason, additive), otherwise the detect step's own earlier reasons close"},

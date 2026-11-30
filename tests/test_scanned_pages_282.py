@@ -1466,16 +1466,16 @@ def test_the_page_list_is_part_of_the_readers_configuration(tmp_path, reader_ocr
     assert len({config(), config(ocr=True), config(ocr_pages=(2,)), config(ocr_pages=(2, 3))}) == 4
 
 
-@pytest.mark.parametrize("other", [{"ocr": True}, {"recognition": "b" * 64}])
-def test_a_page_list_excludes_a_whole_documents_ocr_and_a_taken_over_recognition(tmp_path, reader_ocr, other):
+def test_a_page_list_excludes_a_whole_documents_ocr(tmp_path, reader_ocr):
+    """284 (W2): a taken-over recognition no longer excludes a page list: it reads the named pages
+    (`tests/test_native_azure_pages_284.py`)."""
     from jav.documents.readers import pipeline
 
     letterhead = _letterhead(tmp_path)
     with pytest.raises(pipeline.PageListError, match="scanned pages are read without"):
-        _prepare(letterhead, ocr_pages=[2], **other)
-    taken = {"ocr": True} if "ocr" in other else {"recognition": b"{}"}
+        _prepare(letterhead, ocr_pages=[2], ocr=True)
     with pytest.raises(pipeline.PageListError, match="page list excludes"):
-        pipeline.read_files([letterhead], ocr_pages=(2,), **taken)
+        pipeline.read_files([letterhead], ocr_pages=(2,), ocr=True)
     assert reader_ocr.calls == 0
 
 
@@ -1604,18 +1604,16 @@ def test_an_email_with_an_attached_pdf_takes_no_page_list(tmp_path, reader_ocr):
     assert len([i for i in attached.issues if i.code == "needs_ocr"]) == 2  # both visual pages stay unread
 
 
-def test_a_named_page_over_the_readers_pixel_limit_stays_unread_and_the_rest_is_read(tmp_path, reader_ocr):
-    """Three scanned A4 pages are 26 MP at 300 dpi, over the reading's 20 MP: the third stays unread with its reason;
-    a whole scan's reading fails instead (nothing else to read)."""
+def test_three_named_a4_pages_are_each_within_the_readers_pixel_limit(tmp_path, reader_ocr):
+    """284 (W3): three scanned A4 pages are 26 MP at 300 dpi, over the reading's 20 MP together but each within it on
+    its own, so all three are recognised (before 284 the third stayed unread)."""
     three = write_mixed_pdf(tmp_path / "three.pdf", [("text", COVER), ("scan", SCANNED), ("scan", ["SECOND SCAN"]),
                                                      ("scan", ["THIRD SCAN"])])
     ref, result = _prepare(three, ocr_pages=[2, 3, 4])
-    assert reader_ocr.calls == 2 and ref.reading.status == "partial"
+    assert reader_ocr.calls == 3 and ref.reading.status == "partial"  # partial: the local OCR's isolation (120)
     assert any(e.text and "Synthetic Supplier" in e.text for e in _page_elements(result, 1))
-    assert [p for p in (2, 3, 4) if any(e.text == "SYNTHETIC" for e in _page_elements(result, p))] == [2, 3]
-    page_four = {e.element_id for e in _page_elements(result, 4)}
-    limit = [i.message for i in result.issues if i.code == "resource_limit" and i.element_id in page_four]
-    assert limit == ["PDF page 4 was not recognised: PDF raster pixel limit exceeded"]
+    assert [p for p in (2, 3, 4) if any(e.text == "SYNTHETIC" for e in _page_elements(result, p))] == [2, 3, 4]
+    assert "resource_limit" not in {i.code for i in result.issues}
 
 
 def test_a_named_page_too_large_for_the_reader_alone_leaves_the_text_read(tmp_path, reader_ocr):
@@ -1626,13 +1624,17 @@ def test_a_named_page_too_large_for_the_reader_alone_leaves_the_text_read(tmp_pa
     assert "PDF page 2 was not recognised: PDF raster pixel limit exceeded" in {i.message for i in result.issues}
 
 
-def test_a_whole_scan_over_the_readers_pixel_limit_still_fails_its_reading(tmp_path, reader_ocr):
+def test_a_whole_scan_with_a_page_over_the_readers_pixel_limit_still_fails_its_reading(tmp_path, reader_ocr):
+    """284 (W3): a whole scan of three A4 pages is rasterised page by page; one page over the pixel limit on its own
+    still fails a whole scan's reading (it has nothing else to read)."""
     from jav.documents.readers import native
     from jav.documents.readers.limits import DEFAULT_LIMITS, ReadFailure
 
     data = write_mixed_pdf(tmp_path / "scans.pdf", [("scan", SCANNED), ("scan", ["B"]), ("scan", ["C"])]).read_bytes()
-    with pytest.raises(ReadFailure, match="pixel limit"):
-        native.read(data, "scans.pdf", DEFAULT_LIMITS, recognise=True)
+    assert [r["page"] for r in native.read(data, "scans.pdf", DEFAULT_LIMITS, recognise=True)["rasters"]] == [1, 2, 3]
+    big = write_mixed_pdf(tmp_path / "big.pdf", [("scan", SCANNED), ("scan", ["B"], BIG)]).read_bytes()
+    with pytest.raises(ReadFailure, match="PDF raster pixel limit exceeded"):
+        native.read(big, "big.pdf", DEFAULT_LIMITS, recognise=True)
 
 
 def test_a_reading_made_without_the_local_engine_is_read_again_once_it_is_there(tmp_path, monkeypatch):

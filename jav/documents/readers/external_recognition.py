@@ -17,7 +17,7 @@ from jav.documents import pdf as pdfmod
 from .contracts import ExternalRecognition, Issue, ReadLimits, SourceElement
 from .limits import ReadFailure, limited
 from .native import Reading
-from .visual import add_layer, layer_for
+from .visual import add_layer, layer_for, name_missing_pages
 
 PROVIDER = "azure_di"
 MAPPING_VERSION = "azure-read-1"
@@ -113,9 +113,12 @@ def _native_sizes(layers: dict[str, dict]) -> list[tuple[float, float]]:
     return [(page["width_pt"], page["height_pt"]) for page in native[0]["pages"]]
 
 
-def finish(response: dict, source_sha: str, recognition: bytes,
-           limits: ReadLimits) -> tuple[dict, ExternalRecognition | None]:
-    """Take the recognition over for the reading's unread visual pages. Without such a page nothing is taken over."""
+def finish(response: dict, source_sha: str, recognition: bytes, limits: ReadLimits, *,
+           pages: tuple[int, ...] = ()) -> tuple[dict, ExternalRecognition | None]:
+    """Take the recognition over for the reading's unread visual pages. Without such a page nothing is taken over.
+    284 (W2): `pages` (a text PDF's scanned pages, which detection read with Azure) limits the take-over to those
+    visual pages; the reading's other visual pages (a page with words and a logo) stay unread as without a recognition,
+    and a named page the PDF does not have is an issue of the reading."""
     reading = Reading(response["parser"], response["mime"], limits)
     reading.elements = [SourceElement.model_validate_json(json.dumps(e)) for e in response["elements"]]
     reading.issues = [Issue.model_validate_json(json.dumps(i)) for i in response["issues"]]
@@ -124,8 +127,11 @@ def finish(response: dict, source_sha: str, recognition: bytes,
     pending = {i.element_id for i in reading.issues if i.code == "needs_ocr" and i.element_id}
     visual = {e.locator.page: e.element_id for e in reading.elements
               if e.locator.kind == "pdf" and not e.locator.word_ids and e.element_id in pending}
-    if not visual:
-        return response, None
+    if pages:
+        name_missing_pages(reading, pages, len(_native_sizes(reading.source_layers)))
+        visual = {number: element for number, element in visual.items() if number in pages}
+    if not visual:  # a page list's issue of a page the PDF does not have stays with the reading
+        return (reading.output() if pages else response), None
     try:
         evidence = _evidence(recognition, limits)
         accepted, rejected = map_pages(evidence, _native_sizes(reading.source_layers), sorted(visual), limits)
