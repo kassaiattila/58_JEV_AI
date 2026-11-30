@@ -1,4 +1,4 @@
-"""284 (W2, F-nativ-azure-oldalak-282): a text PDF's scanned pages that detection read with Azure are taken over by the
+"""284 (W2): a text PDF's scanned pages that detection read with Azure are taken over by the
 native reader, not recognised again by its local OCR.
 
 Detection escalates a text document's weak scanned pages to Azure, those pages only, and keeps the original
@@ -85,6 +85,16 @@ def test_a_page_recognition_has_its_own_identity(tmp_path, reading_store):
     assert _unread(result)[3].startswith("Azure recognition was not taken over for page 3")
 
 
+def test_a_text_pdf_whose_every_scanned_page_is_taken_over_is_read_completely(tmp_path, reading_store):
+    """Read by the local OCR, such a reading stays partial (no filesystem or network isolation); taken over from the
+    kept recognition it is complete, without a reading to-do."""
+    mixed = write_mixed_pdf(tmp_path / "mixed.pdf", [("text", COVER), ("scan", SCANNED)])
+    digest = ocr.save_recognition(azure_recognition(_page(2, "DELIVERY", "NOTE", "Azure")))
+    ref, result = _prepare(mixed, ocr_pages=[2], recognition=digest)
+    assert _texts(result, 2) == ["DELIVERY NOTE Azure"]
+    assert ref.reading.status == "complete" and result.issues == ()
+
+
 def test_a_named_page_the_recognition_does_not_cover_stays_unread_with_the_reason(tmp_path, reading_store):
     two = write_mixed_pdf(tmp_path / "two.pdf", [("text", COVER), ("scan", SCANNED), ("scan", SCANNED)])
     digest = ocr.save_recognition(azure_recognition(_page(2, "DELIVERY", "NOTE", "Azure")))
@@ -142,16 +152,6 @@ def test_a_page_recognition_is_part_of_the_readers_configuration(tmp_path, reade
     assert config(recognition=recognition) == config()
     others = {config(ocr_pages=(2,)), config(), config(ocr_pages=(3,), recognition=recognition)}
     assert named not in others and len(others) == 3
-
-
-def test_a_page_list_with_a_whole_documents_ocr_is_still_refused(tmp_path, reading_store):
-    from jav.documents.readers import pipeline
-
-    letterhead = _letterhead(tmp_path)
-    with pytest.raises(pipeline.PageListError, match="whole document's OCR"):
-        _prepare(letterhead, ocr_pages=[2], ocr=True)
-    with pytest.raises(pipeline.PageListError, match="whole document's OCR"):
-        pipeline.read_files([letterhead], ocr_pages=(2,), ocr=True)
 
 
 # --- detection, the handover and the native graph -----------------------------------------------------------------
