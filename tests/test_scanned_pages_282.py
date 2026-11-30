@@ -1769,6 +1769,17 @@ def test_a_page_list_names_a_pdfs_pages(tmp_path, reader_ocr):
     assert reader_ocr.calls == 0
 
 
+def test_an_upper_case_pdf_name_takes_a_page_list(tmp_path, reader_ocr):
+    """A PDF is told by its name's suffix in any case (as the worker admits `.PDF`): both checks lower it."""
+    from jav.documents import native_results
+
+    path = write_mixed_pdf(tmp_path / "LETTERHEAD.PDF", [("text", COVER), ("scan", SCANNED), ("logo", COVER)])
+    ref = native_results.prepare_reading(path, original_name="LETTERHEAD.PDF", expected_sha256=_sha(path), ocr_pages=[2])
+    result = native_results.load_reading(ref.reading_id).bundle.results[0]
+    assert reader_ocr.calls == 1
+    assert [e.text for e in _page_elements(result, 2) if e.text] == ["SYNTHETIC"]
+
+
 def _published_letterhead(tmp_path: Path, **kwargs):
     """A native publication of the letterhead's reading (V5), as `tests/native_fixtures_109.py` makes one: a frozen run
     for the document, then a synthetic interpretation citing the first text line."""

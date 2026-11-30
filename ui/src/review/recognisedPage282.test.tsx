@@ -1,7 +1,7 @@
 // 282 (V5, the owner's decision of 2026-11-29): the review marks a page whose text came from text recognition (a text
 // PDF's scanned page, or every page of a scan) beside the pager, and a native element located on a recognised word
 // layer beside its location. Artificial data, no service.
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api, type DsPage, type ItemResult, type RunView, type SourcePage, type Workpackage } from "../api";
 import { setLanguage } from "../i18n";
@@ -28,7 +28,9 @@ describe("282 the classic review marks a recognised page", () => {
     viewer(3, [2]);
     expect(screen.queryByText("Felismert oldal")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Következő oldal" }));
-    expect(screen.getByText("Felismert oldal").getAttribute("title")).toBe(PAGE_HINT);
+    const toolbar = screen.getByRole("toolbar", { name: "Oldalkép" });
+    expect(within(toolbar).getByText("Felismert oldal").getAttribute("title")).toBe(PAGE_HINT);
+    expect(screen.getAllByText("Felismert oldal")).toHaveLength(1);
     fireEvent.click(screen.getByRole("button", { name: "Következő oldal" }));
     expect(screen.queryByText("Felismert oldal")).toBeNull();
   });
@@ -93,7 +95,10 @@ describe("282 the review takes the recognised pages from the word layer", () => 
   });
 
   it("every page of a scan, by the layer's text source", async () => {
-    await open(item({ layer_id: "L", text_source: "ocr", pages: [{ page: 1, width_pt: 595, height_pt: 842 }] }, 1));
+    await open(item({ layer_id: "L", text_source: "ocr", pages: [
+      { page: 1, width_pt: 595, height_pt: 842 }, { page: 2, width_pt: 595, height_pt: 842 }] }, 2));
+    expect(screen.getByText("Felismert oldal")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Következő oldal" }));
     expect(screen.getByText("Felismert oldal")).toBeTruthy();
   });
 
