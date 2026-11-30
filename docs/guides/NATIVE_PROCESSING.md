@@ -27,8 +27,8 @@ PDF's own bytes counted with its rasters) stays unread with its reason
 (`resource_limit`), while the text layer and the other
 pages are read; a whole scan over them still fails its reading. The reader renders a page at 300 DPI
 within a pixel budget of 20 megapixels for the whole reading (`readers/limits.py`), so about two A4 pages
-are recognised in one reading: a third named page stays unread, and a whole scan of three A4 pages
-fails. The reading's
+are recognised in one reading with the local OCR: a third named page stays unread, and a whole scan
+of three A4 pages read with the local OCR fails (a taken-over Azure recognition renders no page). The reading's
 own bounds over the recognised words (the evidence's size, the element count)
 still fail a reading as a whole, as they would for a text PDF that dense. Such a reading
 is `partial` too, for the reason below. A reading with the local OCR names the

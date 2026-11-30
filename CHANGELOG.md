@@ -14,8 +14,9 @@ The scanned pages of a text PDF are read. Visible change: the review marks a pag
 recognition.
 
 - **Invoice path:** a text PDF's scanned pages (a scanned delivery note behind an invoice, or pages under an electronic
-  signature's stamps) are recognised locally by their own page numbers and joined to the text pages; a weak page goes
-  to Azure within the run's budget and the recipe's switch, only that page. The to-dos come from those pages'
+  signature's stamps) are recognised locally by their own page numbers and joined to the text pages. When their local
+  recognition is weak, those pages (not the whole document) go to Azure together, within the run's budget and the
+  recipe's switch. The to-dos come from those pages'
   recognition, as for a scanned document, and "pages without text" stays only for a page still unread. The share of a
   page a picture must cover to count as a scan is a setting of the text recognition's configuration.
 - **General facts:** an unknown text PDF's scanned pages are read by the reader's own local recognition, named by the
