@@ -370,8 +370,9 @@ def _run_view(c: Any, row: Any, *, proposals: bool, counts: dict[str, dict[str, 
     out |= {"file": Path(row["path"]).name, "verify": bool(row["verify"]), "stand_in": row["proposer"] != GPT,
             "limits": _loads(row["limits"]) or {}, "usage": _loads(row["usage"]),
             "skipped": {int(k): v for k, v in (_loads(row["skipped"]) or {}).items()}, "ocr_pages": _loads(row["ocr_pages"]) or [],
-            # 284 (W4): the scanned pages the run could not read, and why (a run before 284: none named)
-            "unread": _loads(row["unread"]) or {"pages": [], "reason": None}}
+            # 284 (W4): the scanned pages the run could not read, and why; None while it is not done, when it failed
+            # and for a run before 284 (not recorded, which is no "none unread")
+            "unread": _loads(row["unread"])}
     if counts is None:
         found = c.execute("SELECT state, COUNT(*) n FROM rule_proposals WHERE run_id=? GROUP BY state", (row["run_id"],))
         out["counts"] = {r["state"]: r["n"] for r in found.fetchall()}

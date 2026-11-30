@@ -1039,11 +1039,17 @@ def _usable_signals(signals: Any) -> bool:
 
 
 def _usable_entry(cached: Any) -> bool:
-    """284 (W4): a whole document's cache entry `_to_pdftext` can read: its lines, its signals, its engine and page
-    count, and its words when it keeps them (an entry from before 045 keeps none and gets them back filled in)."""
-    if not (isinstance(cached, dict) and isinstance(cached.get("layout"), list) and _usable_signals(cached.get("signals"))
+    """284 (W4): a whole document's cache entry `_to_pdftext` can read: its lines, its signals, its engine, its page
+    count (a whole number), its page sizes (pairs of numbers) and its words when it keeps them (an entry from before
+    045 keeps neither and gets them back filled in)."""
+    if not isinstance(cached, dict):
+        return False
+    words, sizes, count = cached.get("words") or [], cached.get("page_sizes") or [], cached.get("page_count")
+    if not (isinstance(cached.get("layout"), list) and _usable_signals(cached.get("signals"))
             and isinstance(cached.get("engine"), str) and isinstance(cached.get("engine_version"), str)
-            and _number(cached.get("page_count")) and _usable_words(cached.get("words") or [])):
+            and isinstance(count, int) and not isinstance(count, bool) and count >= 0
+            and isinstance(sizes, list) and all(isinstance(s, list) and len(s) == 2 and all(map(_number, s)) for s in sizes)
+            and isinstance(words, list) and _usable_words(words)):
         return False
     try:
         for line in cached["layout"]:

@@ -3,7 +3,8 @@
 The cache entries were checked for their shape only: an entry whose word lost a side of its box or its text, or whose
 quality signals lost the confidence figures a weak recognition's to-dos are decided by, failed every later reading on a
 missing key, or went on without those to-dos. A whole document's entry and a page list's entry are now checked for
-their words' text and numbers and for those signals; an unusable one is recognised again and written whole. An entry
+their words' text and numbers and for those signals, a whole document's also for its engine, its page count (a whole
+number) and its page sizes (pairs of numbers); an unusable one is recognised again and written whole. An entry
 from before word boxes were kept (no words) still gets them filled in. Synthetic files and a stand-in engine; no paid
 call.
 """
@@ -56,9 +57,17 @@ def _changed(entry, change) -> None:
     lambda d: d["layout"][0].pop("text"),
     lambda d: d.update(layout="Payable"),
     lambda d: d.update(page_count="one"),
+    lambda d: d.update(page_count=1.5),
+    lambda d: d.update(page_count=True),
     lambda d: d.pop("engine_version"),
+    lambda d: d.pop("engine"),
+    lambda d: d.update(words=1),
+    lambda d: d.update(page_sizes=[1]),
+    lambda d: d.update(page_sizes=[[595.0]]),
+    lambda d: d.update(page_sizes=[[595.0, "tall"]]),
 ], ids=["word-side", "word-text", "word-number", "signal-low", "signal-mean", "line-text", "layout", "page-count",
-        "engine-version"])
+        "page-count-fraction", "page-count-flag", "engine-version", "engine", "words-not-a-list", "page-size-not-a-pair",
+        "page-size-short", "page-size-number"])
 def test_a_whole_documents_changed_entry_is_recognised_again(recognised, change, caplog):
     source, entry, runs = recognised
     _changed(entry, change)

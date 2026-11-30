@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from io import BytesIO
 from pathlib import PurePosixPath
+import re
 import stat
 import zipfile
 
@@ -14,6 +15,10 @@ DEFAULT_LIMITS = ReadLimits(
     output_bytes=2_000_000, wall_seconds=20, memory_bytes=768_000_000,
     source_tree_depth=8,
 )
+
+
+# 284 (W5): the relationship parts of a Word document's stories, where a hyperlink a person may click stands
+WORD_STORY_RELS = re.compile(r"word/_rels/(document|header\d*|footer\d*|footnotes|endnotes|comments)\.xml\.rels")
 
 
 class ReadFailure(ValueError):
@@ -86,7 +91,7 @@ def inspect_package(data: bytes, limits: ReadLimits) -> dict[str, bytes]:
         inert = "xl/workbook.xml" in parts and (
             (name.startswith("xl/worksheets/_rels/") and kind == relationship + "hyperlink")
             or (name.startswith("xl/externallinks/_rels/") and kind == relationship + "externalLinkPath"))
-        inert = inert or ("word/document.xml" in parts and name.startswith("word/_rels/")
+        inert = inert or ("word/document.xml" in parts and WORD_STORY_RELS.fullmatch(name) is not None
                           and kind == relationship + "hyperlink")
         if not inert:
             raise ReadFailure("excluded", "excluded", "External Office relationship is not followed")

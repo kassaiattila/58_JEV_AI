@@ -19,7 +19,7 @@ from __future__ import annotations
 import logging
 import re
 import statistics
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -111,7 +111,9 @@ class PdfText:
     # and that recognition's signals (those of `ocr_pdf`, with its engine, version and settings' hash)
     recognised_pages: list[int] = field(default_factory=list)
     page_recognition: dict[str, Any] | None = None
-    page_recognition_failed: str | None = None  # 282: why the scanned pages could not be recognised (an error's name)
+    # 282: why the scanned pages could not be recognised (an error's name); 284 (W4): a whole scan's too, when
+    # `read_document` goes on without its recognition
+    page_recognition_failed: str | None = None
 
 
 # PDFs with LaTeX/T1 fonts give the accent as a separate glyph in the text layer ("Bal´azs", "Vev˝o", "U¨gyvitel").
@@ -309,4 +311,4 @@ def read_document(path: str | Path, *, ocr: bool = True, every_page: bool = Fals
     except OcrUnavailableError as exc:  # 281: no longer silent; the document goes on without its recognised text
         logging.getLogger("jav.documents.pdf").warning("OCR of %s unavailable: %s: %s", Path(path).name,
                                                        type(exc).__name__, exc)
-        return pdf
+        return replace(pdf, page_recognition_failed=type(exc).__name__)  # 284 (W4): the cause, named where read

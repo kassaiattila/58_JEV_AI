@@ -129,7 +129,8 @@ def test_a_document_read_without_its_ocr_logs_why(tmp_path, monkeypatch, caplog)
     monkeypatch.setattr(ocr, "ocr_pdf", refused)
     with caplog.at_level("WARNING", logger="jav.documents.pdf"):
         found = pdf_module.read_document(source)
-    assert found is textless  # the document goes on without its recognised text, as before
+    # the document goes on without its recognised text, as before; 284 (W4): naming the cause
+    assert found == dataclasses.replace(textless, page_recognition_failed="UnknownOcrEngine")
     assert any(r.getMessage() == "OCR of scan.pdf unavailable: UnknownOcrEngine: unknown OCR engine 'nativ'"
                for r in caplog.records if r.name == "jav.documents.pdf")
 

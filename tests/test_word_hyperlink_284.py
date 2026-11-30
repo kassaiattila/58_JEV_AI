@@ -2,9 +2,10 @@
 
 The readers' package check excluded every external relationship of a Word document, so a Word file given as input in
 which a web address stood as a link was excluded whole. A Word document's hyperlinks (the body's, a header's, a
-footer's, a note's or a comment's) now remain inert, as a spreadsheet's do: never followed, the link's text read. Any
-other external relationship of a Word document (its attached template, a linked picture) and a hyperlink outside a
-Word document's own relationship parts still fail closed. Synthetic documents; no network, no paid call.
+footer's, a note's or a comment's) now remain inert, as a spreadsheet's do: never followed, the link's text read, and
+the target not read is a named reading gap. Any other external relationship of a Word document (its attached
+template, a linked picture) and a hyperlink outside the relationship parts of a Word document's stories still fail
+closed. Synthetic documents; no network, no paid call.
 """
 
 from __future__ import annotations
@@ -96,6 +97,13 @@ def test_a_word_documents_other_external_relationships_still_fail_closed(part: s
         _check(data)
 
 
+@pytest.mark.parametrize("part", ["word/_rels/settings.xml.rels", "word/_rels/styles.xml.rels",
+                                  "word/_rels/numbering.xml.rels", "word/glossary/_rels/document.xml.rels"])
+def test_a_hyperlink_outside_a_word_storys_relationships_still_fails_closed(part: str) -> None:
+    with pytest.raises(limits.ReadFailure, match="External Office relationship is not followed"):
+        _check(_with_member(_document(), part, _rels(("hyperlink", URL))))
+
+
 def test_a_word_hyperlink_part_without_the_word_document_still_fails_closed() -> None:
     out = BytesIO()
     with zipfile.ZipFile(out, "w") as package:
@@ -111,6 +119,8 @@ def test_a_word_document_with_a_web_link_is_read_with_the_links_text(tmp_path: P
     path = tmp_path / "terms.docx"
     path.write_bytes(_document(header_link=True))
     result = read_files([path]).bundle.results[0]
-    assert result.status != "excluded"
+    assert result.status == "partial"  # the links' targets are not read: a named gap, never a complete reading
     texts = [element.text for element in result.elements if element.text]
     assert "Terms at the synthetic site" in texts and "header site" in texts
+    gaps = sorted(issue.message for issue in result.issues if "Word hyperlink" in issue.message)
+    assert len(gaps) == 2 and gaps[0].endswith("word/_rels/document.xml.rels") and "header" in gaps[1]

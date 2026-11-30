@@ -1,10 +1,11 @@
 """284 (W4): a text PDF's scanned pages still unread are named where the document is used, not only in the log.
 
 The every-page reading (`page_text.read_pages`) gives a rule proposal and a condition import a text document's pages.
-When a scanned page stays unread (no local engine, a recognition that failed, a page over the pixel limit), the page has
-no text; before 284 a rule proposal run ended "done" with that page empty and the import saw no problem, the cause
-only in the log. Now the reading names the pages still unread and why the recognition did not run, a run keeps and
-shows them, and the import names them as a problem. Synthetic documents; no AI call.
+When a scanned page stays unread (no local engine, a recognition that failed, a page over the pixel limit; every page
+of a whole scan whose recognition failed), the page has no text; before 284 a rule proposal run ended "done" with that
+page empty and the import saw no problem, the cause only in the log. Now the reading names the pages still unread and
+why the recognition did not run, a run keeps and shows them (a run that recorded nothing shows None), and the import
+names them as a problem. Synthetic documents; no AI call.
 """
 
 from __future__ import annotations
@@ -44,13 +45,28 @@ def test_a_scanned_page_over_the_pixel_limit_is_unread_without_a_failure(tmp_pat
     assert pages.ocr_pages == frozenset({2}) and pages.unread == frozenset({3}) and pages.unread_reason is None
 
 
-def test_a_page_a_marking_keeps_out_is_not_unread(tmp_path, monkeypatch, flow_store):  # noqa: F811
-    """A left-out page is named by its marking (`skipped`), not as unread, even when it is a scan nobody read."""
+def test_a_scanned_page_a_marking_keeps_out_is_not_unread(tmp_path, local_engine, flow_store):  # noqa: F811
+    """A left-out page is named by its marking (`skipped`), not as unread, even when it is a scan still without text:
+    the stand-in's few words give the page no text of its own, but they carry the marking."""
+    local_engine.lines = None  # the stand-in reads "PAGE2 seen": no usable text
+    pages = page_text.read_pages(_mixed(tmp_path), skip_markers=["PAGE2"])
+    assert pages.skipped == {2: "PAGE2"} and pages.unread == frozenset() and pages.unread_reason is None
+    assert page_text.read_pages(_mixed(tmp_path)).unread == frozenset({2})  # unmarked, the same page is unread
+
+
+def test_a_whole_scan_whose_recognition_failed_names_every_page_unread(tmp_path, monkeypatch, flow_store):  # noqa: F811
     monkeypatch.setattr(ocr, "native_exe", lambda: None)
     ocr.engine.cache_clear()
-    marked = write_mixed_pdf(tmp_path / "marked.pdf", [("text", ["Internal", *COVER]), ("scan", SCANNED)])
-    pages = page_text.read_pages(marked, skip_markers=["Internal"])
-    assert pages.skipped == {1: "Internal"} and pages.unread == frozenset({2})
+    scan = write_mixed_pdf(tmp_path / "scan.pdf", [("scan", SCANNED), ("scan", SCANNED)])
+    pages = page_text.read_pages(scan)
+    assert pages.source is None and pages.unread == frozenset({1, 2}) and pages.unread_reason == "NoOcrEngine"
+
+
+def test_a_recognised_whole_scan_has_no_unread_page(tmp_path, monkeypatch, local_engine, flow_store):  # noqa: F811
+    monkeypatch.setenv(ocr.ENGINE_ENV, "native")  # a whole scan is read by the configured engine: here the stand-in
+    local_engine.lines = SCANNED
+    pages = page_text.read_pages(write_mixed_pdf(tmp_path / "scan.pdf", [("scan", SCANNED), ("scan", SCANNED)]))
+    assert pages.source == "ocr" and pages.unread == frozenset() and pages.unread_reason is None
 
 
 # --- a rule proposal run and a condition import -------------------------------------------------------------------
@@ -85,9 +101,12 @@ def test_a_run_keeps_and_shows_the_pages_it_could_not_read(env, monkeypatch) -> 
     assert rule_proposal_runs.runs()[0]["unread"] == {"pages": [3], "reason": "NoOcrEngine"}
 
 
-def test_a_run_that_read_every_page_shows_none_unread(env) -> None:
+def test_a_run_that_read_every_page_shows_none_unread_and_one_not_done_shows_nothing_recorded(env) -> None:
+    """A run not done yet (and a failed one, or one from before 284) recorded nothing: None, which is no "none unread"."""
     started = rule_proposal_runs.start("inv_general_conditions@1", env["inv_general_conditions"], catalogue="property",
                                        actor="Minta Anna", proposer="stand_in:golden_products")
+    assert rule_proposal_runs.run(started["run_id"])["unread"] is None
+    assert rule_proposal_runs.runs()[0]["unread"] is None
     rule_proposal_runs.process_job(queue.claim("test", kinds=(rule_proposal_runs.JOB_KIND,)))
     assert rule_proposal_runs.run(started["run_id"])["unread"] == {"pages": [], "reason": None}
 

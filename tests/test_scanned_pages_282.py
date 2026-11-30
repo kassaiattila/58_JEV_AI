@@ -1158,8 +1158,8 @@ def test_a_cache_entry_of_another_engine_is_not_taken_for_the_paid_pages(tmp_pat
     """The key names the engine by its version line; an entry another engine wrote under it is refused all the same."""
     mixed = _mixed(tmp_path)
     (tmp_path / "cache").mkdir()
-    entry = {"pages": {"2": []}, "too_large": [], "signals": {"mean_conf": 0.4}, "engine": "native",
-             "engine_version": "azure_di prebuilt-read"}
+    entry = {"pages": {"2": []}, "too_large": [], "signals": {"mean_conf": 0.4, "low_conf_ratio": 0.5}, "engine": "native",
+             "engine_version": "azure_di prebuilt-read"}  # usable but for its engine
     (tmp_path / "cache" / f"{ocr.cache_key(mixed, 'azure_di')}_p2.json").write_text(json.dumps(entry), encoding="utf-8")
     with _budget("run-on"):
         got = ocr.azure_recognise_pages(mixed, [2])
