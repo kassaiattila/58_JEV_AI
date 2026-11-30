@@ -38,6 +38,10 @@ def inspect_package(data: bytes, limits: ReadLimits) -> dict[str, bytes]:
 
     No package member is extracted to a filesystem path. Spreadsheet hyperlinks
     and external workbook references remain inert; other external parts fail closed.
+    284 (W5): a Word document's hyperlinks (its body's, a header's, a footer's, a
+    note's or a comment's: a web link a person may click) remain inert too, never
+    followed; any other external part of a Word document, its attached template
+    among them, still fails closed.
     """
     parts = {}
     expanded = 0
@@ -82,6 +86,8 @@ def inspect_package(data: bytes, limits: ReadLimits) -> dict[str, bytes]:
         inert = "xl/workbook.xml" in parts and (
             (name.startswith("xl/worksheets/_rels/") and kind == relationship + "hyperlink")
             or (name.startswith("xl/externallinks/_rels/") and kind == relationship + "externalLinkPath"))
+        inert = inert or ("word/document.xml" in parts and name.startswith("word/_rels/")
+                          and kind == relationship + "hyperlink")
         if not inert:
             raise ReadFailure("excluded", "excluded", "External Office relationship is not followed")
     return parts
