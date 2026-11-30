@@ -73,7 +73,8 @@ def _year_hint(path: str) -> int | None:
 
 @action.pydantic(reads=["source_path", "read_path", "needs_review", "review_reasons"],
                  writes=["text", "lines", "page_count", "has_text_layer", "layout", "doc_id", "text_source", "source_layer_id",
-                         "needs_review", "review_reasons", "ocr_conf", "ocr_low_conf_ratio", "ocr_engine"])
+                         "needs_review", "review_reasons", "ocr_conf", "ocr_low_conf_ratio", "ocr_engine", "ocr_escalated",
+                         "ocr_escalation"])
 def load_pdf(state: FlowState) -> FlowState:
     from jav.documents import pdf_input, source_layer
 
@@ -95,15 +96,21 @@ def _scanned_page_reasons(state: FlowState, pdf: Any) -> list[str]:
     """282: the recognised scans of a text document: their signals go into the state raw, and their to-dos follow the
     same quality rule as a scanned document's (`policy.ocr_review_reasons`, the owner's decision of 2026-11-29). Only
     when a recognised page gave usable text: a page without it is still unread, and its `pdf:pages_without_text` to-do
-    says so."""
+    says so. V3: the escalation's decision goes into the state to be traced with the save, and a blocked escalation
+    raises its to-do (`ocr:escalation_blocked:*`), as for a scanned document."""
+    from jav.documents.ocr import escalation_review_reasons
+
     signals = pdf.page_recognition
     if not signals:
         return []
     state.ocr_conf, state.ocr_low_conf_ratio = signals.get("mean_conf"), signals.get("low_conf_ratio")
     state.ocr_engine = signals.get("engine")
+    state.ocr_escalated = "escalated_from" in signals
+    state.ocr_escalation = signals.get("escalation")
+    blocked = escalation_review_reasons(signals)
     if not set(pdf.recognised_pages) - set(pdf.pages_without_text):
-        return []
-    return policy.ocr_review_reasons(state.ocr_conf, state.ocr_low_conf_ratio)
+        return blocked
+    return [*policy.ocr_review_reasons(state.ocr_conf, state.ocr_low_conf_ratio), *blocked]
 
 
 @action.pydantic(reads=["source_path", "read_path", "source_text", "needs_review", "review_reasons"],
@@ -519,7 +526,7 @@ CONTRACT = {  # graph declaration: FLOW.md + Mermaid + lint come from it (jav/fl
         ("save", "done", "route auto"), ("save", "needs_review", "otherwise"),
     ],
     "step_meta": {
-        "load_pdf": {"kind": "det", "note": "pdfplumber word-level reconstruction, sha256 doc_id; the text-layer test of the document and of each page; the scanned pages without text of their own (images over the share in configs/ocr.json scanned_pages) are recognised locally by their own page numbers, a weak recognition gives the ocr:* to-dos of a scanned document, and a page still unread is the pdf:pages_without_text to-do; the word layer (word boxes, the recognised pages marked) is saved"},
+        "load_pdf": {"kind": "det", "note": "pdfplumber word-level reconstruction, sha256 doc_id; the text-layer test of the document and of each page; the scanned pages without text of their own (images over the share in configs/ocr.json scanned_pages) are recognised locally by their own page numbers, a weak local recognition is escalated to Azure DI for those pages only by a scanned document's rule (within the run's Azure budget; a block raises ocr:escalation_blocked:*), a weak recognition that goes on gives the ocr:* to-dos of a scanned document, and a page still unread is the pdf:pages_without_text to-do; the word layer (word boxes, the recognised pages marked) is saved"},
         "load_text": {"kind": "det", "note": "A pack that reads text or tables: an email's own text (the text's digest is the doc_id) or a text / table file (the table through the isolated native reader), laid out by the PDF reader's line and cell builder (three spaces = a column); no word layer; an empty text is a text:empty to-do"},
         "ocr_pdf": {"kind": "det", "note": "a PDF without text: page images (pypdfium2) and tesseract word boxes (native; a weak result is escalated to Azure DI within the run's budget) -> the same line and cell building; the word layer is saved; a disk cache in runs/ocr/; the quality signals raw, weak OCR a review reason (policy ocr)"},
         "find_candidates": {"kind": "det", "note": "S path: deterministic, ordered, masking candidate finders with the S path's candidate profile (configs/candidate_profiles.json): iban -> tax_id -> date -> invoice_number -> money; names and addresses on cells"},
