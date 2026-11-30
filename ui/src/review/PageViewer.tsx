@@ -29,6 +29,8 @@ interface Props {
   onChooseAlternative: (field: string, alt: Alternative) => void;
   selectMode: boolean;
   words: SourceWord[] | null;
+  /** 282 (V5): the pages whose text came from text recognition (a scanned page, or every page of a scan) */
+  recognisedPages?: number[];
   selected: number[];
   onSelect: (ids: number[]) => void;
 }
@@ -36,7 +38,7 @@ interface Props {
 interface Pt { x: number; y: number }
 
 export function PageViewer(props: Props) {
-  const { pageUrl, pages, pageCount, prov, activeField, focusRequest, colorOf, labelOf, onPickField, onChooseAlternative, selectMode, words, selected, onSelect } = props;
+  const { pageUrl, pages, pageCount, prov, activeField, focusRequest, colorOf, labelOf, onPickField, onChooseAlternative, selectMode, words, selected, onSelect, recognisedPages = [] } = props;
   useLocale();
   const total = Math.max(1, pages.length, pageCount ?? 0);
   const active = activeField ? prov[activeField] : undefined;
@@ -120,6 +122,11 @@ export function PageViewer(props: Props) {
             <button type="button" className="icon-btn" aria-label={t("Next page")} disabled={page >= total} onClick={() => setPage((p) => Math.min(total, p + 1))}>›</button>
           </span>
         ) : <span className="muted small">{t("1 page")}</span>}
+        {recognisedPages.includes(page) ? (
+          <span className="engine-mark" title={t("The text of this page was read from its image by text recognition, not from the PDF's text layer. Compare the values with the image.")}>
+            {t("Recognised page")}
+          </span>
+        ) : null}
         <span className="zoom">
           <button type="button" className="icon-btn" aria-label={t("Zoom out")} disabled={zoom <= 0.5} onClick={() => setZoom((z) => Math.max(0.5, z - 0.25))}>−</button>
           <button type="button" className="quiet small-btn mono" aria-label={t("Reset zoom")} onClick={() => setZoom(1)}>{Math.round(zoom * 100)}%</button>

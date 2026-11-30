@@ -152,6 +152,17 @@ def _needs_ocr(result) -> list[str]:
     return [i.message for i in result.issues if i.code == "needs_ocr"]
 
 
+def test_a_taken_over_recognition_names_its_word_layer_as_recognised(tmp_path, no_local_ocr):
+    """282 (V5): the review marks the elements read from an Azure recognition, as those of a local one."""
+    from jav.documents import native_results
+
+    _, delivery, _, _ = read_scan(tmp_path, azure_recognition(SCAN_TEXT))
+    layers = native_results.recognised_layers(delivery)
+    elements = [e for e in delivery.bundle.results[0].elements if e.locator.kind == "pdf"]
+    assert len(layers) == 1 and {e.locator.source_layer_id for e in elements if e.text} == set(layers)
+    assert all(e.locator.source_layer_id not in layers for e in elements if not e.text)  # the PDF's own text layer
+
+
 def test_a_page_whose_size_differs_stays_explicitly_unread(tmp_path, no_local_ocr):
     rotated = azure_page(1, ("Declaration", 0.3, 0.4, 0.99), width=1.3333, height=4.0)
     ref, delivery, _sha, _digest = read_scan(tmp_path, azure_recognition(rotated))

@@ -5490,5 +5490,8 @@
   "JPEG image": "JPEG-kép",
   "PNG image": "PNG-kép",
   "TIFF image": "TIFF-kép",
-  "This image cannot be read ({{why}})": "Ez a kép nem olvasható ({{why}})"
+  "This image cannot be read ({{why}})": "Ez a kép nem olvasható ({{why}})",
+  "Recognised page": "Felismert oldal",
+  "The text of this page was read from its image by text recognition, not from the PDF's text layer. Compare the values with the image.": "Ennek az oldalnak a szövegét szövegfelismerés olvasta ki a képéből, nem a PDF szövegrétegéből. Az értékeket vesd össze a képpel.",
+  "This text was read from the page image by text recognition, not from the PDF's text layer.": "Ezt a szöveget szövegfelismerés olvasta ki az oldal képéből, nem a PDF szövegrétegéből."
 }

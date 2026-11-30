@@ -25,7 +25,9 @@ a page with words and a small picture, such as a letterhead's logo, stays an
 unread visual element. A named page over the reading's raster limits (the
 PDF's own bytes counted with its rasters) stays unread with its reason
 (`resource_limit`), while the text layer and the other
-pages are read; a whole scan over them still fails its reading. Such a reading
+pages are read; a whole scan over them still fails its reading. The reading's
+own bounds over the recognised words (the evidence's size, the element count)
+still fail a reading as a whole, as they would for a text PDF that dense. Such a reading
 is `partial` too, for the reason below. A reading with the local OCR names the
 engine in its identity, so one made without the engine is read again once the
 engine is there.

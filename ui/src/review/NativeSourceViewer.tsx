@@ -24,6 +24,7 @@ export function NativeSourceViewer({ source, selected, citation, onPick }: {
     (block?.querySelector("mark") ?? block)?.scrollIntoView?.({ block: "nearest" });
   }, [selected, citation]);
   const elements = [...source.elements].sort((a, b) => a.order - b.order);
+  const recognised = new Set(source.recognised_layers ?? []);  // 282 (V5)
   const sheetOptions = elements.filter((e) => e.locator.kind === "sheet" || e.locator.kind === "cell")
     .filter((e, i, candidates) => candidates.findIndex((candidate) => candidate.occurrence_id === e.occurrence_id
       && "sheet" in candidate.locator && "sheet" in e.locator && candidate.locator.sheet === e.locator.sheet) === i);
@@ -51,7 +52,14 @@ export function NativeSourceViewer({ source, selected, citation, onPick }: {
   };
   const block = (e: NativeElement) => <article key={elementKey(e)} id={`native-source-${elementKey(e)}`}
     className={`native-block ${selected === elementKey(e) ? "native-selected" : ""}`} data-element-id={e.element_id}>
-    <button type="button" className="native-source-location" onClick={() => onPick(e)} aria-pressed={selected === elementKey(e)}>{locatorText(e.locator)}</button>
+    <span className="native-block-head">
+      <button type="button" className="native-source-location" onClick={() => onPick(e)} aria-pressed={selected === elementKey(e)}>{locatorText(e.locator)}</button>
+      {e.locator.kind === "pdf" && recognised.has(e.locator.source_layer_id) ? (
+        <span className="engine-mark" title={t("This text was read from the page image by text recognition, not from the PDF's text layer.")}>
+          {t("Recognised page")}
+        </span>
+      ) : null}
+    </span>
     <small className="muted">{nativeStateLabel(e.kind)} · {nativeStateLabel(e.availability)}{e.hidden || e.cell?.hidden ? ` · ${t("Hidden source content")}` : ""}</small>
     {content(e)}
     {e.availability === "unreadable" || e.availability === "unsupported" ? <p className="notice">{t("This element was not read.")}</p> : null}

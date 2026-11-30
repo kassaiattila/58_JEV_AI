@@ -206,7 +206,8 @@ export interface Provenance extends Partial<Region> {
   // a failed field check; it has its own band (`Bands.gpt`)
   confidence_basis?: { source: "gpt"; measure: string; token: number | null; failed_check: boolean } | null;
 }
-export interface SourcePage { page: number; width_pt: number; height_pt: number }
+/** 282 (V5): `source` "ocr" marks a text PDF's page whose words came from text recognition (a scanned page) */
+export interface SourcePage { page: number; width_pt: number; height_pt: number; source?: "ocr" | null }
 export interface SourceWord { id: number; page: number; line_no: number | null; text: string; x0: number; y0: number; x1: number; y1: number }
 export interface Extraction {
   doc_type: string; arm: string; datapoints: Record<string, unknown>; field_conf: Record<string, number>;

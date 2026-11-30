@@ -37,8 +37,8 @@ log = logging.getLogger(__name__)
 
 class PageListError(ValueError):
     """282 (V4): a page list (a text PDF's scanned pages for the reader's local OCR) that cannot be read as asked: no
-    whole page number, one below 1, more than one document, or together with a whole document's OCR or a taken-over
-    recognition."""
+    whole page number, one below 1, more than one document, a document that is not a PDF, or together with a whole
+    document's OCR or a taken-over recognition."""
 
 
 def page_list(pages: Iterable[int] | None) -> tuple[int, ...]:
@@ -335,6 +335,8 @@ def read_files(paths: list[Path], *, limits: ReadLimits = DEFAULT_LIMITS, ocr: b
         raise ValueError("No input files were offered")
     if ocr_pages and len(inputs) != 1:
         raise PageListError("A page list names the pages of one document")
+    if ocr_pages and inputs[0].suffix.lower() != ".pdf":
+        raise PageListError("A page list names a PDF's pages")
     limited(len(inputs) > 500, "Input inventory exceeds the experiment limit")
     version = implementation_version()
     engine, missing_ocr = None, None
@@ -374,7 +376,8 @@ def read_files(paths: list[Path], *, limits: ReadLimits = DEFAULT_LIMITS, ocr: b
             acquisition="received", object_sha256=content_sha))
         failure = None
         take_over = recognition is not None and parent is None
-        # 282 (V4): the one root document's pages only; no child is the root itself, so the key needs no pages
+        # 282 (V4): the one root document's pages only (a PDF, whose embedded files stay unopened, so no child is read
+        # by them); no child is the root itself, so the key needs no pages
         pages = ocr_pages if parent is None else ()
         key = (content_sha, Path(name).suffix.lower(), take_over)
         response = cache.get(key)

@@ -140,6 +140,8 @@ def prepare_reading(read_path: Path, *, original_name: str, expected_sha256: str
     if pages and (ocr or recognition is not None):
         raise pipeline.PageListError(
             "A text PDF's scanned pages are read without a whole document's OCR or a taken-over recognition")
+    if pages and Path(original_name).suffix.lower() != ".pdf":
+        raise pipeline.PageListError("A page list names a PDF's pages")
     if Path(original_name).name != original_name or Path(original_name).suffix.lower() not in NATIVE_CAPABLE_SUFFIXES:
         raise ValueError("A native reading needs a supported original file name")
     source = pipeline.bounded_file(path, limits.input_bytes)
@@ -493,6 +495,14 @@ def validate_sources(publication: Publication, native_sources: Mapping[str, Sequ
                        for cite in resolve_citations(publication, values, c=c)) for key, values in native_sources.items()}
 
 
+def recognised_layers(delivery: Delivery) -> tuple[str, ...]:
+    """282 (V5): the reading's word layers whose words came from text recognition (`text_source` "ocr"), in order."""
+    return tuple(sorted({layer_id for r in delivery.bundle.results if r.raw_evidence
+                         for layer_id, layer in (json.loads(delivery.evidence[r.raw_evidence.sha256])
+                                                 .get("source_layers") or {}).items()
+                         if layer.get("text_source") == "ocr"}))
+
+
 def source_elements(publication: Publication, *, offset: int = 0, limit: int = 200,
                     occurrence_id: str | None = None) -> SourcePage:
     if type(offset) is not int or offset < 0 or type(limit) is not int or not 1 <= limit <= 500:
@@ -511,7 +521,8 @@ def source_elements(publication: Publication, *, offset: int = 0, limit: int = 2
         result_version=publication.result_version, bundle_sha256=publication.bundle_sha256, source_sha256=publication.source_sha256,
         occurrences=delivery.bundle.manifest.occurrences, results=publication.reading.results, elements=page,
         texts={key: delivery.texts[key].decode("utf-8") for key in keys}, offset=offset, limit=limit,
-        total=len(elements), has_more=more, next_offset=offset + len(page) if more else None)
+        total=len(elements), has_more=more, next_offset=offset + len(page) if more else None,
+        recognised_layers=recognised_layers(delivery))
 
 
 def referenced_artifacts(c: sqlite3.Connection) -> tuple[ArtifactRef, ...]:

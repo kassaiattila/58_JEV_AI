@@ -8,6 +8,8 @@
 .native-block > * { max-width: 100%; }
 .native-block > small { display: block; color: var(--muted); }
 .native-selected { border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink); }
+/* 282 (V5): an element's location and, on a recognised page, its marker, on one line */
+.native-block-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
 .native-source-location { font: var(--fs-xs)/1.4 var(--mono); color: var(--ink-2); background: var(--soft); border: 1px solid var(--line); border-radius: var(--r-sm);
   padding: 1px 6px; text-align: left; overflow-wrap: anywhere; max-width: 100%; cursor: pointer; }
 .native-source-location:hover { border-color: var(--line-strong); color: var(--ink); }

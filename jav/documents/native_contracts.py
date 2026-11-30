@@ -251,6 +251,9 @@ class SourcePage(ContractModel):
     total: int
     has_more: bool
     next_offset: int | None
+    # 282 (V5): the word layers of the reading whose words came from text recognition (local OCR or a taken-over Azure
+    # recognition), so the review marks the elements located on them
+    recognised_layers: tuple[Identifier, ...] = ()
 
 
 class ArtifactRef(ContractModel):

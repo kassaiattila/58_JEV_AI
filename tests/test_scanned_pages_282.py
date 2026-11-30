@@ -623,6 +623,12 @@ def test_the_word_layer_marks_the_recognised_page_and_names_both_engines(tmp_pat
     assert [p.source for p in layer.pages] == [None, "ocr"] and layer.engine == "pdfplumber+native"
     assert [p.model_dump() for p in layer.pages][0] == {"page": 1, "width_pt": 595.0, "height_pt": 842.0}
     assert layer.model_dump()["pages"][1]["source"] == "ocr"
+    # V5: the item result hands the page source to the review, which marks the recognised page
+    from jav.app import corrections
+
+    view = corrections.source_view(layer)
+    assert view["text_source"] == "pdf" and [p.get("source") for p in view["pages"]] == [None, "ocr"]
+    assert "source" not in view["pages"][0] and corrections.source_view(None) is None
     assert {w.text for w in layer.words if w.page == 2} >= {"cabling", "Patch"}
 
 
@@ -1576,7 +1582,9 @@ def test_a_page_list_names_the_pages_of_one_document(tmp_path, reader_ocr):
     assert reader_ocr.calls == 0
 
 
-def test_an_attached_pdf_is_not_read_by_the_root_documents_page_list(tmp_path, reader_ocr):
+def test_an_email_with_an_attached_pdf_takes_no_page_list(tmp_path, reader_ocr):
+    """A page list names a PDF's pages: an email's attached PDF is not read by it (the root's list), and the email is
+    refused one; without a list the attachment's visual pages stay unread."""
     from email.message import EmailMessage
 
     from jav.documents.readers import pipeline
@@ -1588,7 +1596,9 @@ def test_an_attached_pdf_is_not_read_by_the_root_documents_page_list(tmp_path, r
                            filename="letterhead.pdf")
     mail = tmp_path / "message.eml"
     mail.write_bytes(message.as_bytes())
-    results = pipeline.read_files([mail], ocr_pages=(2,)).bundle.results
+    with pytest.raises(pipeline.PageListError, match="names a PDF's pages"):
+        pipeline.read_files([mail], ocr_pages=(2,))
+    results = pipeline.read_files([mail]).bundle.results
     assert reader_ocr.calls == 0 and not any(e.text == "SYNTHETIC" for r in results for e in r.elements)
     attached = next(r for r in results if r.attempt.parser_name == "native-pdf")
     assert len([i for i in attached.issues if i.code == "needs_ocr"]) == 2  # both visual pages stay unread
@@ -1746,3 +1756,74 @@ def test_local_ocr_files_that_cannot_be_read_leave_the_named_page_unread_with_th
     page_two = {e.element_id for e in _page_elements(result, 2)}
     assert "Local OCR files are unavailable" in {i.message for i in result.issues if i.element_id in page_two}
     assert "the reader's local OCR is unavailable (OSError: the language model cannot be opened)" in caplog.text
+
+
+def test_a_page_list_names_a_pdfs_pages(tmp_path, reader_ocr):
+    from jav.documents import native_results
+    from jav.documents.readers import pipeline
+
+    note = tmp_path / "note.txt"
+    note.write_text("Synthetic note\n", encoding="utf-8")
+    with pytest.raises(pipeline.PageListError, match="names a PDF's pages"):
+        native_results.prepare_reading(note, original_name="note.txt", expected_sha256=_sha(note), ocr_pages=[1])
+    with pytest.raises(pipeline.PageListError, match="names a PDF's pages"):
+        pipeline.read_files([note], ocr_pages=(1,))
+    letterhead = _letterhead(tmp_path)  # a PDF's bytes whose original name is not a PDF's: the original name decides
+    with pytest.raises(pipeline.PageListError, match="names a PDF's pages"):
+        native_results.prepare_reading(letterhead, original_name="letterhead.docx", expected_sha256=_sha(letterhead),
+                                       ocr_pages=[2])
+    assert reader_ocr.calls == 0
+
+
+def test_an_upper_case_pdf_name_takes_a_page_list(tmp_path, reader_ocr):
+    """A PDF is told by its name's suffix in any case (as the worker admits `.PDF`): both checks lower it."""
+    from jav.documents import native_results
+
+    path = write_mixed_pdf(tmp_path / "LETTERHEAD.PDF", [("text", COVER), ("scan", SCANNED), ("logo", COVER)])
+    ref = native_results.prepare_reading(path, original_name="LETTERHEAD.PDF", expected_sha256=_sha(path), ocr_pages=[2])
+    result = native_results.load_reading(ref.reading_id).bundle.results[0]
+    assert reader_ocr.calls == 1
+    assert [e.text for e in _page_elements(result, 2) if e.text] == ["SYNTHETIC"]
+
+
+def _published_letterhead(tmp_path: Path, **kwargs):
+    """A native publication of the letterhead's reading (V5), as `tests/native_fixtures_109.py` makes one: a frozen run
+    for the document, then a synthetic interpretation citing the first text line."""
+    from tests.native_fixtures_109 import insert_native_run, publish_runtime
+
+    letterhead = _letterhead(tmp_path)
+    insert_native_run(letterhead, _sha(letterhead))
+    ref, _ = _prepare(letterhead, **kwargs)
+    return ref, publish_runtime(ref, value="Synthetic Supplier Ltd", quote="Synthetic Supplier Ltd")
+
+
+def test_the_native_source_page_names_the_recognised_word_layers(tmp_path, reader_ocr):
+    from jav.documents import native_results
+
+    ref, publication = _published_letterhead(tmp_path, ocr_pages=[2])
+    page = native_results.source_elements(publication)
+    layers = native_results.recognised_layers(native_results.load_reading(ref.reading_id))
+    assert len(layers) == 1 and page.recognised_layers == layers
+    on_layer = [e for e in page.elements if getattr(e.locator, "source_layer_id", None) == layers[0]]
+    assert [e.text for e in on_layer] == ["SYNTHETIC"] and on_layer[0].locator.page == 2
+    assert page.model_dump(mode="json")["recognised_layers"] == list(layers)
+
+
+def test_a_whole_scans_reading_names_its_word_layer_as_recognised(tmp_path, reader_ocr):
+    from jav.documents import native_results
+
+    scan = write_mixed_pdf(tmp_path / "scan.pdf", [("scan", SCANNED), ("scan", SCANNED)])
+    ref, result = _prepare(scan, ocr=True)
+    layers = native_results.recognised_layers(native_results.load_reading(ref.reading_id))
+    # each recognised page is a word layer of its own; the PDF's own (empty) text layer is not a recognised one
+    read = [e for e in result.elements if e.locator.kind == "pdf" and e.text]
+    assert len(layers) == 2 and {e.locator.source_layer_id for e in read} == set(layers)
+    assert sorted(e.locator.page for e in read) == [1, 2]
+    assert all(e.locator.source_layer_id not in layers for e in result.elements if e.locator.kind == "pdf" and not e.text)
+
+
+def test_a_reading_without_recognition_names_no_recognised_layer(tmp_path, reader_ocr):
+    from jav.documents import native_results
+
+    _, publication = _published_letterhead(tmp_path)
+    assert native_results.source_elements(publication).recognised_layers == ()
