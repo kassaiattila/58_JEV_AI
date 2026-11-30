@@ -554,12 +554,18 @@ def _cache_facts(cache: Path) -> dict[str, Any]:
             "versions": json.loads(versions.read_text(encoding="utf-8")) if versions.is_file() else {}}
 
 
+def _judge_folders(cache: Path) -> dict[str, tuple[type, Path]]:
+    """Every judgement service of the engine registry (`configs/engines.json` `judges`), by its ledger provider: its
+    adapter class and its answers' folder under the named cache folder (the adapter's `cache_subdir`; JEV's is the
+    folder itself), as the adapters keep them."""
+    return {engines.judge_provider(judge): (adapter, cache / getattr(adapter, "cache_subdir", ""))
+            for judge in engines.judges() for adapter in (engines.judge_adapter(judge),)}
+
+
 def answer_caches(cache: Path) -> dict[str, Path]:
     """284 (W1): the answer cache folder of each judgement service a replay reads, by its ledger provider: JEV's
-    answers in the named folder, the OpenAI Decisions' in its own folder under it (as the adapters keep them)."""
-    from jav.ai import decisions
-
-    return {"jev": cache, "openai_decisions": cache / decisions.CACHE_SUBDIR}
+    answers in the named folder, the OpenAI Decisions' in its own folder under it (`_judge_folders`)."""
+    return {provider: folder for provider, (_, folder) in _judge_folders(cache).items()}
 
 
 def empty_caches(baseline: Path, cache: Path) -> list[str]:
@@ -580,21 +586,38 @@ def empty_caches(baseline: Path, cache: Path) -> list[str]:
             for provider, folder in answer_caches(cache).items() if used.get(provider) and not _answers(folder)]
 
 
-CACHE_FACTS = {"jev_cache": "answers", "decisions_cache": "answers", "ocr_cache": "files"}
+def _recorded_caches(meta: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """The cache facts a record names: each answer cache by its service's provider (`answer_caches`) and the OCR cache
+    (`ocr`). A replay recorded before 284 named the JEV cache only (`jev_cache`); a static snapshot names none."""
+    out = {str(p): f for p, f in (meta.get("answer_caches") or {}).items() if isinstance(f, dict)}
+    if "jev" not in out and isinstance(meta.get("jev_cache"), dict):
+        out["jev"] = meta["jev_cache"]
+    if isinstance(meta.get("ocr_cache"), dict):
+        out["ocr"] = meta["ocr_cache"]
+    return out
+
+
+def _models(facts: dict[str, Any]) -> dict[str, Any] | None:
+    """The concrete model each alias stood for (the answers' cache keys hold it), without when it was resolved."""
+    versions = facts.get("versions")
+    if not isinstance(versions, dict):
+        return None
+    return {alias: v.get("model") if isinstance(v, dict) else v for alias, v in versions.items()}
 
 
 def cache_differences(before: dict[str, Any], after: dict[str, Any]) -> list[str]:
-    """284 (W1): the caches two replays' records name differently (the folder, or how many files it held); a view that
-    differs between such replays may differ because of the caches, not the change. Records without cache facts (a
-    static snapshot, or a replay recorded before) give nothing to compare."""
+    """284 (W1): the caches two replays' records name differently (the folder, how many files it held, the concrete
+    model of an alias); a view that differs between such replays may differ because of the caches, not the change.
+    Only the facts both records hold are compared: a static snapshot names no cache, and a replay recorded before 284
+    named the JEV cache's folder and models, but counted its files otherwise."""
+    a, b = _recorded_caches(before), _recorded_caches(after)
     out = []
-    for name, count in CACHE_FACTS.items():
-        a, b = before.get(name), after.get(name)
-        if not isinstance(a, dict) or not isinstance(b, dict):
-            continue
-        for fact in ("path", count):
-            if a.get(fact) != b.get(fact):
-                out.append(f"{name} {fact}: {a.get(fact)} -> {b.get(fact)}")
+    for name in sorted(set(a) & set(b)):
+        x, y = a[name], b[name]
+        out += [f"{name} cache {fact}: {x[fact]} -> {y[fact]}"
+                for fact in ("path", "answers", "files") if fact in x and fact in y and x[fact] != y[fact]]
+        if (old := _models(x)) is not None and (new := _models(y)) is not None and old != new:
+            out.append(f"{name} cache models: {old} -> {new}")
     return out
 
 
@@ -612,8 +635,9 @@ def running_snapshot(baseline: Path, work_dir: Path, out: Path, *, size: int = S
 
     from jav.app import datasets, registrations
     from jav.core import store
+    from contextlib import ExitStack
+
     from jav.ai import jev
-    from jav.ai.decisions import DecisionsAdapter
     from jav.documents import ocr
     from jav.service.api import create_app
     from jav.core.config import CACHE_DIR
@@ -629,7 +653,7 @@ def running_snapshot(baseline: Path, work_dir: Path, out: Path, *, size: int = S
         raise SnapshotError("an answer cache the backup used is empty, so each of its questions would become a to-do: "
                             + "; ".join(empty) + ". Replay where the shared run folder is linked (a worktree: "
                             "`runs` linked to the main folder's), or name the cache folder with --jev-cache")
-    caches = answer_caches(cache)
+    judges = _judge_folders(cache)
     ocr_cache = {"path": str(ocr.CACHE_DIR),
                  "files": sum(1 for _ in Path(ocr.CACHE_DIR).glob("*.json")) if Path(ocr.CACHE_DIR).is_dir() else 0}
     copy = before_after.fresh_copy(baseline, work_dir)
@@ -637,8 +661,9 @@ def running_snapshot(baseline: Path, work_dir: Path, out: Path, *, size: int = S
     store.STORE_PATH = copy
     datasets.clear_cache()  # a dataset cached from another copy at the same path would hide a difference
     try:
-        with offline(copy.parent), jev.use_adapter(jev.JevAdapter(cache_dir=caches["jev"])), \
-                jev.use_adapter(DecisionsAdapter(cache_dir=caches["openai_decisions"])):
+        with offline(copy.parent), ExitStack() as adapters:
+            for adapter, folder in judges.values():  # every judgement service reads its answers from the named folder
+                adapters.enter_context(jev.use_adapter(adapter(cache_dir=folder)))
             # two rounds: the newest unit of every stratum first; the rest of the sample then goes only to the strata
             # whose first unit had every earlier answer (an older unit of a stratum was asked in the same or an older
             # wording, so where the newest lacks an answer, the older ones lack it too)
@@ -665,8 +690,8 @@ def running_snapshot(baseline: Path, work_dir: Path, out: Path, *, size: int = S
                         "taken_at": datetime.now().astimezone().isoformat(timespec="seconds"), "size": size,
                         "units": len(units), "items": sum(len(u.item_ids) for u in units),
                         "strata": len({u.stratum for u in units}), "answered_strata": len(answered),
-                        "jev_cache": _cache_facts(caches["jev"]),
-                        "decisions_cache": _cache_facts(caches["openai_decisions"]), "ocr_cache": ocr_cache,
+                        "answer_caches": {provider: _cache_facts(folder) for provider, (_, folder) in judges.items()},
+                        "ocr_cache": ocr_cache,
                         "gate": gate,
                         "missing_answers": missing, "same_as_original": same, "live": found[:50]}
                 f.write(json.dumps({"meta": meta}, ensure_ascii=False) + "\n")

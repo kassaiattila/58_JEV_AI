@@ -160,7 +160,7 @@ def test_the_replay_stops_when_an_answer_cache_the_backup_used_is_empty(processe
     folder = cache / "decisions" if provider == "openai_decisions" else cache
     with pytest.raises(before_after.SnapshotError, match="answer cache") as stopped:
         before_after_replay.running_snapshot(backup, tmp / "work", out, jev_cache=cache)
-    assert str(folder) in str(stopped.value) and provider in str(stopped.value)
+    assert f"{provider}: {folder} holds no answer" in str(stopped.value)  # the guard's own line for this service
     assert not out.exists() and store.STORE_PATH == default
     assert not (tmp / "work").exists()  # before anything: the fresh copy is never made
 
@@ -217,23 +217,40 @@ def test_the_decisions_answers_follow_the_named_cache_and_the_record_names_every
     assert seen and set(seen) == {cache / "decisions"}
     meta, _ = before_after.load(out)
     answers = len(list(cache.glob("*.json"))) - 1  # the alias file is not an answer
-    assert answers >= 1 and meta["jev_cache"]["path"] == str(cache) and meta["jev_cache"]["answers"] == answers
-    assert meta["decisions_cache"] == {"path": str(cache / "decisions"), "answers": 1, "versions": {}}
+    recorded = meta["answer_caches"]
+    assert set(recorded) == {"jev", "openai_decisions"}  # every judgement service of the engine registry
+    assert answers >= 1 and recorded["jev"]["path"] == str(cache) and recorded["jev"]["answers"] == answers
+    assert recorded["openai_decisions"] == {"path": str(cache / "decisions"), "answers": 1, "versions": {}}
     assert meta["ocr_cache"] == {"path": str(ocr_cache), "files": 1}  # the one read, not the work copy
 
 
 def test_the_diff_warns_when_two_replays_read_different_caches(tmp_path, capsys) -> None:
-    """284 (W1): a view may differ because the replays read different caches; the diff says so first, and records
-    without cache facts (a static snapshot, an older replay) give nothing to compare."""
-    facts = {"jev_cache": {"path": "a", "answers": 5, "versions": {}},
-             "decisions_cache": {"path": "a/decisions", "answers": 2, "versions": {}},
+    """284 (W1): a view may differ because the replays read different caches (a folder, how many files it held, the
+    concrete model of an alias); the diff says so first. Only the facts both records hold count: a static snapshot
+    names no cache, and an older replay named the JEV cache's folder and models but counted its files otherwise."""
+    pinned = {"jev-latest": {"model": "jev-1.14.0", "resolved_at": "2026-11-30T08:00:00+00:00"}}
+    facts = {"answer_caches": {"jev": {"path": "a", "answers": 5, "versions": pinned},
+                               "openai_decisions": {"path": "a/decisions", "answers": 2, "versions": {}}},
              "ocr_cache": {"path": "o", "files": 7}}
-    other = {**facts, "decisions_cache": {**facts["decisions_cache"], "answers": 0},
+    other = {"answer_caches": {**facts["answer_caches"],
+                               "openai_decisions": {"path": "a/decisions", "answers": 0, "versions": {}}},
              "ocr_cache": {"path": "p", "files": 7}}
     assert before_after_replay.cache_differences(facts, facts) == []
-    assert before_after_replay.cache_differences(facts, other) == ["decisions_cache answers: 2 -> 0",
-                                                                   "ocr_cache path: o -> p"]
+    assert before_after_replay.cache_differences(facts, other) == ["ocr cache path: o -> p",
+                                                                   "openai_decisions cache answers: 2 -> 0"]
     assert before_after_replay.cache_differences({}, other) == []
+    resolved_again = {"jev-latest": {**pinned["jev-latest"], "resolved_at": "2026-12-01T08:00:00+00:00"}}
+    later = {"answer_caches": {**facts["answer_caches"], "jev": {"path": "a", "answers": 5, "versions": resolved_again}},
+             "ocr_cache": facts["ocr_cache"]}
+    assert before_after_replay.cache_differences(facts, later) == []  # resolved again, to the same model
+    moved = {"jev-latest": {"model": "jev-1.15.0", "resolved_at": "2026-12-01T08:00:00+00:00"}}
+    later["answer_caches"]["jev"] = {"path": "a", "answers": 5, "versions": moved}
+    assert before_after_replay.cache_differences(facts, later) == [
+        "jev cache models: {'jev-latest': 'jev-1.14.0'} -> {'jev-latest': 'jev-1.15.0'}"]
+    older = {"jev_cache": {"path": "a", "files": 6, "versions": pinned}}  # a replay recorded before 284
+    assert before_after_replay.cache_differences(older, facts) == []
+    assert before_after_replay.cache_differences(older, {**facts, "answer_caches": {
+        "jev": {"path": "b", "answers": 5, "versions": pinned}}}) == ["jev cache path: a -> b"]
     files = []
     for name, meta in (("before", facts), ("after", other)):
         path = tmp_path / f"{name}.jsonl"
@@ -242,7 +259,8 @@ def test_the_diff_warns_when_two_replays_read_different_caches(tmp_path, capsys)
     args = argparse.Namespace(before=str(files[0]), after=str(files[1]), places=20, show=10)
     assert maintenance_cli.cmd_before_after_diff(args) == 0  # no view differs: only the warning
     shown = capsys.readouterr().out
-    assert shown.startswith("WARNING: the two replays read different caches") and "decisions_cache answers: 2 -> 0" in shown
+    assert shown.startswith("WARNING: the two replays read different caches")
+    assert "openai_decisions cache answers: 2 -> 0" in shown
     assert "no difference" in shown
 
 
