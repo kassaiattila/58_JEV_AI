@@ -12,6 +12,7 @@ import io
 import json
 import os
 import shutil
+import sqlite3
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -117,8 +118,9 @@ def test_a_replay_taken_twice_is_the_same_and_asks_no_one(processed) -> None:
 
 def test_a_missing_earlier_answer_becomes_a_to_do_not_a_call(processed) -> None:
     tmp = processed["tmp"]
-    empty = tmp / "empty-cache"
+    empty = tmp / "other-cache"  # 284 (W1): answers of other questions only, so this one has none
     _versions(empty)
+    (empty / ("0" * 64 + ".json")).write_text("{}", encoding="utf-8")
     out = tmp / "missing.jsonl"
     summary = before_after_replay.running_snapshot(processed["backup"], tmp / "work", out, jev_cache=empty)
     assert summary["live_calls"] == 0 and summary["passed"] is True
@@ -131,6 +133,71 @@ def test_a_missing_earlier_answer_becomes_a_to_do_not_a_call(processed) -> None:
     assert len(rows) == 1
     assert "jev_unavailable:budget_exceeded" in [r["reason"] for r in rows[0]["body"]["reasons"]]
     assert processed["client"].calls > 0  # the fixture's own run; the replay added nothing (no client to call)
+
+
+def _ledger_provider(backup: Path, provider: str) -> None:
+    """One of the backup's ledger rows, as if that service had answered it."""
+    with sqlite3.connect(backup / "jav.sqlite") as c:
+        c.execute("UPDATE ledger SET provider = ? WHERE rowid = (SELECT MIN(rowid) FROM ledger)", (provider,))
+
+
+@pytest.mark.parametrize("provider", ["jev", "openai_decisions"])
+def test_the_replay_stops_when_an_answer_cache_the_backup_used_is_empty(processed, provider) -> None:
+    """284 (W1, T-visszajatszas-kornyezet-282): a replay from a worktree without the shared run folder read empty answer
+    caches, and every question of that service became a to-do; the replay stops instead and names the folder."""
+    tmp, backup = processed["tmp"], processed["backup"]
+    cache = processed["cache"]
+    if provider == "jev":
+        cache = tmp / "versions-only"  # the alias file is not an answer
+        _versions(cache)
+    else:
+        _ledger_provider(backup, provider)  # the JEV answers are there; the Decisions folder under them is not
+    default, out = store.STORE_PATH, tmp / "stopped.jsonl"
+    folder = cache / "decisions" if provider == "openai_decisions" else cache
+    with pytest.raises(before_after.SnapshotError, match="answer cache") as stopped:
+        before_after_replay.running_snapshot(backup, tmp / "work", out, jev_cache=cache)
+    assert str(folder) in str(stopped.value) and provider in str(stopped.value)
+    assert not out.exists() and store.STORE_PATH == default
+
+
+def test_a_store_that_never_asked_anyone_needs_no_answer_cache(tmp_path) -> None:
+    """284 (W1): without a ledger (a store no run ever asked anything) no cache is required, and an empty or missing
+    one is then no reason to stop; a ledger without rows of a service needs no cache for it either."""
+    bare = tmp_path / "bare.sqlite"
+    sqlite3.connect(bare).close()
+    assert before_after_replay.empty_caches(bare, tmp_path / "nowhere") == []
+    with sqlite3.connect(tmp_path / "jev-only.sqlite") as c:
+        c.execute("CREATE TABLE ledger (provider TEXT)")
+        c.execute("INSERT INTO ledger VALUES ('jev')")
+    cache = tmp_path / "cache"
+    _versions(cache)
+    (cache / ("2" * 64 + ".json")).write_text("{}", encoding="utf-8")
+    assert before_after_replay.empty_caches(tmp_path / "jev-only.sqlite", cache) == []  # no Decisions answer needed
+    assert before_after_replay.answer_caches(cache) == {"jev": cache, "openai_decisions": cache / "decisions"}
+
+
+def test_the_decisions_answers_follow_the_named_cache_and_the_record_names_every_cache(processed, monkeypatch) -> None:
+    """284 (W1): `--jev-cache` names the answer cache folder, the Decisions answers in its `decisions` folder; the
+    record names each cache read and how many files it held."""
+    tmp, cache = processed["tmp"], processed["cache"]
+    (cache / "decisions").mkdir()
+    (cache / "decisions" / ("1" * 64 + ".json")).write_text("{}", encoding="utf-8")
+    seen: list[Path] = []
+    replay = before_after_replay._replay
+
+    def watched(units):
+        with jev_mod.use_judge("decisions"):
+            seen.append(Path(jev_mod.get_adapter().cache_dir))
+        replay(units)
+
+    monkeypatch.setattr(before_after_replay, "_replay", watched)
+    out = tmp / "caches.jsonl"
+    before_after_replay.running_snapshot(processed["backup"], tmp / "work", out, jev_cache=cache)
+    assert seen and set(seen) == {cache / "decisions"}
+    meta, _ = before_after.load(out)
+    assert meta["jev_cache"]["path"] == str(cache) and meta["jev_cache"]["answers"] >= 1
+    assert meta["decisions_cache"] == {"path": str(cache / "decisions"), "answers": 1, "versions": {}}
+    assert set(meta["ocr_cache"]) == {"path", "files"}
 
 
 def test_the_gate_names_every_call_that_was_not_an_earlier_answer(tmp_path) -> None:

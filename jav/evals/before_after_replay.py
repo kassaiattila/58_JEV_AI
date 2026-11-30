@@ -23,8 +23,10 @@ written in the static snapshot's format, so `before-after-diff` compares two rep
   sequence per item during the replay (`_FixedIds`): a native document whose reading the backup lacks is read anew,
   and its random intake identifier would otherwise change the reading's digest from one replay to the next.
 
-Two replays are comparable when they start from the same backup, the same JEV answer cache and the same work folder
-(stored paths name it), on the same day (a few checks compare dates with today).
+Two replays are comparable when they start from the same backup, the same answer caches and the same work folder
+(stored paths name it), on the same day (a few checks compare dates with today). 284 (W1): an answer cache that holds
+no answer although the backup's ledger has answers of its service stops the replay (`empty_caches`), and the record
+names each cache read and how many files it held.
 """
 
 from __future__ import annotations
@@ -537,19 +539,51 @@ def _same_as_original(c: sqlite3.Connection, units: list[Unit]) -> int:
     return same
 
 
+def _answers(cache: Path) -> int:
+    """The answer files of an answer cache folder (its alias file is not an answer)."""
+    from jav.ai import jev
+
+    return sum(1 for p in cache.glob("*.json") if p.name != jev.MODEL_VERSIONS_FILE) if cache.is_dir() else 0
+
+
 def _cache_facts(cache: Path) -> dict[str, Any]:
     from jav.ai import jev
 
     versions = cache / jev.MODEL_VERSIONS_FILE
-    return {"path": str(cache), "files": sum(1 for _ in cache.glob("*.json")) if cache.is_dir() else 0,
+    return {"path": str(cache), "answers": _answers(cache),
             "versions": json.loads(versions.read_text(encoding="utf-8")) if versions.is_file() else {}}
+
+
+def answer_caches(cache: Path) -> dict[str, Path]:
+    """284 (W1): the answer cache folder of each judgement service a replay reads, by its ledger provider: JEV's
+    answers in the named folder, the OpenAI Decisions' in its own folder under it (as the adapters keep them)."""
+    from jav.ai import decisions
+
+    return {"jev": cache, "openai_decisions": cache / decisions.CACHE_SUBDIR}
+
+
+def empty_caches(baseline: Path, cache: Path) -> list[str]:
+    """284 (W1, T-visszajatszas-kornyezet-282): the answer caches holding no answer although the backup's ledger has
+    answers of their service. A replay from a worktree without the shared run folder read such an empty cache, and
+    every question of that service became a to-do: a false difference, not one the change made."""
+    from contextlib import closing
+
+    store_file = before_after._store_of(baseline)
+    with closing(sqlite3.connect(f"file:{store_file.as_posix()}?mode=ro", uri=True)) as c:
+        if not c.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'ledger'").fetchone():
+            return []  # a store that never asked anyone: no cache is needed
+        used = dict(c.execute("SELECT provider, COUNT(*) FROM ledger GROUP BY provider").fetchall())
+    return [f"{provider}: {folder} holds no answer, though the backup's ledger has {used[provider]}"
+            for provider, folder in answer_caches(cache).items() if used.get(provider) and not _answers(folder)]
 
 
 def running_snapshot(baseline: Path, work_dir: Path, out: Path, *, size: int = SAMPLE_SIZE,
                      jev_cache: Path | None = None) -> dict[str, Any]:
     """Replay a sample of the backed-up store's items on a fresh copy, offline and from earlier answers only, and
-    write the results to `out` (JSON lines, the static snapshot's format). `jev_cache`: the JEV answer cache read
-    (default: the work one, `runs/cache`; it is only read, since no live answer can come).
+    write the results to `out` (JSON lines, the static snapshot's format). `jev_cache`: the answer cache folder read
+    (default: the work one, `runs/cache`): JEV's answers in it, the OpenAI Decisions' in its `decisions` folder
+    (`answer_caches`); it is only read, since no live answer can come. 284 (W1): a cache that holds no answer although
+    the backup's ledger has answers of its service stops the replay before it starts (`empty_caches`).
 
     Returns the counts and the gate: `passed` is False when a replayed run made a call that was not an earlier answer
     (`live_calls`); the snapshot is written anyway, so that the call can be looked at."""
@@ -558,6 +592,8 @@ def running_snapshot(baseline: Path, work_dir: Path, out: Path, *, size: int = S
     from jav.app import datasets, registrations
     from jav.core import store
     from jav.ai import jev
+    from jav.ai.decisions import DecisionsAdapter
+    from jav.documents import ocr
     from jav.service.api import create_app
     from jav.core.config import CACHE_DIR
     from jav.core import calls
@@ -568,12 +604,20 @@ def running_snapshot(baseline: Path, work_dir: Path, out: Path, *, size: int = S
     if out.exists():
         raise SnapshotError(f"the output already exists: {out}")
     cache = Path(jev_cache) if jev_cache is not None else CACHE_DIR
+    if empty := empty_caches(baseline, cache):
+        raise SnapshotError("an answer cache the backup used is empty, so each of its questions would become a to-do: "
+                            + "; ".join(empty) + ". Replay where the shared run folder is linked (a worktree: "
+                            "`runs` linked to the main folder's), or name the cache folder with --jev-cache")
+    caches = answer_caches(cache)
+    ocr_cache = {"path": str(ocr.CACHE_DIR),
+                 "files": sum(1 for _ in Path(ocr.CACHE_DIR).glob("*.json")) if Path(ocr.CACHE_DIR).is_dir() else 0}
     copy = before_after.fresh_copy(baseline, work_dir)
     default = store.STORE_PATH
     store.STORE_PATH = copy
     datasets.clear_cache()  # a dataset cached from another copy at the same path would hide a difference
     try:
-        with offline(copy.parent), jev.use_adapter(jev.JevAdapter(cache_dir=cache)):
+        with offline(copy.parent), jev.use_adapter(jev.JevAdapter(cache_dir=caches["jev"])), \
+                jev.use_adapter(DecisionsAdapter(cache_dir=caches["openai_decisions"])):
             # two rounds: the newest unit of every stratum first; the rest of the sample then goes only to the strata
             # whose first unit had every earlier answer (an older unit of a stratum was asked in the same or an older
             # wording, so where the newest lacks an answer, the older ones lack it too)
@@ -600,7 +644,9 @@ def running_snapshot(baseline: Path, work_dir: Path, out: Path, *, size: int = S
                         "taken_at": datetime.now().astimezone().isoformat(timespec="seconds"), "size": size,
                         "units": len(units), "items": sum(len(u.item_ids) for u in units),
                         "strata": len({u.stratum for u in units}), "answered_strata": len(answered),
-                        "jev_cache": _cache_facts(cache), "gate": gate,
+                        "jev_cache": _cache_facts(caches["jev"]),
+                        "decisions_cache": _cache_facts(caches["openai_decisions"]), "ocr_cache": ocr_cache,
+                        "gate": gate,
                         "missing_answers": missing, "same_as_original": same, "live": found[:50]}
                 f.write(json.dumps({"meta": meta}, ensure_ascii=False) + "\n")
                 reader = before_after._Reader(client)
