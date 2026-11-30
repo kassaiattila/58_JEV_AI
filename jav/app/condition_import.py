@@ -153,6 +153,11 @@ def read(path: str | Path, *, kind: Kind, title: str, valid_from: date | None = 
     if day is None:
         problems.append("the day it is in force is not printed after 'hatályos' on its first page: give it")
         day = date.min
+    if pages.unread:  # 284 (W4): a scanned page nobody read has no clause to give
+        numbers, cause = ", ".join(map(str, sorted(pages.unread))), f" ({pages.unread_reason})" if pages.unread_reason else ""
+        problems.append(f"page {numbers} is a scan that could not be read{cause}: its clauses are missing"
+                        if len(pages.unread) == 1 else
+                        f"pages {numbers} are scans that could not be read{cause}: their clauses are missing")
     sections = sections_of(pages.pages)
     if not sections:
         problems.append("no numbered clause heading was found")
