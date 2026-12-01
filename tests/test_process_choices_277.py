@@ -275,6 +275,31 @@ def test_a_resource_an_option_sets_is_the_cases_choice_not_the_processs_own_valu
     assert "own_frame" not in caplog.text
 
 
+def test_an_overruled_own_value_is_logged_once_for_each_process_and_resource(tmp_path, monkeypatch, caplog) -> None:
+    """284: two processes and two resources a choice sets, each overruled own value with its own single line."""
+    import json
+
+    from jav.app import process_settings
+    from jav.core import store
+
+    data = copy.deepcopy(cfg.load("process:insurance_offer"))
+    data["choices"] = [{"id": "frame", "title": "Frame", "default": "file", "options": [
+        {"id": "file", "title": "As the file"},
+        {"id": "other", "title": "Another", "resources": {"letter_frame": "chosen_frame", "send_mode": "chosen_mode"}}]}]
+    first, second = _pack(data), _pack({**data, "id": "insurance_offer_copy"})
+    own = [{"key": "letter_frame", "value": json.dumps("own_frame"), "setting_id": "s", "version": 1},
+           {"key": "send_mode", "value": json.dumps("own_mode"), "setting_id": "t", "version": 1}]
+    monkeypatch.setattr(process_settings, "_active_rows", lambda c, pack_id, kind: own if kind == process_settings.RESOURCE else [])
+    monkeypatch.setattr(process_settings, "_overruled_logged", set())
+    with store.use_store(tmp_path / "own.sqlite"):
+        for _ in range(3):
+            for pack in (first, second):
+                process_settings.effective_resources(pack)
+    lines = sorted(r.getMessage() for r in caplog.records if "does not apply" in r.getMessage())
+    assert lines == [f"process {pack}: the active own value of resource {key} does not apply, as a choice sets it"
+                     for pack in ("insurance_offer", "insurance_offer_copy") for key in ("letter_frame", "send_mode")]
+
+
 def test_an_own_value_from_before_a_choice_set_the_resource_cannot_be_made_active(tmp_path) -> None:
     """A draft saved before the resource became a choice (a choice refuses a new one) stays a draft."""
     import json

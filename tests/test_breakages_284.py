@@ -169,6 +169,19 @@ def test_git_failing_is_named(tmp_path) -> None:
         breakages.uncommitted(["code.py"], tmp_path)  # no repository here
 
 
+def test_git_that_cannot_start_is_named_and_the_check_still_counts_lines(repo, monkeypatch, capsys) -> None:
+    def no_git(*args, **kwargs):
+        raise FileNotFoundError("git")
+
+    monkeypatch.setattr(breakages.subprocess, "run", no_git)
+    with pytest.raises(breakages.BreakageError, match="could not start \\(FileNotFoundError\\)"):
+        breakages.uncommitted(["code.py"], repo)
+    _kit(repo, [_entry()])
+    assert breakages.main(["check", "kit.json"], root=repo) == 0
+    note, last = capsys.readouterr().out.strip().splitlines()
+    assert "could not start" in note and last == "1 breakage(s), every line in place"
+
+
 @pytest.mark.parametrize("content,message", [
     ("{not json", "not a readable kit"),
     (json.dumps({"breakages": []}), "non-empty 'breakages' list"),
@@ -209,7 +222,8 @@ def test_one_id_in_two_kits_is_refused(repo) -> None:
 def test_the_command_line_checks_runs_and_answers_with_its_exit_codes(repo, capsys, monkeypatch) -> None:
     kit = _kit(repo, [_entry()])
     assert breakages.main(["check", "kit.json"], root=repo) == 0
-    assert capsys.readouterr().out.strip() == "1 breakage(s), every line in place"
+    note, last = capsys.readouterr().out.strip().splitlines()  # the folder is no repository: said, lines counted
+    assert note.startswith("note: git status failed") and last == "1 breakage(s), every line in place"
     assert breakages.main(["check", str(_kit(repo, [_entry(old="n > 9", new="n > 8")], "stale.json"))], root=repo) == 2
     assert "stale:" in capsys.readouterr().out
     monkeypatch.setattr(breakages, "uncommitted", lambda files, root: [])  # the folder is no repository

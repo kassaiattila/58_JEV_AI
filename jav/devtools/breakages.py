@@ -126,8 +126,11 @@ def stale(breakages: Sequence[Breakage], root: Path = PROJECT_ROOT, *, dirty: Co
 
 def uncommitted(files: Sequence[str], root: Path = PROJECT_ROOT) -> list[str]:
     """The named files with uncommitted changes (git's porcelain status), which a run must not touch."""
-    result = subprocess.run(["git", "status", "--porcelain", "--", *files], cwd=root, capture_output=True, text=True,
-                            check=False)
+    try:
+        result = subprocess.run(["git", "status", "--porcelain", "--", *files], cwd=root, capture_output=True,
+                                text=True, check=False)
+    except OSError as exc:  # no git to run
+        raise BreakageError(f"git status could not start ({type(exc).__name__})") from exc
     if result.returncode != 0:
         raise BreakageError(f"git status failed: {result.stderr.strip()[:200]}")
     return [line[3:] for line in result.stdout.splitlines() if line.strip()]
@@ -190,7 +193,8 @@ def main(argv: Sequence[str] | None = None, *, root: Path = PROJECT_ROOT, runner
         if args.command == "check":
             try:  # a breakage an interrupted run left shows as an uncommitted change
                 dirty = uncommitted(sorted({b.file for b in breakages}), root)
-            except BreakageError:  # no repository: lines are only counted
+            except BreakageError as exc:  # no repository or no git: said, then lines are only counted
+                print(f"note: {exc}; a breakage left in place is not told from a stale line")
                 dirty = []
             if problems := stale(breakages, root, dirty=dirty):
                 print("stale:\n  " + "\n  ".join(problems))
