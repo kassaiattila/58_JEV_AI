@@ -1,9 +1,10 @@
 """284 (W4): a text PDF's scanned pages still unread are named where the document is used, not only in the log.
 
-The every-page reading (`page_text.read_pages`) gives a rule proposal and a condition import a text document's pages.
-When a scanned page stays unread (no local engine, a recognition that failed, a page over the pixel limit; every page
-of a whole scan whose recognition failed), the page has no text; before 284 a rule proposal run ended "done" with that
-page empty and the import saw no problem, the cause only in the log. Now the reading names the pages still unread and
+The every-page reading (`page_text.read_pages`) gives a rule proposal and a condition import a document's pages. When
+a page stays unread (a text document's scanned page: no local engine, a recognition that failed, a page over the pixel
+limit; of a document without a text layer, a page that gave no text after its recognition, and every page without text
+of its own when the recognition failed), the page has no text, or only a stamp's; before 284 a rule proposal run ended
+"done" with that page empty and the import saw no problem, the cause only in the log. Now the reading names the pages still unread and
 why the recognition did not run, a run keeps and shows them (a run that recorded nothing shows None), and the import
 names them as a problem. Synthetic documents; no AI call.
 """
@@ -84,6 +85,24 @@ def test_stamped_scans_nothing_recognised_are_unread_though_their_stamp_gave_tex
     pages = page_text.read_pages(stamped)
     assert all(text.strip() for text in pages.pages.values())
     assert pages.unread == frozenset({1, 2}) and pages.unread_reason == "NoOcrEngine"
+
+
+def test_short_pages_nothing_recognised_are_unread_with_the_cause(tmp_path, monkeypatch, flow_store):  # noqa: F811
+    """A document without a text layer, its pages a few words each and no picture (text drawn as lines, a broken font
+    map): with the recognition failed, its few words come from the layer the whole document's test turned down."""
+    monkeypatch.setattr(ocr, "native_exe", lambda: None)
+    ocr.engine.cache_clear()
+    pages = page_text.read_pages(write_mixed_pdf(tmp_path / "short.pdf", [("text", ["Terms"]), ("text", ["1. Subject"])]))
+    assert pages.pages == {1: "Terms", 2: "1. Subject"} and pages.source is None
+    assert pages.unread == frozenset({1, 2}) and pages.unread_reason == "NoOcrEngine"
+
+
+def test_a_marked_page_of_a_document_nothing_recognised_is_not_unread(tmp_path, monkeypatch, flow_store):  # noqa: F811
+    monkeypatch.setattr(ocr, "native_exe", lambda: None)
+    ocr.engine.cache_clear()
+    stamped = write_mixed_pdf(tmp_path / "stamped.pdf", [("stamped", ["Internal", *SCANNED]), ("stamped", ["Signed", *SCANNED])])
+    pages = page_text.read_pages(stamped, skip_markers=["Internal"])
+    assert pages.skipped == {1: "Internal"} and pages.unread == frozenset({2}) and pages.unread_reason == "NoOcrEngine"
 
 
 def test_the_command_line_names_a_runs_unread_pages(capsys) -> None:
