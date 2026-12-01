@@ -148,8 +148,8 @@
   {
    "id": "coverage-latest-run-wins",
    "file": "jav/devtools/test_worktree.py",
-   "old": "            parts.setdefault(which[1], {})[which[0]] = ok\n",
-   "new": "            parts.setdefault(which[1], {}).setdefault(which[0], ok)\n",
+   "old": "            parts.setdefault(n, {})[k] = ok\n",
+   "new": "            parts.setdefault(n, {}).setdefault(k, ok)\n",
    "tests": [
     "tests/test_test_parts_286.py"
    ],
@@ -188,7 +188,7 @@
   {
    "id": "state-follows-content",
    "file": "jav/devtools/test_worktree.py",
-   "old": "b\"\\0\" + hashlib.sha256((root / rel).read_bytes()).digest()",
+   "old": "b\"\\0\" + file_sha256(root / rel).encode()",
    "new": "b\"\\0\"",
    "tests": [
     "tests/test_test_parts_286.py"
@@ -228,8 +228,8 @@
   {
    "id": "process-list-failure-said",
    "file": "jav/devtools/test_worktree.py",
-   "old": "    if r.returncode != 0:\n        return None\n    if os.name",
-   "new": "    if r.returncode < 0:\n        return None\n    if os.name",
+   "old": "    if r.returncode != 0:\n        return None\n    return count_processes",
+   "new": "    if r.returncode < 0:\n        return None\n    return count_processes",
    "tests": [
     "tests/test_test_parts_286.py"
    ],
@@ -348,8 +348,8 @@
   {
    "id": "vitest-runs-in-ui",
    "file": "jav/devtools/breakages.py",
-   "old": "cwd=ui, capture_output=True",
-   "new": "cwd=root, capture_output=True",
+   "old": "cwd=ui, timeout=TESTS_TIMEOUT_S)",
+   "new": "cwd=root, timeout=TESTS_TIMEOUT_S)",
    "tests": [
     "tests/test_breakages_ui_286.py"
    ],
@@ -484,6 +484,216 @@
     "tests/test_breakages_ui_286.py"
    ],
    "why": "the check puts a left breakage back first"
+  },
+  {
+   "id": "cli-passes-the-ui-part",
+   "file": "jav/cli/maintenance_cli.py",
+   "old": "part=args.part, ui_part=args.ui_part",
+   "new": "part=args.part, ui_part=None",
+   "tests": [
+    "tests/test_test_parts_286.py"
+   ],
+   "why": "the command passes the UI part on"
+  },
+  {
+   "id": "cli-note-knows-a-ui-part",
+   "file": "jav/cli/maintenance_cli.py",
+   "old": "in_parts=bool(args.part or args.ui_part)",
+   "new": "in_parts=bool(args.part)",
+   "tests": [
+    "tests/test_test_parts_286.py"
+   ],
+   "why": "a UI part is a part for the memory note"
+  },
+  {
+   "id": "ui-result-fails-the-run",
+   "file": "jav/devtools/test_worktree.py",
+   "old": "for result in (tests_result, ui_result) if result is not None)",
+   "new": "for result in (tests_result,) if result is not None)",
+   "tests": [
+    "tests/test_test_parts_286.py"
+   ],
+   "why": "a failing UI result fails the run"
+  },
+  {
+   "id": "state-follows-the-commit",
+   "file": "jav/devtools/test_worktree.py",
+   "old": "    h = hashlib.sha256(_git(\"rev-parse\", \"HEAD\", cwd=root).strip().encode())\n",
+   "new": "    h = hashlib.sha256()\n",
+   "tests": [
+    "tests/test_test_parts_286.py"
+   ],
+   "why": "another commit is another code state"
+  },
+  {
+   "id": "state-follows-deleted-files",
+   "file": "jav/devtools/test_worktree.py",
+   "old": "        h.update(b\"\\0D\" + rel.encode())\n",
+   "new": "        pass\n",
+   "tests": [
+    "tests/test_test_parts_286.py"
+   ],
+   "why": "a deleted file is part of the code state"
+  },
+  {
+   "id": "red-whole-run-withdraws-splits",
+   "file": "jav/devtools/test_worktree.py",
+   "old": "            if not ok:  # a red whole run withdraws every split before it\n                parts = {}\n",
+   "new": "            if not ok:  # a red whole run withdraws every split before it\n                pass\n",
+   "tests": [
+    "tests/test_test_parts_286.py"
+   ],
+   "why": "a red whole run withdraws the splits before it"
+  },
+  {
+   "id": "red-part-withdraws-whole-run",
+   "file": "jav/devtools/test_worktree.py",
+   "old": "                if whole:\n                    whole = False\n",
+   "new": "                pass\n",
+   "tests": [
+    "tests/test_test_parts_286.py"
+   ],
+   "why": "a red part withdraws an earlier green whole run"
+  },
+  {
+   "id": "red-part-withdraws-other-splits",
+   "file": "jav/devtools/test_worktree.py",
+   "old": "                parts = {m: done for m, done in parts.items() if m == n}\n",
+   "new": "                pass\n",
+   "tests": [
+    "tests/test_test_parts_286.py"
+   ],
+   "why": "a red part withdraws the other splits before it"
+  },
+  {
+   "id": "translation-failure-fails",
+   "file": "jav/devtools/preflight.py",
+   "old": "        if i18n.returncode != 0:\n",
+   "new": "        if i18n.returncode > 1:\n",
+   "tests": [
+    "tests/test_test_parts_286.py"
+   ],
+   "why": "a failed translation check fails the UI checks"
+  },
+  {
+   "id": "prune-keeps-the-tested-state",
+   "file": "jav/devtools/test_worktree.py",
+   "old": "if state is None or _state_of(p) != state]",
+   "new": "if True]",
+   "tests": [
+    "tests/test_test_parts_286.py"
+   ],
+   "why": "the runs of the tested state are never pruned"
+  },
+  {
+   "id": "worktree-prunes-itself",
+   "file": "jav/devtools/test_worktree.py",
+   "old": "files=files, prune=False,",
+   "new": "files=files, prune=True,",
+   "tests": [
+    "tests/test_test_parts_286.py"
+   ],
+   "why": "the test worktree's pytest run leaves pruning to it"
+  },
+  {
+   "id": "run-pytest-honours-prune",
+   "file": "jav/devtools/preflight.py",
+   "old": "    if prune:\n        _prune_logs(folder.parent)\n",
+   "new": "    _prune_logs(folder.parent)\n",
+   "tests": [
+    "tests/test_test_parts_286.py"
+   ],
+   "why": "a run without pruning prunes nothing"
+  },
+  {
+   "id": "work-changed-while-copied",
+   "file": "jav/devtools/test_worktree.py",
+   "old": "    if state_digest() != state:  # a file saved",
+   "new": "    if False:  # a file saved",
+   "tests": [
+    "tests/test_test_parts_286.py"
+   ],
+   "why": "work changed while it was copied counts for no state"
+  },
+  {
+   "id": "unknown-processes-said",
+   "file": "jav/devtools/test_worktree.py",
+   "old": "    else:  # said, as unknown memory is: a missing count must not read as none running\n        said.append(\"running processes: unknown\")\n",
+   "new": "",
+   "tests": [
+    "tests/test_test_parts_286.py"
+   ],
+   "why": "an unknown process count is said"
+  },
+  {
+   "id": "process-list-by-system",
+   "file": "jav/devtools/test_worktree.py",
+   "old": "    if windows:\n        return [row[0] for row in csv.reader",
+   "new": "    if not windows:\n        return [row[0] for row in csv.reader",
+   "tests": [
+    "tests/test_test_parts_286.py"
+   ],
+   "why": "each system's process list is read its way"
+  },
+  {
+   "id": "process-list-timeout-unknown",
+   "file": "jav/devtools/test_worktree.py",
+   "old": "    except (OSError, subprocess.SubprocessError):  # no such program, or it did not answer in time\n",
+   "new": "    except OSError:  # no such program, or it did not answer in time\n",
+   "tests": [
+    "tests/test_test_parts_286.py"
+   ],
+   "why": "a process list past its time is unknown"
+  },
+  {
+   "id": "pytest-runner-time-limit",
+   "file": "jav/devtools/breakages.py",
+   "old": "cwd=root, timeout=TESTS_TIMEOUT_S)",
+   "new": "cwd=root, timeout=10**9)",
+   "tests": [
+    "tests/test_breakages_ui_286.py"
+   ],
+   "why": "a breakage's Python tests run within a time limit"
+  },
+  {
+   "id": "vitest-runner-time-limit",
+   "file": "jav/devtools/breakages.py",
+   "old": "cwd=ui, timeout=TESTS_TIMEOUT_S)",
+   "new": "cwd=ui, timeout=10**9)",
+   "tests": [
+    "tests/test_breakages_ui_286.py"
+   ],
+   "why": "a breakage's UI tests run within a time limit"
+  },
+  {
+   "id": "note-written-before-the-break",
+   "file": "jav/devtools/breakages.py",
+   "old": "        _note(root, b, original, broken)  # 286: before the file is touched, so a stopped run can be undone\n        try:\n            _write(path, broken)\n",
+   "new": "        try:\n            _write(path, broken)\n            _note(root, b, original, broken)\n",
+   "tests": [
+    "tests/test_breakages_ui_286.py"
+   ],
+   "why": "the note exists before the file is broken"
+  },
+  {
+   "id": "restore-never-remakes-a-deleted-file",
+   "file": "jav/devtools/breakages.py",
+   "old": "    if now is not None and _text_digest(now) == broken_sha256:\n",
+   "new": "    if now is None or _text_digest(now) == broken_sha256:\n",
+   "tests": [
+    "tests/test_breakages_ui_286.py"
+   ],
+   "why": "a file deleted after the stop is not made again"
+  },
+  {
+   "id": "check-goes-on-beside-a-run",
+   "file": "jav/devtools/breakages.py",
+   "old": "            except lock.AlreadyRunning:\n                print(\"note: another breakage run is going in this folder; the breakage it applies shows as left\")\n",
+   "new": "            except lock.AlreadyRunning:\n                raise\n",
+   "tests": [
+    "tests/test_breakages_ui_286.py"
+   ],
+   "why": "the check goes on beside a running breakage run"
   }
  ]
 }

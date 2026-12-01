@@ -31,10 +31,11 @@ import subprocess
 import time
 from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from jav.core import doc_scope
 from jav.core.config import LEGACY_ROOT_ENV, OLD_PROJECT_ROOT, PROJECT_ROOT
+from jav.core.digest import file_sha256
 from jav.devtools import preflight
 
 WORKTREE = PROJECT_ROOT.parent / f"{PROJECT_ROOT.name}_worktrees" / "test-run"
@@ -143,13 +144,13 @@ def part_files(root: Path, part: tuple[int, int]) -> list[str]:
 def state_digest(root: Path = PROJECT_ROOT) -> str:
     """286: the code state a run tests: the checked-out commit and the content of every changed, new or deleted file.
     Parts run one after another count together only when they tested the same state."""
-    digest = hashlib.sha256(_git("rev-parse", "HEAD", cwd=root).strip().encode())
+    h = hashlib.sha256(_git("rev-parse", "HEAD", cwd=root).strip().encode())
     present, deleted = changed_paths(root)
     for rel in present:
-        digest.update(b"\0F" + rel.encode() + b"\0" + hashlib.sha256((root / rel).read_bytes()).digest())
+        h.update(b"\0F" + rel.encode() + b"\0" + file_sha256(root / rel).encode())
     for rel in deleted:
-        digest.update(b"\0D" + rel.encode())
-    return digest.hexdigest()[:16]
+        h.update(b"\0D" + rel.encode())
+    return h.hexdigest()[:16]
 
 
 def count_processes(names: Iterable[str]) -> dict[str, int]:
@@ -167,21 +168,23 @@ def count_processes(names: Iterable[str]) -> dict[str, int]:
 def running_processes() -> dict[str, int] | None:
     """286: the machine's running Python and Node processes (a stopped run can leave its test processes behind, each
     holding memory); None when the process list cannot be read."""
-    if os.name == "nt":
-        cmd = ["tasklist", "/FO", "CSV", "/NH"]
-    else:
-        cmd = ["ps", "-A", "-o", "comm="]
+    windows = os.name == "nt"
+    cmd = ["tasklist", "/FO", "CSV", "/NH"] if windows else ["ps", "-A", "-o", "comm="]
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30, check=False)
-    except (OSError, subprocess.SubprocessError):
+    except (OSError, subprocess.SubprocessError):  # no such program, or it did not answer in time
         return None
     if r.returncode != 0:
         return None
-    if os.name == "nt":
-        names = [row[0] for row in csv.reader(r.stdout.splitlines()) if row]
-    else:
-        names = [Path(ln.strip()).name for ln in r.stdout.splitlines() if ln.strip()]
-    return count_processes(names)
+    return count_processes(parse_process_list(r.stdout, windows=windows))
+
+
+def parse_process_list(text: str, *, windows: bool) -> list[str]:
+    """286: the process names in a process list: `tasklist /FO CSV /NH`'s first column on Windows, otherwise the
+    programs `ps -A -o comm=` names (a path's last part)."""
+    if windows:
+        return [row[0] for row in csv.reader(text.splitlines()) if row]
+    return [PurePosixPath(line.strip()).name for line in text.splitlines() if line.strip()]
 
 
 def memory_note(*, in_parts: bool) -> str:
@@ -193,6 +196,8 @@ def memory_note(*, in_parts: bool) -> str:
     running = running_processes()
     if running is not None:
         said.append("running: " + ", ".join(f"{name} {n}" for name, n in running.items()))
+    else:  # said, as unknown memory is: a missing count must not read as none running
+        said.append("running processes: unknown")
     if free is not None and free < WHOLE_RUN_GB and not in_parts:
         said.append(f"a whole run takes about {WHOLE_RUN_GB:.0f} GB and may be stopped for memory: run it in parts, "
                     "one after another (--part K/N for the Python tests, --ui-part K/N for the UI's)")
@@ -201,8 +206,10 @@ def memory_note(*, in_parts: bool) -> str:
 
 def coverage(state: str, runs: Path | None = None) -> str:
     """286: what the runs kept under `runs` say about one code state: for the Python and the UI tests, whether the whole
-    suite or every part of one split is green (a part's latest run in that state counts), and when both are, that the
-    whole suite of the state is green, so the parts may stand for one whole run."""
+    suite or every part of one split is green, and when both are, that the whole suite of the state is green, so the
+    parts may stand for one whole run. The newest evidence wins: a part's later run replaces its earlier one, a red
+    whole run withdraws every split recorded before it, and a red part withdraws an earlier green whole run and the
+    other splits recorded before it (their parts may hold its tests), keeping only the other parts of its own split."""
     records = []
     for path in sorted((runs or RUNS).glob(f"*/{RECORD}")):
         try:
@@ -224,12 +231,19 @@ def _coverage_of(kind: str, records: list[dict[str, object]]) -> tuple[str, bool
         return "not run", False
     whole: bool | None = None
     parts: dict[int, dict[int, bool]] = {}
-    for record in records:  # oldest first: a later run of the same part or of the whole suite replaces an earlier one
+    for record in records:  # oldest first, so the newest evidence is applied last
         which, ok = record[kind], record.get(f"{kind}_ok") is True
         if which == "all":
             whole = ok
+            if not ok:  # a red whole run withdraws every split before it
+                parts = {}
         elif isinstance(which, list) and len(which) == 2 and all(isinstance(x, int) for x in which):
-            parts.setdefault(which[1], {})[which[0]] = ok
+            k, n = which
+            if not ok:  # a red part withdraws an earlier green whole run and the other splits
+                if whole:
+                    whole = False
+                parts = {m: done for m, done in parts.items() if m == n}
+            parts.setdefault(n, {})[k] = ok
     if whole:
         return "whole suite green", True
     for n, done in sorted(parts.items()):
@@ -240,6 +254,26 @@ def _coverage_of(kind: str, records: list[dict[str, object]]) -> tuple[str, bool
         return "whole suite not green", False
     green = sorted(k for k, ok in parts.get(latest[1], {}).items() if ok)
     return (f"parts {', '.join(map(str, green))} of {latest[1]} green" if green else f"no part of {latest[1]} green"), False
+
+
+def _state_of(folder: Path) -> str | None:
+    try:
+        record = json.loads((folder / RECORD).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None  # no record (an older run, a stopped one): it belongs to no state
+    return record.get("state") if isinstance(record, dict) else None
+
+
+def prune_runs(state: str | None, runs: Path | None = None) -> list[str]:
+    """286: the test worktree's own pruning of its run folders: every run of the code state `state` stays (the parts of
+    one split must never push each other out, however many there are), and of the others the newest
+    `preflight.KEEP_LOGS`. Returns the folders removed."""
+    others = [p for p in preflight.log_folders(runs or RUNS) if state is None or _state_of(p) != state]
+    removed = []
+    for old in others[:-preflight.KEEP_LOGS]:
+        shutil.rmtree(old)
+        removed.append(old.name)
+    return removed
 
 
 def run(*, ui: bool = True, worktree: Path = WORKTREE, part: tuple[int, int] | None = None,
@@ -262,8 +296,10 @@ def run(*, ui: bool = True, worktree: Path = WORKTREE, part: tuple[int, int] | N
 
 def _run(*, ui: bool, worktree: Path, part: tuple[int, int] | None,
          ui_part: tuple[int, int] | None) -> tuple[bool, list[str], Path]:
-    state = state_digest()
+    state: str | None = state_digest()
     path, head, changed = prepare(worktree)
+    if state_digest() != state:  # a file saved while the work was copied: the copy may hold either version
+        state = None
     folder = RUNS / f"{time.strftime('%Y%m%d_%H%M%S')}_{os.getpid()}"
     folder.mkdir(parents=True, exist_ok=True)
     env = {**os.environ, LEGACY_ROOT_ENV: str(OLD_PROJECT_ROOT)}
@@ -271,7 +307,7 @@ def _run(*, ui: bool, worktree: Path, part: tuple[int, int] | None,
     with_ui = ui and (ui_part is not None or part is None)
     files = part_files(path, part) if part is not None else None
     with ThreadPoolExecutor(max_workers=2) as pool:  # 189: side by side, each waited for in its own thread
-        tests = pool.submit(preflight.run_pytest, folder, root=path, env=env, files=files,
+        tests = pool.submit(preflight.run_pytest, folder, root=path, env=env, files=files, prune=False,
                             max_workers=PART_TEST_WORKERS if part is not None else None) if python else None
         checks = pool.submit(preflight.run_ui_checks, folder, ui_dir=path / "ui", shard=ui_part) if with_ui else None
         tests_result = tests.result() if tests is not None else None
@@ -296,12 +332,16 @@ def _run(*, ui: bool, worktree: Path, part: tuple[int, int] | None,
               "python_ok": tests_result[0] if tests_result is not None else None,
               "ui": None if ui_result is None else (list(ui_part) if ui_part is not None else "all"),
               "ui_ok": ui_result[0] if ui_result is not None else None}
-    (folder / RECORD).write_text(json.dumps(record) + "\n", encoding="utf-8")
-    lines.append(coverage(state))
+    if state is not None:
+        (folder / RECORD).write_text(json.dumps(record) + "\n", encoding="utf-8")
+        lines.append(coverage(state))
+    else:
+        lines.append("the work changed while it was copied: this run counts for no code state")
     (folder / "summary.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    prune_runs(state)
     return ok, lines, folder
 
 
 __all__ = ["LINKED", "MAX_PARTS", "PART_TEST_WORKERS", "RECORD", "RUNS", "WHOLE_RUN_GB", "WORKTREE", "WorktreeError",
-           "changed_paths", "count_processes", "coverage", "memory_note", "parse_part", "part_files", "prepare", "run",
-           "running_processes", "state_digest"]
+           "changed_paths", "count_processes", "coverage", "memory_note", "parse_part", "parse_process_list",
+           "part_files", "prepare", "prune_runs", "run", "running_processes", "state_digest"]

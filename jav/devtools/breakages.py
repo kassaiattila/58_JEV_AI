@@ -51,6 +51,7 @@ NOT_RUN = 2  # the code a UI run gets when its tests could not run (pytest's for
 UI_PREFIX = "ui/"  # 286: a test under it is the UI's, run with vitest
 NOTE = Path("runs") / "breakages" / "in-progress.json"  # 286: the original of the file a breakage is applied to
 RUN_LOCK = Path("runs") / "breakages" / "run.lock"
+TESTS_TIMEOUT_S = 15 * 60  # 286: one breakage's tests; a kit's sets take seconds, a looping breakage forever
 
 
 class BreakageError(ValueError):
@@ -167,24 +168,21 @@ def _one_line(text: str, code: int, limit: int = 200) -> str:
 
 
 def pytest_runner(root: Path = PROJECT_ROOT) -> Runner:
+    """pytest on the tests; 286: within `TESTS_TIMEOUT_S` (a breakage that makes the code loop would hold the run, the
+    breakage in its file and the run's lock for good), a run past it stopped with every process it started and counted
+    as an error of the breakage."""
     def run(tests: Sequence[str]) -> tuple[int, str]:
-        done = subprocess.run([sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", *tests], cwd=root,
-                              capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
-        return done.returncode, done.stdout + done.stderr
+        from jav.devtools import preflight  # loaded only when tests run: the check needs none of it
+
+        done = preflight.run_bounded([sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", *tests],
+                                     cwd=root, timeout=TESTS_TIMEOUT_S)
+        return done.returncode, (done.stdout or "") + (done.stderr or "")
     return run
 
 
 def is_ui_test(test: str) -> bool:
     """286: a test path under `ui/` (the UI's tests, run with vitest)."""
     return test.replace("\\", "/").startswith(UI_PREFIX)
-
-
-def _local_vitest(ui: Path) -> Path | None:
-    """The UI's own vitest (`.cmd` on Windows), never through npx (it could fetch an unrelated package)."""
-    for candidate in (ui / "node_modules" / ".bin" / "vitest.cmd", ui / "node_modules" / ".bin" / "vitest"):
-        if candidate.is_file():
-            return candidate
-    return None
 
 
 def vitest_code(report: Path, returncode: int) -> int:
@@ -206,20 +204,23 @@ def vitest_code(report: Path, returncode: int) -> int:
 
 
 def vitest_runner(root: Path = PROJECT_ROOT) -> Runner:
-    """286: runs UI tests (`ui/...` paths) with the UI's own vitest in `ui/`, in two processes as the full check does,
-    and answers with pytest's codes (`vitest_code`) and vitest's output."""
+    """286: runs UI tests (`ui/...` paths) with the UI's own vitest in `ui/` (never through npx), in two processes as
+    the full check does, within `TESTS_TIMEOUT_S`, and answers with pytest's codes (`vitest_code`) and vitest's output."""
     ui = root / "ui"
 
     def run(tests: Sequence[str]) -> tuple[int, str]:
-        vitest = _local_vitest(ui)
+        from jav.devtools import preflight  # loaded only when tests run
+
+        vitest = preflight.local_bin(ui, "vitest")
         if vitest is None:
             return NOT_RUN, "the UI's vitest is not installed in ui/node_modules (npm ci)"
         with tempfile.TemporaryDirectory() as folder:
             report = Path(folder) / "vitest.json"
-            done = subprocess.run([str(vitest), "run", "--maxWorkers=2", "--reporter=default", "--reporter=json",
-                                   f"--outputFile.json={report}", *(t.replace("\\", "/")[len(UI_PREFIX):] for t in tests)],
-                                  cwd=ui, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
-            return vitest_code(report, done.returncode), done.stdout + done.stderr
+            done = preflight.run_bounded([str(vitest), "run", "--maxWorkers=2", "--reporter=default", "--reporter=json",
+                                          f"--outputFile.json={report}",
+                                          *(t.replace("\\", "/")[len(UI_PREFIX):] for t in tests)],
+                                         cwd=ui, timeout=TESTS_TIMEOUT_S)
+            return vitest_code(report, done.returncode), (done.stdout or "") + (done.stderr or "")
     return run
 
 

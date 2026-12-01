@@ -84,6 +84,16 @@ def test_a_python_part_runs_its_files_in_fewer_processes(tmp_path, monkeypatch) 
     assert "-n" not in seen[-1]  # one process gains nothing over xdist's overhead
 
 
+def test_a_run_that_prunes_nothing_leaves_the_log_folders_to_its_caller(tmp_path, monkeypatch) -> None:
+    _bounded_stand_in(monkeypatch)
+    pruned: list[Path] = []
+    monkeypatch.setattr(preflight, "_prune_logs", pruned.append)
+    preflight.run_pytest(tmp_path, prune=False)
+    assert pruned == []
+    preflight.run_pytest(tmp_path)
+    assert pruned == [tmp_path.parent]
+
+
 def test_an_empty_part_is_refused_before_pytest_runs(tmp_path, monkeypatch) -> None:
     seen = _bounded_stand_in(monkeypatch)
     with pytest.raises(ValueError, match="empty part"):
@@ -118,6 +128,23 @@ def test_a_ui_part_runs_its_share_and_the_static_checks_only_with_part_1(tmp_pat
     ok, summary = preflight.run_ui_checks(tmp_path, ui_dir=ui)  # the whole UI suite, as before
     assert ok and ran()[-1] == "vitest" and not any(arg.startswith("--shard") for arg in seen[-1])
     assert summary == "type check, ESLint and translations OK; Tests 12 passed (12)"
+
+
+def test_a_failed_translation_check_fails_part_1_before_its_tests(tmp_path, monkeypatch) -> None:
+    ui = _ui_tools(tmp_path)
+    seen: list[list[str]] = []
+
+    def bounded(cmd, **_kw):
+        seen.append(cmd)
+        if Path(cmd[0]).stem == "node":
+            return subprocess.CompletedProcess(cmd, 1, "", "check-i18n: 2 label(s) without a translation\n")
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(preflight, "_bounded", bounded)
+    monkeypatch.setattr(preflight.shutil, "which", lambda _name: "node")
+    ok, summary = preflight.run_ui_checks(tmp_path, ui_dir=ui, shard=(1, 3))
+    assert not ok and summary == "translations: check-i18n: 2 label(s) without a translation"
+    assert [Path(c[0]).stem for c in seen] == ["tsc", "eslint", "node"]  # the tests do not run after it
 
 
 def test_a_failed_type_check_fails_part_1_before_its_tests(tmp_path, monkeypatch) -> None:
@@ -158,6 +185,7 @@ def test_a_python_part_runs_only_its_files_and_keeps_a_record(stand_ins) -> None
     assert ok and stand_ins["ui"] == []
     [kw] = stand_ins["pytest"]
     assert kw["files"] == ["tests/test_2_of_8.py"] and kw["max_workers"] == test_worktree.PART_TEST_WORKERS
+    assert kw["prune"] is False  # the test worktree prunes its run folders itself, keeping this state's
     assert lines[1:3] == ["pytest part 2/8 (1 file(s)): 3 passed",
                           "UI: not run (a Python part; the UI's parts go with --ui-part)"]
     assert lines[3] == "this code state (0123456789abcdef): Python parts 2 of 8 green; UI not run"
@@ -200,6 +228,21 @@ def test_a_ui_part_that_ran_nothing_is_not_green(stand_ins, monkeypatch) -> None
     ok, lines, folder = test_worktree.run(ui_part=(1, 3))
     assert not ok and lines[2] == "UI: not run (the UI's packages are not installed)"
     assert _record_of(folder)["ui"] is None
+
+
+@pytest.mark.parametrize("kw", [{"ui_part": (2, 3)}, {}])
+def test_a_failed_ui_result_fails_the_run_and_its_record(stand_ins, monkeypatch, kw) -> None:
+    monkeypatch.setattr(preflight, "run_ui_checks", lambda _folder, **_kw: (False, "1 failed"))
+    ok, lines, folder = test_worktree.run(**kw)
+    assert not ok and _record_of(folder)["ui_ok"] is False and "UI: 1 failed" in lines
+
+
+def test_work_changed_while_it_was_copied_counts_for_no_state(stand_ins, monkeypatch) -> None:
+    states = iter(["0123456789abcdef", "fedcba9876543210"])
+    monkeypatch.setattr(test_worktree, "state_digest", lambda: next(states))
+    ok, lines, folder = test_worktree.run(part=(1, 8))
+    assert ok and not (folder / "record.json").exists()
+    assert lines[-1] == "the work changed while it was copied: this run counts for no code state"
 
 
 def test_a_failed_part_fails_the_run_and_its_record(stand_ins, monkeypatch) -> None:
@@ -257,6 +300,51 @@ def test_a_green_whole_run_covers_its_suite_until_a_later_one_fails(tmp_path) ->
         "this code state (s1): Python whole suite not green; UI whole suite green")
 
 
+def test_a_red_whole_run_withdraws_the_splits_before_it(tmp_path) -> None:
+    runs = tmp_path / "runs"
+    for k in (1, 2):
+        _record(runs, f"d_{k}", python=[k, 2], python_ok=True)
+    _record(runs, "d_3", python="all", python_ok=False)
+    assert test_worktree.coverage("s1", runs) == "this code state (s1): Python whole suite not green; UI not run"
+    for k in (1, 2):  # newer green parts count again
+        _record(runs, f"d_{k + 3}", python=[k, 2], python_ok=True)
+    assert "Python every part of 2 green" in test_worktree.coverage("s1", runs)
+
+
+def test_a_red_part_withdraws_an_earlier_green_whole_run_and_other_splits(tmp_path) -> None:
+    runs = tmp_path / "runs"
+    _record(runs, "e_1", python="all", python_ok=True, ui="all", ui_ok=True)
+    for k in (1, 2, 3):
+        _record(runs, f"e_{k + 1}", python=[k, 3], python_ok=True)
+    _record(runs, "e_5", python=[1, 2], python_ok=True)
+    _record(runs, "e_6", python=[2, 2], python_ok=False)
+    assert test_worktree.coverage("s1", runs) == (
+        "this code state (s1): Python parts 1 of 2 green; UI whole suite green")
+    _record(runs, "e_7", python=[2, 2], python_ok=True)  # the red part run again, green
+    assert test_worktree.coverage("s1", runs).endswith("Python every part of 2 green; UI whole suite green; "
+                                                       "the whole suite is green")
+
+
+def _run_folder(runs: Path, name: str, state: str | None) -> None:
+    (runs / name).mkdir(parents=True)
+    if state is not None:
+        (runs / name / "record.json").write_text(json.dumps({"state": state}), encoding="utf-8")
+
+
+def test_the_runs_of_the_tested_state_are_never_pruned(tmp_path, monkeypatch) -> None:
+    runs = tmp_path / "runs"
+    monkeypatch.setattr(preflight, "KEEP_LOGS", 3)
+    for i in range(5):
+        _run_folder(runs, f"20261201_10{i:02d}00_1", "s1")  # the oldest: a split of this state
+    for i in range(6):
+        _run_folder(runs, f"20261201_11{i:02d}00_1", "other" if i % 2 else None)
+    removed = test_worktree.prune_runs("s1", runs)
+    assert removed == ["20261201_110000_1", "20261201_110100_1", "20261201_110200_1"]
+    assert sorted(p.name for p in runs.iterdir()) == [f"20261201_10{i:02d}00_1" for i in range(5)] + [
+        "20261201_110300_1", "20261201_110400_1", "20261201_110500_1"]
+    assert test_worktree.prune_runs(None, runs) == [f"20261201_10{i:02d}00_1" for i in range(5)]  # no state: newest 3
+
+
 def _git(root: Path, *args: str) -> None:
     subprocess.run(["git", *args], cwd=root, check=True, capture_output=True, text=True)
 
@@ -279,12 +367,38 @@ def test_the_state_follows_the_content_of_the_work_not_only_its_file_list(tmp_pa
     (root / "a.txt").write_bytes(b"a2\n")
     assert test_worktree.state_digest(root) == changed
     (root / "b.txt").write_bytes(b"new\n")
-    assert test_worktree.state_digest(root) != changed
+    with_new = test_worktree.state_digest(root)
+    assert with_new != changed
+    (root / "b.txt").unlink()
+    (root / "a.txt").unlink()  # a deleted file is part of the state too
+    deleted = test_worktree.state_digest(root)
+    assert deleted not in {clean, changed, other, with_new}
+    (root / "a.txt").write_bytes(b"a1\n")
+    assert test_worktree.state_digest(root) == clean
+    (root / "c.txt").write_bytes(b"c\n")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "second")
+    assert test_worktree.state_digest(root) != clean  # another commit with a clean tree is another state
 
 
 def test_the_processes_are_counted_by_name() -> None:
     names = ["python.exe", "pythonw.exe", "python3.12", "node.exe", "Code.exe", "explorer.exe", "PYTHON.EXE"]
     assert test_worktree.count_processes(names) == {"python": 4, "node": 1}
+
+
+def test_both_process_lists_are_read_on_any_machine() -> None:
+    windows = '"python.exe","10","Console","1","9 K"\n"node.exe","11","Console","1","9 K"\n'
+    assert test_worktree.parse_process_list(windows, windows=True) == ["python.exe", "node.exe"]
+    posix = "/usr/bin/python3\nnode\n\n/bin/bash\n"
+    assert test_worktree.parse_process_list(posix, windows=False) == ["python3", "node", "bash"]
+
+
+def test_a_process_list_that_does_not_answer_in_time_is_unknown(monkeypatch) -> None:
+    def slow(cmd, **kw):
+        raise subprocess.TimeoutExpired(cmd, kw.get("timeout", 30))
+
+    monkeypatch.setattr(test_worktree.subprocess, "run", slow)
+    assert test_worktree.running_processes() is None
 
 
 def test_the_process_list_is_read_from_the_system(monkeypatch) -> None:
@@ -323,7 +437,7 @@ def test_the_note_advises_parts_only_when_a_whole_run_would_not_fit(monkeypatch)
     assert "in parts" in test_worktree.memory_note(in_parts=False)
     monkeypatch.setattr(preflight, "available_memory_gb", lambda: None)
     monkeypatch.setattr(test_worktree, "running_processes", lambda: None)
-    assert test_worktree.memory_note(in_parts=False) == "memory: the free amount is unknown"
+    assert test_worktree.memory_note(in_parts=False) == "memory: the free amount is unknown; running processes: unknown"
 
 
 def test_the_command_says_the_memory_first_and_passes_the_parts(monkeypatch, capsys) -> None:
@@ -341,6 +455,9 @@ def test_the_command_says_the_memory_first_and_passes_the_parts(monkeypatch, cap
     assert main(["test-worktree"]) == 0
     assert capsys.readouterr().out.splitlines()[0] == "memory note, in parts: False"
     assert seen == {"ui": True, "part": None, "ui_part": None}
+    assert main(["test-worktree", "--ui-part", "1/3"]) == 0
+    assert capsys.readouterr().out.splitlines()[0] == "memory note, in parts: True"
+    assert seen == {"ui": True, "part": None, "ui_part": (1, 3)}
 
 
 def test_the_command_refuses_a_ui_part_without_the_ui_and_a_part_that_is_none(monkeypatch, capsys) -> None:

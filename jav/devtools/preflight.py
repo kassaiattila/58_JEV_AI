@@ -108,6 +108,13 @@ def _bounded(cmd: list[str], *, timeout: int, cwd: Path, env: dict[str, str] | N
                                                (err or "") + f"\nstopped after {timeout // 60} minutes without finishing")
 
 
+def run_bounded(cmd: list[str], *, timeout: int, cwd: Path,
+                env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+    """286: a command with a time limit, for the other development tools (the breakage tool's test runs): past it the
+    command and every process it started are stopped, and the result has the code `TIMED_OUT`."""
+    return _bounded(cmd, timeout=timeout, cwd=cwd, env=env)
+
+
 def _stop_tree(proc: subprocess.Popen[str]) -> None:
     """272 (K5): the process and every process it started (Windows: `taskkill /T`; elsewhere its session's group)."""
     if os.name == "nt":
@@ -132,13 +139,15 @@ def log_folder() -> Path:
 
 
 def run_pytest(folder: Path | None = None, *, root: Path = PROJECT_ROOT, env: dict[str, str] | None = None,
-               files: Sequence[str] | None = None, max_workers: int | None = None) -> tuple[bool, str]:
+               files: Sequence[str] | None = None, max_workers: int | None = None,
+               prune: bool = True) -> tuple[bool, str]:
     """`pytest tests/ -q` in a subprocess; returns the summary line, and on a failure the failed tests' names too (086:
     an intermittent failure could not be identified from the summary line alone). 092 (audit T1): the raw output and a
     JUnit file are kept under `runs/preflight/<timestamp>/` (the latest `KEEP_LOGS`); a failure names the folder. 231: `root`
     and `env` run it in another working tree (`jav/devtools/test_worktree.py`). 286: `files` runs those test files
     instead of the whole folder (one part of the suite; an empty list is refused, since pytest would then run
-    everything), and `max_workers` caps the processes (a part runs in fewer, to need less memory)."""
+    everything), and `max_workers` caps the processes (a part runs in fewer, to need less memory); without `prune` the
+    older log folders are left to the caller (the test worktree keeps every run of the code state it tests)."""
     if files is not None and not files:
         raise ValueError("no test files to run: an empty part would run the whole suite")
     folder = folder or log_folder()
@@ -154,7 +163,8 @@ def run_pytest(folder: Path | None = None, *, root: Path = PROJECT_ROOT, env: di
         cwd=root, env=env, timeout=PYTEST_TIMEOUT_S,
     )
     (folder / "pytest.txt").write_text((r.stdout or "") + (f"\n--- stderr ---\n{r.stderr}" if r.stderr else ""), encoding="utf-8")
-    _prune_logs(folder.parent)
+    if prune:
+        _prune_logs(folder.parent)
     lines = [ln for ln in (r.stdout or "").splitlines() if ln.strip()]
     summary = _stopped(r, "pytest", PYTEST_TIMEOUT_S) or (lines[-1] if lines else (r.stderr or "").strip()[-200:])
     failed = [ln.split(" - ")[0] for ln in lines if ln.startswith(("FAILED ", "ERROR "))]
@@ -165,9 +175,14 @@ def run_pytest(folder: Path | None = None, *, root: Path = PROJECT_ROOT, env: di
     return r.returncode == 0, summary
 
 
+def log_folders(root: Path) -> list[Path]:
+    """The timestamped log folders under `root`, oldest first (286: the test worktree prunes its own with them)."""
+    return sorted(p for p in root.iterdir() if p.is_dir() and _LOG_DIR.match(p.name))
+
+
 def _prune_logs(root: Path) -> None:
     """Keeps the latest `KEEP_LOGS` timestamped log folders; anything else in the folder is left alone."""
-    logs = sorted(p for p in root.iterdir() if p.is_dir() and _LOG_DIR.match(p.name))
+    logs = log_folders(root)
     for old in logs[:-KEEP_LOGS]:
         shutil.rmtree(old)
 

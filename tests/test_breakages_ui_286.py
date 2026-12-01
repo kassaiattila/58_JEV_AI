@@ -18,8 +18,8 @@ from pathlib import Path
 import pytest
 
 from jav.core import lock
-from jav.devtools import breakages
-from jav.devtools.breakages import NOTE, NOT_RUN, RUN_LOCK, BreakageError
+from jav.devtools import breakages, preflight
+from jav.devtools.breakages import NOTE, NOT_RUN, RUN_LOCK, TESTS_TIMEOUT_S, BreakageError
 
 CODE = "def limit(n):\r\n    return n > 3\r\n"
 BROKEN = CODE.replace("n > 3", "n >= 3")
@@ -108,17 +108,33 @@ def test_ui_tests_run_with_the_uis_own_vitest_in_the_ui_folder(repo, monkeypatch
     vitest.write_text("", encoding="utf-8")
     seen = []
 
-    def fake(cmd, **kw):
-        seen.append((cmd, kw["cwd"]))
+    def fake(cmd, *, timeout, cwd, env=None):
+        seen.append((cmd, cwd, timeout))
         report = next(a.split("=", 1)[1] for a in cmd if a.startswith("--outputFile.json="))
         Path(report).write_text(json.dumps(_results(("a", 1, 1))), encoding="utf-8")
         return subprocess.CompletedProcess(cmd, 1, "FAIL src/a.test.tsx\n", "")
 
-    monkeypatch.setattr(breakages.subprocess, "run", fake)
+    monkeypatch.setattr(preflight, "_bounded", fake)
     assert run(["ui/src/a.test.tsx", "ui\\src\\b.test.ts"]) == (breakages.FAILED, "FAIL src/a.test.tsx\n")
-    [(cmd, cwd)] = seen
-    assert cmd[0] == str(vitest) and cmd[1] == "run" and cwd == repo / "ui"
+    [(cmd, cwd, timeout)] = seen
+    assert cmd[0] == str(vitest) and cmd[1] == "run" and cwd == repo / "ui" and timeout == TESTS_TIMEOUT_S
     assert cmd[-2:] == ["src/a.test.tsx", "src/b.test.ts"] and "--maxWorkers=2" in cmd
+
+
+def test_tests_past_their_time_limit_are_an_error_of_the_breakage(repo, monkeypatch) -> None:
+    """A breakage that makes the code loop would hold the run, its breakage and the lock for good."""
+    limits = []
+
+    def bounded(cmd, *, timeout, cwd, env=None):
+        limits.append(timeout)
+        if ">= 3" in _code(repo):
+            return subprocess.CompletedProcess(cmd, preflight.TIMED_OUT, "", "stopped after 15 minutes without finishing")
+        return subprocess.CompletedProcess(cmd, 0, "1 passed", "")
+
+    monkeypatch.setattr(preflight, "_bounded", bounded)
+    [outcome] = breakages.run(breakages.load([_kit(repo, [_entry()])], repo), root=repo, check_git=False)
+    assert outcome.status == "error" and "stopped after 15 minutes" in outcome.detail
+    assert limits == [TESTS_TIMEOUT_S, TESTS_TIMEOUT_S] and _code(repo) == CODE
 
 
 def test_each_breakages_tests_go_to_their_own_runner(repo, monkeypatch) -> None:
@@ -162,6 +178,20 @@ def test_a_note_with_the_original_is_kept_while_a_breakage_is_applied(repo) -> N
     assert note["broken_sha256"] == breakages._text_digest(BROKEN)
 
 
+def test_the_note_is_written_before_the_file_is_broken(repo, monkeypatch) -> None:
+    real = breakages._write
+
+    def write(path, text):
+        if text == BROKEN:
+            assert json.loads((repo / NOTE).read_text(encoding="utf-8"))["original"] == CODE
+        real(path, text)
+
+    monkeypatch.setattr(breakages, "_write", write)
+    [outcome] = breakages.run(breakages.load([_kit(repo, [_entry()])], repo), root=repo, runner=_catching(repo),
+                              check_git=False)
+    assert outcome.caught
+
+
 def test_a_failed_write_back_keeps_the_note(repo, monkeypatch) -> None:
     real = breakages._write
     writes = []
@@ -200,6 +230,14 @@ def test_a_file_changed_after_the_stop_is_not_put_back(repo) -> None:
     with pytest.raises(BreakageError, match="changed after a stopped run"):
         breakages.restore_left(repo)
     assert _code(repo) == later and (repo / NOTE).exists()  # nothing lost either way
+
+
+def test_a_file_deleted_after_the_stop_is_not_made_again(repo) -> None:
+    _left_by_a_stopped_run(repo)
+    (repo / "code.py").unlink()
+    with pytest.raises(BreakageError, match="changed after a stopped run"):
+        breakages.restore_left(repo)
+    assert not (repo / "code.py").exists() and (repo / NOTE).exists()
 
 
 def test_a_file_already_back_only_loses_its_note(repo) -> None:
@@ -260,10 +298,23 @@ def test_the_check_puts_a_left_breakage_back_before_it_counts_lines(repo, capsys
         "1 breakage(s), every line in place"]
 
 
+def test_the_check_goes_on_beside_a_running_breakage_run(repo, capsys, monkeypatch) -> None:
+    monkeypatch.setattr(breakages, "uncommitted", lambda files, root: [])
+    _kit(repo, [_entry()])
+    held = lock.hold(repo / RUN_LOCK)
+    try:
+        assert breakages.main(["check", "kit.json"], root=repo) == 0
+    finally:
+        lock.release(held)
+    assert capsys.readouterr().out.splitlines() == [
+        "note: another breakage run is going in this folder; the breakage it applies shows as left",
+        "1 breakage(s), every line in place"]
+
+
 @pytest.mark.slow
 def test_a_real_vitest_run_passes_a_green_file_and_names_a_missing_one() -> None:
     root = Path(__file__).resolve().parent.parent
-    if breakages._local_vitest(root / "ui") is None:
+    if preflight.local_bin(root / "ui", "vitest") is None:
         pytest.skip("the UI's packages are not installed")
     run = breakages.vitest_runner(root)
     code, output = run(["ui/src/lastWriterRequests285.test.ts"])
