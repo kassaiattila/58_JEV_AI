@@ -11,6 +11,8 @@ AI call.
 from __future__ import annotations
 
 import os
+import subprocess
+import time
 import zipfile
 from pathlib import Path
 
@@ -125,6 +127,72 @@ def test_a_scheduled_backup_with_a_given_config_takes_no_folder_from_the_environ
     monkeypatch.setenv(backup.EXTRA_DOCS_ENV, str(_folder(db / "plugin", {"plan.md": "invented"})))
     m = backup.scheduled(config={"keep": 2, "with_docs": True}, kind="manual")
     assert m["ok"] and not any(f["file"].startswith("extra-docs-") for f in m["files"])
+
+
+def test_the_daily_backup_takes_the_folders_from_the_local_settings(db, monkeypatch) -> None:
+    """The daily backup and a person's "back up now" (no config given) carry the folders the local settings name."""
+    from jav.core import doc_scope
+
+    monkeypatch.setattr(doc_scope, "internal_doc_files", lambda root: [])
+    monkeypatch.delenv(backup.COPY_TO_ENV, raising=False)  # never the machine's second location
+    monkeypatch.setattr(backup.cfg, "load", lambda name: {"backup": {"keep": 2, "with_docs": True}})
+    monkeypatch.setenv(backup.EXTRA_DOCS_ENV, str(_folder(db / "plugin", {"plan.md": "invented"})))
+    for kind in ("scheduled", "manual"):
+        m = backup.scheduled(kind=kind)
+        assert m["ok"] and _entry(m, 1)["integrity"] == "ok" and _entry(m, 1)["entries"] == 1
+
+
+def test_a_file_dated_outside_zips_range_is_kept_not_refused(db) -> None:
+    plugin = _folder(db / "plugin", {"old.md": "invented", "new.md": "invented"})
+    old = time.mktime((1975, 6, 1, 12, 0, 0, 0, 0, -1))
+    os.utime(plugin / "old.md", (old, old))
+    m = backup.backup(out_root=db / "local", keep=2, with_docs=True, docs_root=db / "project", extra_docs=[plugin])
+    assert m["ok"] and _entry(m, 1)["integrity"] == "ok" and _entry(m, 1)["entries"] == 2
+    with zipfile.ZipFile(Path(m["dir"]) / "extra-docs-1.zip") as z:
+        assert z.getinfo("old.md").date_time[0] == 1980  # the nearest date ZIP can hold
+
+
+def _link_folder(link: Path, target: Path) -> None:
+    """A symbolic link to a folder, or, where this account may not make one, a junction (Windows)."""
+    try:
+        os.symlink(target, link, target_is_directory=True)
+    except OSError:
+        if os.name != "nt":
+            raise
+        subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(target)], check=True, capture_output=True)
+
+
+def test_a_linked_sub_folder_is_named_not_followed(db) -> None:
+    elsewhere = _folder(db / "elsewhere", {"far.md": "invented"})
+    plugin = _folder(db / "plugin", {"plan.md": "invented"})
+    _link_folder(plugin / "linked", elsewhere)
+    try:
+        m = backup.backup(out_root=db / "local", keep=2, with_docs=True, docs_root=db / "project", extra_docs=[plugin])
+    finally:
+        os.rmdir(plugin / "linked")  # removes the link (or junction) itself, never what it points to
+    entry = _entry(m, 1)
+    assert not m["ok"] and m["store_ok"] and entry["integrity"].startswith("LinkedFolderError: a linked sub-folder")
+    assert str(plugin / "linked") in entry["integrity"] and (elsewhere / "far.md").is_file()
+
+
+def test_a_partial_archive_that_cannot_be_removed_still_fails_only_its_part(db, monkeypatch) -> None:
+    plugin = _folder(db / "plugin", {"plan.md": "invented"})
+    real = Path.unlink
+
+    def denied(self, filename, arcname=None, *args, **kwargs):
+        raise PermissionError(13, "denied", str(filename))
+
+    def in_use(self, missing_ok=False):
+        if self.name.startswith("extra-docs-"):
+            raise PermissionError(13, "in use", str(self))
+        return real(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(zipfile.ZipFile, "write", denied)
+    monkeypatch.setattr(Path, "unlink", in_use)
+    m = backup.backup(out_root=db / "local", keep=2, copy_to=db / "nas", with_docs=True, docs_root=db / "project",
+                      extra_docs=[plugin])
+    assert not m["ok"] and m["store_ok"] and _entry(m, 1)["integrity"].startswith("PermissionError")
+    assert (Path(m["copy"]["dir"]) / "s.sqlite").is_file()
 
 
 def test_the_tests_never_see_the_machines_further_folders() -> None:

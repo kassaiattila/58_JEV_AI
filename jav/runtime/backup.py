@@ -263,7 +263,8 @@ def _archive_docs(docs_root: Path, target: Path) -> dict[str, Any] | None:
 def _zip(members: Sequence[tuple[Path, str]], target: Path, source: str) -> dict[str, Any]:
     """The files into one compressed archive under the given names, and the archive's manifest entry (285: one writer
     for the internal documents, the local settings and the further folders)."""
-    with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_DEFLATED) as z:
+    # a file dated before 1980 or after 2107 is stored at the nearest date ZIP can hold, not refused
+    with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_DEFLATED, strict_timestamps=False) as z:
         for path, name in members:
             z.write(path, name)
     return {"file": target.name, "source": source, "bytes": target.stat().st_size, "entries": len(members),
@@ -287,7 +288,7 @@ def _archive_folder(folder: Path, target: Path, *, held: Sequence[Path] = ()) ->
         found = _walk(folder)
         return _zip([(p, p.relative_to(folder).as_posix()) for p in found], target,
                     f"{folder} (further internal documents)")
-    except OSError as exc:  # an unreadable file or sub-folder, a full disk: this part fails, the backup goes on
+    except (OSError, ValueError) as exc:  # an unreadable file or sub-folder, a full disk: this part fails, the backup goes on
         log.warning("backup: the further document folder %s could not be archived: %s: %s", folder,
                     type(exc).__name__, exc)
         try:
@@ -302,13 +303,28 @@ def _within(path: Path, folder: Path) -> bool:
     return path.resolve().is_relative_to(folder.resolve())
 
 
+class LinkedFolderError(OSError):
+    """285: a further folder holds a linked sub-folder (a symbolic link or a junction), which is not followed."""
+
+
 def _walk(folder: Path) -> list[Path]:
     """285: every file under the folder; a sub-folder that cannot be listed raises (`Path.rglob` would leave its
-    files out silently)."""
+    files out silently), and so does a linked one (a symbolic link or a junction, which could lead anywhere, even
+    back up the tree): it is not followed, and the part says so."""
     errors: list[OSError] = []
-    found = [Path(base) / name for base, _dirs, names in os.walk(folder, onerror=errors.append) for name in names]
+    linked: list[Path] = []
+    found: list[Path] = []
+    for base, dirs, names in os.walk(folder, onerror=errors.append):
+        for name in list(dirs):
+            sub = Path(base) / name
+            if sub.is_symlink() or sub.is_junction():
+                linked.append(sub)
+                dirs.remove(name)
+        found.extend(Path(base) / name for name in names)
     if errors:
         raise errors[0]
+    if linked:
+        raise LinkedFolderError(f"a linked sub-folder is not followed: {', '.join(str(p) for p in sorted(linked))}")
     return sorted(found)
 
 

@@ -178,7 +178,7 @@
   {
    "id": "extra-docs-oserror-is-its-part",
    "file": "jav/runtime/backup.py",
-   "old": "    except OSError as exc:  # an unreadable file or sub-folder, a full disk: this part fails, the backup goes on",
+   "old": "    except (OSError, ValueError) as exc:  # an unreadable file or sub-folder, a full disk: this part fails, the backup goes on",
    "new": "    except ZeroDivisionError as exc:",
    "tests": [
     "tests/test_backup_extra_docs_285.py"
@@ -244,6 +244,47 @@
     "tests/test_breakages_284.py"
    ],
    "why": "an accented file name comes back as it is spelt"
+  },
+  {
+   "id": "extra-docs-daily-from-env",
+   "file": "jav/runtime/backup.py",
+   "old": "                  extra_docs=[] if config is not None else None)",
+   "new": "                  extra_docs=[])",
+   "tests": [
+    "tests/test_backup_extra_docs_285.py",
+    "tests/test_backup_retention_160.py"
+   ],
+   "why": "the daily backup and back-up-now take the folders from the local settings"
+  },
+  {
+   "id": "extra-docs-timestamps-clamped",
+   "file": "jav/runtime/backup.py",
+   "old": "compression=zipfile.ZIP_DEFLATED, strict_timestamps=False)",
+   "new": "compression=zipfile.ZIP_DEFLATED)",
+   "tests": [
+    "tests/test_backup_extra_docs_285.py"
+   ],
+   "why": "a file dated before 1980 is kept at the nearest date, not refused"
+  },
+  {
+   "id": "extra-docs-linked-named",
+   "file": "jav/runtime/backup.py",
+   "old": "    if linked:\n        raise LinkedFolderError(",
+   "new": "    if False:\n        raise LinkedFolderError(",
+   "tests": [
+    "tests/test_backup_extra_docs_285.py"
+   ],
+   "why": "a linked sub-folder is named, never left out silently"
+  },
+  {
+   "id": "extra-docs-cleanup-guarded",
+   "file": "jav/runtime/backup.py",
+   "old": "        try:\n            target.unlink(missing_ok=True)\n        except OSError as cleanup:\n            log.warning(\"backup: the partial archive %s stays: %s\", target, cleanup)\n",
+   "new": "        target.unlink(missing_ok=True)\n",
+   "tests": [
+    "tests/test_backup_extra_docs_285.py"
+   ],
+   "why": "a partial archive that cannot be removed still fails only its part"
   }
  ]
 }
