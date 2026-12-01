@@ -5495,5 +5495,18 @@
   "This image cannot be read ({{why}})": "Ez a kép nem olvasható ({{why}})",
   "Recognised page": "Felismert oldal",
   "The text of this page was read from its image by text recognition, not from the PDF's text layer. Compare the values with the image.": "Ennek az oldalnak a szövegét szövegfelismerés olvasta ki a képéből, nem a PDF szövegrétegéből. Az értékeket vesd össze a képpel.",
-  "This text was read from the page image by text recognition, not from the PDF's text layer.": "Ezt a szöveget szövegfelismerés olvasta ki az oldal képéből, nem a PDF szövegrétegéből."
+  "This text was read from the page image by text recognition, not from the PDF's text layer.": "Ezt a szöveget szövegfelismerés olvasta ki az oldal képéből, nem a PDF szövegrétegéből.",
+  "Further folders": "További mappák",
+  "The backup is done ({{when}}), but it left out {{n}} further folder(s); below is how to fix it.": "A mentés elkészült ({{when}}), de {{n}} további mappát kihagyott; lent látod, hogyan javítható.",
+  "The last backup ({{when}}) left out {{n}} further folder(s); the setting is right now, so the next backup will take them.": "A legutóbbi mentés ({{when}}) {{n}} további mappát kihagyott; a beállítás már jó, a következő mentés elviszi.",
+  "The last backup is fine ({{when}}), but the next one will leave out {{n}} further folder(s); below is how to fix it.": "A legutóbbi mentés rendben ({{when}}), de a következő {{n}} további mappát ki fog hagyni; lent látod, hogyan javítható.",
+  "it holds a linked sub-folder, which the backup does not follow": "hivatkozott almappát tartalmaz, ezt a mentés nem követi",
+  "it holds the backups themselves, so each backup would swallow the earlier ones": "magukat a mentéseket tartalmazza, így minden mentés elnyelné a korábbiakat",
+  "none set": "nincs beállítva",
+  "part of it cannot be read (a permission, or a file in use)": "egy része nem olvasható (jogosultság vagy használatban lévő fájl)",
+  "the folder does not exist; check the path for a typo": "a mappa nem létezik; nézd meg, nincs-e elírás az útvonalban",
+  "this is a file, not a folder": "ez egy fájl, nem mappa",
+  "{{n}} further folder(s) were left out.": "{{n}} további mappa kimaradt.",
+  "To fix it, correct the {{key}} line in the local settings file (.env): each folder must exist and be readable whole, the folders separated by a semicolon (;). Check it at once, without a restart, with {{cmd}}. Until then the backup leaves the folder out and keeps its newest good copy.": "Javítás: a helyi beállítások fájljában (.env) írd át a {{key}} sort: minden mappa létezzen és egészében olvasható legyen, a mappákat pontosvessző (;) választja el. Újraindítás nélkül, azonnal ellenőrizheted: {{cmd}}. Addig a mentés kihagyja a mappát, és megtartja a legutóbbi jó másolatát.",
+  "its newest good copy is kept in the backup {{dir}}.": "a legutóbbi jó másolata megmarad a(z) {{dir}} mentésben."
 }
