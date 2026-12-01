@@ -98,6 +98,9 @@ CREATE TABLE IF NOT EXISTS rule_proposals (
 );
 CREATE INDEX IF NOT EXISTS rule_proposals_run ON rule_proposals(run_id, n);
 """)
+# 284 (W4): the scanned pages the run could not read, and why (JSON: {"pages": [...], "reason": ...}; NULL before 284)
+store.register_migration("rule_proposal_runs_unread",
+                         lambda conn: store.add_columns(conn, "rule_proposal_runs", {"unread": "TEXT"}))
 
 
 class ProposalError(ValueError):
@@ -237,10 +240,11 @@ def process(run_id: str) -> dict[str, Any]:
                            json.dumps(said_fields(p.problem), ensure_ascii=False) if p.problem else None, findings, numbers,
                            json.dumps(asdict(p.support), ensure_ascii=False) if p.support else None))
             c.execute("UPDATE rule_proposal_runs SET state='done', scope=?, usage=?, pages=?, page_count=?, skipped=?,"
-                      " text_source=?, ocr_pages=?, finished_at=? WHERE run_id=?",
+                      " text_source=?, ocr_pages=?, unread=?, finished_at=? WHERE run_id=?",
                       (scope, json.dumps(calls.budget_usage(scope), default=str), json.dumps(pages.pages, ensure_ascii=False),
                        pages.page_count, json.dumps(pages.skipped, ensure_ascii=False), pages.source,
-                       json.dumps(sorted(pages.ocr_pages)), _now(), run_id))
+                       json.dumps(sorted(pages.ocr_pages)),
+                       json.dumps({"pages": sorted(pages.unread), "reason": pages.unread_reason}), _now(), run_id))
     except Exception as exc:  # noqa: BLE001 - the run shows why it failed; the worker goes on
         abandon(run_id, f"{type(exc).__name__}: {exc}")
     return run(run_id)
@@ -365,7 +369,10 @@ def _run_view(c: Any, row: Any, *, proposals: bool, counts: dict[str, dict[str, 
                                "page_count", "text_source", "error", "requested_by", "requested_at", "finished_at")}
     out |= {"file": Path(row["path"]).name, "verify": bool(row["verify"]), "stand_in": row["proposer"] != GPT,
             "limits": _loads(row["limits"]) or {}, "usage": _loads(row["usage"]),
-            "skipped": {int(k): v for k, v in (_loads(row["skipped"]) or {}).items()}, "ocr_pages": _loads(row["ocr_pages"]) or []}
+            "skipped": {int(k): v for k, v in (_loads(row["skipped"]) or {}).items()}, "ocr_pages": _loads(row["ocr_pages"]) or [],
+            # 284 (W4): the scanned pages the run could not read, and why; None while it is not done, when it failed
+            # and for a run before 284 (not recorded, which is no "none unread")
+            "unread": _loads(row["unread"])}
     if counts is None:
         found = c.execute("SELECT state, COUNT(*) n FROM rule_proposals WHERE run_id=? GROUP BY state", (row["run_id"],))
         out["counts"] = {r["state"]: r["n"] for r in found.fetchall()}

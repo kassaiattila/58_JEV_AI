@@ -1,4 +1,4 @@
-"""284 (W3, F-nativ-pixelkeret-282): the native reader bounds a PDF page's raster by its pixel limit on its own.
+"""284 (W3): the native reader bounds a PDF page's raster by its pixel limit on its own.
 
 Before, the limit (20 megapixels) held for all of a reading's rasters together, so at 300 DPI only about two A4 pages
 were recognised in one reading: a third named scanned page stayed unread, and a whole scan of three A4 pages failed.

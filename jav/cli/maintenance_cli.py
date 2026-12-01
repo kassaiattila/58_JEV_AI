@@ -670,9 +670,17 @@ def cmd_rule_propose(args: argparse.Namespace) -> int:
     return 0 if done["state"] == "done" else 1
 
 
+def _unread_note(unread: dict | None) -> str:
+    """284 (W4): the scanned pages a run could not read, and why, beside the pages it left out."""
+    if not unread or not unread.get("pages"):
+        return ""
+    return f"; pages not read: {', '.join(map(str, unread['pages']))}" + (f" ({unread['reason']})" if unread.get("reason") else "")
+
+
 def _print_run(run: dict) -> None:
     print(f"run {run['run_id']} ({run['state']}): {run['document_ref']} from {run['file']}, {run['proposer']}"
-          + (f"; pages left out: {run['skipped']}" if run.get("skipped") else "") + (f"; error: {run['error']}" if run["error"] else ""))
+          + (f"; pages left out: {run['skipped']}" if run.get("skipped") else "") + _unread_note(run.get("unread"))
+          + (f"; error: {run['error']}" if run["error"] else ""))
     for p in run.get("proposals", []):
         mark = p["support"]["mark"] if p["support"] else "-"
         print(f"  #{p['id']} [{p['state']}, {p['readiness']}, JEV {mark}] {p['title']} ({p['kind']}, page {p['page']},"

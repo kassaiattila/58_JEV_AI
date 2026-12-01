@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from io import BytesIO
 from pathlib import PurePosixPath
+import re
 import stat
 import zipfile
 
@@ -14,6 +15,12 @@ DEFAULT_LIMITS = ReadLimits(
     output_bytes=2_000_000, wall_seconds=20, memory_bytes=768_000_000,
     source_tree_depth=8,
 )
+
+
+# the parts that hold a Word document's text: the body, the headers and footers, the notes (text boxes are inside them)
+WORD_STORIES = r"document|header\d*|footer\d*|footnotes|endnotes"
+# 284 (W5): the relationship parts where a hyperlink a person may click stands: the stories' and the comments'
+WORD_STORY_RELS = re.compile(rf"word/_rels/(?:{WORD_STORIES}|comments)\.xml\.rels")
 
 
 class ReadFailure(ValueError):
@@ -38,6 +45,10 @@ def inspect_package(data: bytes, limits: ReadLimits) -> dict[str, bytes]:
 
     No package member is extracted to a filesystem path. Spreadsheet hyperlinks
     and external workbook references remain inert; other external parts fail closed.
+    284 (W5): a Word document's hyperlinks (its body's, a header's, a footer's, a
+    note's or a comment's: a web link a person may click) remain inert too, never
+    followed; any other external part of a Word document, its attached template
+    among them, still fails closed.
     """
     parts = {}
     expanded = 0
@@ -82,6 +93,8 @@ def inspect_package(data: bytes, limits: ReadLimits) -> dict[str, bytes]:
         inert = "xl/workbook.xml" in parts and (
             (name.startswith("xl/worksheets/_rels/") and kind == relationship + "hyperlink")
             or (name.startswith("xl/externallinks/_rels/") and kind == relationship + "externalLinkPath"))
+        inert = inert or ("word/document.xml" in parts and WORD_STORY_RELS.fullmatch(name) is not None
+                          and kind == relationship + "hyperlink")
         if not inert:
             raise ReadFailure("excluded", "excluded", "External Office relationship is not followed")
     return parts

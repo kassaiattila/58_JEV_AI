@@ -43,6 +43,8 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, NamedTuple
 
+from pydantic import ValidationError
+
 from jav.documents import pdf as pdfmod
 from jav.core import cfg, jsonfile, trace
 from jav.documents import azure_di, tessdata
@@ -731,6 +733,9 @@ def ocr_pdf(
     cache_file = CACHE_DIR / f"{key}.json"
     # 265 (code review AI-04): a broken cache file reads as missing (recognised again), never failing every later item
     cached = jsonfile.read_tolerant(cache_file) if use_cache else None
+    if cached is not None and not _usable_entry(cached):  # 284 (W4): changed outside, still valid JSON
+        log.warning("an unusable cache entry is recognised again: %s", cache_file.name)
+        cached = None
     if isinstance(cached, dict):
         if not cached.get("words") and eng != "azure_di":
             cached = _backfill_words(path, cached, cache_file, psm=psm, eng=eng)
@@ -1008,6 +1013,53 @@ def read_scanned_pages(pdf: PdfText, path: str | Path, *, use_cache: bool = True
                    page_recognition=recognition)
 
 
+def _number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _usable_words(pages: Any) -> bool:
+    """284 (W4): a cache entry's recognised pages, each a list of words with their text and a finite number for each
+    side of the box (and for the confidence, when the word has one). An entry changed outside, still valid JSON, failed
+    every later reading on a missing key; such an entry is recognised again instead."""
+    for page in pages:
+        if not isinstance(page, list):
+            return False
+        for word in page:
+            if not (isinstance(word, dict) and isinstance(word.get("text"), str)
+                    and all(_number(word.get(side)) for side in ("x0", "x1", "top", "bottom"))
+                    and ("conf" not in word or _number(word["conf"]))):
+                return False
+    return True
+
+
+def _usable_signals(signals: Any) -> bool:
+    """284 (W4): the quality signals a weak recognition's to-dos are decided by (`mean_conf`, `low_conf_ratio`); an
+    entry without them would have gone on without those to-dos."""
+    return isinstance(signals, dict) and all(_number(signals.get(k)) for k in ("mean_conf", "low_conf_ratio"))
+
+
+def _usable_entry(cached: Any) -> bool:
+    """284 (W4): a whole document's cache entry `_to_pdftext` can read: its lines, its signals, its engine, its page
+    count (a whole number), its page sizes (pairs of numbers above 0) and its words when it keeps them (an entry from before
+    045 keeps neither and gets them back filled in)."""
+    if not isinstance(cached, dict):
+        return False
+    words, sizes, count = cached.get("words") or [], cached.get("page_sizes") or [], cached.get("page_count")
+    if not (isinstance(cached.get("layout"), list) and _usable_signals(cached.get("signals"))
+            and isinstance(cached.get("engine"), str) and isinstance(cached.get("engine_version"), str)
+            and isinstance(count, int) and not isinstance(count, bool) and count >= 0
+            and isinstance(sizes, list) and all(isinstance(s, list) and len(s) == 2
+                                                and all(_number(side) and side > 0 for side in s) for s in sizes)
+            and isinstance(words, list) and _usable_words(words)):
+        return False
+    try:
+        for line in cached["layout"]:
+            LineLayout.model_validate(line)
+    except ValidationError:
+        return False
+    return True
+
+
 def _cached_pages(cached: Any, taken: list[int], cache_file: Path, *, engine: str) -> RecognisedPages | None:
     """282: a page list's cache entry as a result, or None when there is none or it is not the whole result of exactly
     these pages by this `engine` (265, AI-04: a broken entry reads as missing and is recognised again, never failing
@@ -1018,8 +1070,8 @@ def _cached_pages(cached: Any, taken: list[int], cache_file: Path, *, engine: st
         return None
     pages = cached.get("pages") if isinstance(cached, dict) else None
     if not (isinstance(pages, dict) and set(pages) == {str(n) for n in taken}
-            and all(isinstance(w, list) for w in pages.values()) and cached.get("too_large") == []
-            and isinstance(cached.get("signals"), dict) and cached.get("engine") == engine
+            and _usable_words(pages.values()) and cached.get("too_large") == []
+            and _usable_signals(cached.get("signals")) and cached.get("engine") == engine
             and isinstance(cached.get("engine_version"), str)):
         log.warning("an unusable cache entry is recognised again: %s", cache_file.name)
         return None

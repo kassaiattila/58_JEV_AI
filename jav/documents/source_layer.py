@@ -167,8 +167,8 @@ def save_from_pdftext(doc_id: str, pdf: Any) -> str | None:
     # one the words come from
     engine = (ocr_info.get("words_from") or ocr_info.get("engine")) if ocr_info else ("pdfplumber" if pdf.text_source == "pdf" else None)
     recognised = list(getattr(pdf, "recognised_pages", None) or [])
-    if recognised:  # 282: the text layer's words and, on its scanned pages, the recognition's
-        engine = f"{engine}+{(pdf.page_recognition or {}).get('engine') or 'ocr'}"
+    if recognised:  # 282: the text layer's words and, on its scanned pages, the recognition's (284: which it names,
+        engine = f"{engine}+{pdf.page_recognition['engine']}"  # set together with the pages, `ocr.read_scanned_pages`)
     layer = build(doc_id, pdf.words, pdf.page_sizes, text_source=pdf.text_source, engine=engine,
                   recognised_pages=recognised)
     return save(layer) if layer is not None else None

@@ -323,7 +323,7 @@ def test_a_page_outside_is_refused_before_anything_even_past_the_cap(tmp_path, m
     assert local_engine == [] and _cache_files(tmp_path) == []
 
 
-_WHOLE_ENTRY = {"pages": {"2": []}, "too_large": [], "signals": {"mean_conf": 0.9, "pages_ocr": 1},
+_WHOLE_ENTRY = {"pages": {"2": []}, "too_large": [], "signals": {"mean_conf": 0.9, "low_conf_ratio": 0.05, "pages_ocr": 1},
                 "engine": "native", "engine_version": "tesseract 0.0 stand-in"}
 
 
@@ -353,6 +353,17 @@ def test_a_whole_cache_entry_is_read(tmp_path, local_engine):
                                    json.dumps({**_WHOLE_ENTRY, "engine": 1}),
                                    json.dumps({k: v for k, v in _WHOLE_ENTRY.items() if k != "engine"}),
                                    json.dumps({**_WHOLE_ENTRY, "engine_version": None}),
+                                   # 284 (W4): a word or a signal changed outside, the entry still valid JSON
+                                   json.dumps({**_WHOLE_ENTRY, "pages": {"2": [{"text": "A", "x0": 1, "x1": 2, "bottom": 4}]}}),
+                                   json.dumps({**_WHOLE_ENTRY, "pages": {"2": [{"x0": 1, "x1": 2, "top": 3, "bottom": 4}]}}),
+                                   json.dumps({**_WHOLE_ENTRY, "pages": {"2": [{"text": 1, "x0": 1, "x1": 2, "top": 3, "bottom": 4}]}}),
+                                   json.dumps({**_WHOLE_ENTRY, "pages": {"2": [{"text": "A", "x0": "1", "x1": 2, "top": 3, "bottom": 4}]}}),
+                                   json.dumps({**_WHOLE_ENTRY, "pages": {"2": [{"text": "A", "x0": 1, "x1": 2, "top": 3, "bottom": 4,
+                                                                               "conf": True}]}}),
+                                   json.dumps({**_WHOLE_ENTRY, "pages": {"2": ["A"]}}),
+                                   json.dumps({**_WHOLE_ENTRY, "signals": {"low_conf_ratio": 0.05}}),
+                                   json.dumps({**_WHOLE_ENTRY, "signals": {"mean_conf": 0.9}}),
+                                   json.dumps({**_WHOLE_ENTRY, "signals": {"mean_conf": "high", "low_conf_ratio": 0.05}}),
                                    json.dumps({k: v for k, v in _WHOLE_ENTRY.items() if k != "engine_version"}),
                                    '["not", "an", "entry"]', "{broken"])
 def test_an_unusable_cache_entry_is_recognised_again(tmp_path, local_engine, entry, caplog):
@@ -1147,8 +1158,8 @@ def test_a_cache_entry_of_another_engine_is_not_taken_for_the_paid_pages(tmp_pat
     """The key names the engine by its version line; an entry another engine wrote under it is refused all the same."""
     mixed = _mixed(tmp_path)
     (tmp_path / "cache").mkdir()
-    entry = {"pages": {"2": []}, "too_large": [], "signals": {"mean_conf": 0.4}, "engine": "native",
-             "engine_version": "azure_di prebuilt-read"}
+    entry = {"pages": {"2": []}, "too_large": [], "signals": {"mean_conf": 0.4, "low_conf_ratio": 0.5}, "engine": "native",
+             "engine_version": "azure_di prebuilt-read"}  # usable but for its engine
     (tmp_path / "cache" / f"{ocr.cache_key(mixed, 'azure_di')}_p2.json").write_text(json.dumps(entry), encoding="utf-8")
     with _budget("run-on"):
         got = ocr.azure_recognise_pages(mixed, [2])

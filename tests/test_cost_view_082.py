@@ -180,7 +180,7 @@ def test_text_taken_from_an_earlier_azure_recognition_is_counted_as_a_reused_ans
     path = work.source_file(item)
     monkeypatch.setattr(ocr, "CACHE_DIR", tmp_path / "ocr")
     (tmp_path / "ocr").mkdir()
-    cached = {"layout": [], "signals": {}, "engine": "azure_di", "engine_version": ocr.engine_version("azure_di"), "page_count": 1,
+    cached = {"layout": [], "signals": {"mean_conf": 0.99, "low_conf_ratio": 0.0}, "engine": "azure_di", "engine_version": ocr.engine_version("azure_di"), "page_count": 1,
               "words": [[]], "page_sizes": [[595, 842]]}
     (tmp_path / "ocr" / f"{ocr.cache_key(path, 'azure_di')}.json").write_text(json.dumps(cached), encoding="utf-8")
     with calls.use_run(budget_scope=run_id):

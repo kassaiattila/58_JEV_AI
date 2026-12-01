@@ -35,6 +35,11 @@ class DocumentPages:
     ocr_pages: frozenset[int] = frozenset()  # pages whose text came from text recognition
     skipped: dict[int, str] = field(default_factory=dict)  # page -> the marking that kept it out
     sha256: str | None = None
+    # 284 (W4): the scanned pages still unread (a text document's: no engine, a failed recognition, a page over the
+    # pixel limit; a whole scan's when its recognition failed), apart from a page a marking keeps out; and why the
+    # recognition did not run (its error's name; None: it ran)
+    unread: frozenset[int] = frozenset()
+    unread_reason: str | None = None
 
 
 def _kept(texts: dict[int, str], markers: Iterable[str]) -> tuple[dict[int, str], dict[int, str]]:
@@ -83,7 +88,11 @@ def _columns(lines: list[LineLayout], width: float | None) -> str:
 def read_pages(path: str | Path, skip_markers: Iterable[str] = ()) -> DocumentPages:
     """A PDF's text by page: its text layer, else local text recognition (cached; never the paid escalation); 282: a
     text layer's scanned pages recognised locally, every page of them; a page set in two columns column by column (231
-    U-A2). `ocr_pages` names every page whose text came from text recognition."""
+    U-A2). `ocr_pages` names every page whose text came from text recognition. 284 (W4): `unread` names the pages
+    still unread: a text document's scanned pages; of a document without a text layer, every page that gave no text
+    at all after the recognition (or because it failed), its pictures' share aside, and its scanned pages without text
+    of their own when the recognition failed (a page a marking keeps out is named by its marking instead);
+    `unread_reason` says why the recognition did not run, when it failed."""
     doc = pdf.read_document(path, every_page=True)
     by_page: dict[int, list[LineLayout]] = {n: [] for n in range(1, doc.page_count + 1)}
     for line in doc.layout:
@@ -93,4 +102,12 @@ def read_pages(path: str | Path, skip_markers: Iterable[str] = ()) -> DocumentPa
     kept, skipped = _kept(texts, skip_markers)
     # 282: a text document's recognised scans are recognised pages too, so their numbers ask a person (rule checks)
     ocr = frozenset(kept) if doc.text_source == "ocr" else frozenset(set(doc.recognised_pages) & set(kept))
-    return DocumentPages(kept, doc.page_count, doc.text_source, ocr, skipped, hashlib.sha256(Path(path).read_bytes()).hexdigest())
+    if not doc.has_text_layer:  # a whole document recognised (or not): a page that gave no text at all, its pictures'
+        # share aside, and, when the recognition failed, a scanned page without text of its own (a short page that
+        # gave some text was read: the whole recognition's weakness is its own signals' to-do)
+        empty = {n for n, text in texts.items() if not text.strip()}
+        unread = frozenset(empty | set(doc.pages_without_text)) - set(skipped)
+    else:  # a text document's scanned pages still unread
+        unread = frozenset(doc.pages_without_text) - set(skipped)
+    return DocumentPages(kept, doc.page_count, doc.text_source, ocr, skipped, hashlib.sha256(Path(path).read_bytes()).hexdigest(),
+                         unread, doc.page_recognition_failed if unread else None)
