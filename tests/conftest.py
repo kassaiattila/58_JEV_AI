@@ -5,6 +5,8 @@ the test suite this left false "worker started / processed=1" lines in the real 
 the other tests' logs went there too. While the tests run, the log folder is temporary.
 """
 
+from pathlib import Path
+
 import pytest
 
 from jav.app import registrations
@@ -225,13 +227,18 @@ def _no_provider_keys(monkeypatch):
         monkeypatch.delenv(name, raising=False)
 
 
+NO_LOCAL_SETTINGS = Path(__file__).with_name("no-such-local-settings-286.env")  # never created
+
+
 @pytest.fixture(autouse=True)
 def _no_further_backup_folders(monkeypatch):
     """285: the machine's further document folders (`JAV_BACKUP_EXTRA_DOCS`, loaded from its local settings) never
-    reach a test's backup: the tests name their own folders."""
-    from jav.runtime.backup import EXTRA_DOCS_ENV
+    reach a test's backup: the tests name their own folders. 286: nor does the check's fresh read of the local settings
+    file: it reads a file that never exists, unless a test names its own."""
+    from jav.runtime import backup
 
-    monkeypatch.delenv(EXTRA_DOCS_ENV, raising=False)
+    monkeypatch.delenv(backup.EXTRA_DOCS_ENV, raising=False)
+    monkeypatch.setattr(backup, "local_settings_file", lambda: NO_LOCAL_SETTINGS)
 
 
 @pytest.fixture(autouse=True)

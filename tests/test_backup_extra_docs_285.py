@@ -3,9 +3,10 @@
 Another project's internal documents (a development method plugin's, kept beside this one) were in no backup. With
 the internal documents, the backup now puts each folder named in the `JAV_BACKUP_EXTRA_DOCS` environment variable into
 an archive of its own (`extra-docs-<n>.zip`, names relative to the folder), verified, and copied to the second location
-with the rest. A named folder that is missing fails that part visibly (no pruning), while the store's copy still goes
-to the second location; so does one that holds the backups or cannot be read whole. Invented folders and files; no
-AI call.
+with the rest. A named folder that is missing fails that part visibly, while the store's copy still goes to the second
+location; so does one that holds the backups or cannot be read whole. 286 (the owner's decision of 2026-12-01): such a
+part is a warning of the backup, never its failure (tests/test_backup_extra_286.py). Invented folders and files; no AI
+call.
 """
 
 from __future__ import annotations
@@ -62,23 +63,26 @@ def test_a_missing_folder_fails_its_part_but_the_store_still_goes_to_the_second_
     first = backup.backup(out_root=local, keep=1, with_docs=True, docs_root=db / "project", extra_docs=[])
     m = backup.backup(out_root=local, keep=1, copy_to=db / "nas", with_docs=True, docs_root=db / "project",
                       extra_docs=[db / "gone"])
-    assert not m["ok"] and m["store_ok"] and m["removed"] == []  # nothing pruned after a failed backup
-    assert _entry(m, 1) == {"file": "extra-docs-1.zip", "source": str(db / "gone"), "bytes": 0, "entries": 0,
-                            "integrity": "the folder is missing"}
-    assert "extra-docs-1.zip: the folder is missing" in m["error"]
-    assert Path(first["dir"]).is_dir()
+    assert m["ok"] and m["store_ok"] and "error" not in m  # 286: a warning, and the backup is done
+    assert _entry(m, 1) == {"file": "extra-docs-1.zip", "source": str(db / "gone"), "folder": str(db / "gone"),
+                            "part": "further", "bytes": 0, "entries": 0, "integrity": "the folder is missing",
+                            "code": "missing"}
+    assert m["warnings"] == [{"file": "extra-docs-1.zip", "folder": str(db / "gone"), "code": "missing",
+                              "detail": "the folder is missing", "last_good": None}]
+    assert m["removed"] == [Path(first["dir"]).name]  # pruned as usual: it held no copy of the folder
     assert (Path(m["copy"]["dir"]) / "s.sqlite").is_file()
 
 
-def test_the_backup_command_reports_a_missing_folder_and_exits_1(db, monkeypatch, capsys) -> None:
+def test_the_backup_command_reports_a_missing_folder_and_exits_3(db, monkeypatch, capsys) -> None:
     from jav.cli import main
     from jav.core import doc_scope
 
     monkeypatch.setattr(doc_scope, "internal_doc_files", lambda root: [])  # this checkout's own documents stay out
     monkeypatch.setenv(backup.EXTRA_DOCS_ENV, str(db / "gone"))
-    assert main(["backup", "--out", str(db / "local"), "--with-docs", "--keep", "2"]) == 1
+    assert main(["backup", "--out", str(db / "local"), "--with-docs", "--keep", "2"]) == 3  # 286: done, with a warning
     out = capsys.readouterr().out
     assert "extra-docs-1.zip (0 file(s)): 0.0 MB, check: the folder is missing" in out and "Backup: " in out
+    assert f"warning: {db / 'gone'} was left out: the folder is missing" in out and backup.EXTRA_DOCS_FIX in out
 
 
 def test_an_unreadable_file_fails_its_part_and_leaves_no_archive_but_the_store_goes_on(db, monkeypatch) -> None:
@@ -91,7 +95,7 @@ def test_an_unreadable_file_fails_its_part_and_leaves_no_archive_but_the_store_g
     m = backup.backup(out_root=db / "local", keep=2, copy_to=db / "nas", with_docs=True, docs_root=db / "project",
                       extra_docs=[plugin])
     entry = _entry(m, 1)
-    assert not m["ok"] and m["store_ok"] and entry["integrity"].startswith("PermissionError")
+    assert m["ok"] and m["warnings"] and m["store_ok"] and entry["integrity"].startswith("PermissionError")
     assert str(plugin / "plan.md") in entry["integrity"]  # the file that could not be written is named
     assert (entry["bytes"], entry["entries"]) == (0, 0) and not (Path(m["dir"]) / "extra-docs-1.zip").exists()
     assert (Path(m["copy"]["dir"]) / "s.sqlite").is_file()
@@ -106,7 +110,7 @@ def test_a_sub_folder_that_cannot_be_listed_fails_the_part_instead_of_leaving_it
 
     monkeypatch.setattr(backup.os, "walk", walk)
     m = backup.backup(out_root=db / "local", keep=2, with_docs=True, docs_root=db / "project", extra_docs=[plugin])
-    assert not m["ok"] and m["store_ok"] and _entry(m, 1)["integrity"].startswith("PermissionError")
+    assert m["ok"] and m["warnings"] and m["store_ok"] and _entry(m, 1)["integrity"].startswith("PermissionError")
 
 
 @pytest.mark.parametrize("holder", ["root", "copy"])
@@ -117,7 +121,7 @@ def test_a_folder_that_holds_the_backups_is_refused_as_its_part(db, holder) -> N
                       docs_root=db / "project", extra_docs=[db / "box"])
     entry = _entry(m, 1)
     held = local if holder == "root" else nas
-    assert not m["ok"] and m["store_ok"] and entry["integrity"].startswith("the folder holds the backups")
+    assert m["ok"] and m["warnings"][0]["code"] == "holds_backups" and entry["integrity"].startswith("the folder holds the backups")
     assert str(held) in entry["integrity"] and not (Path(m["dir"]) / "extra-docs-1.zip").exists()
 
 
@@ -178,7 +182,7 @@ def _linked_backup(db: Path, make, monkeypatch) -> tuple[dict, Path, Path, list[
 
 def _assert_named(m: dict, link: Path, elsewhere: Path, entered: list[Path]) -> None:
     entry = _entry(m, 1)
-    assert not m["ok"] and m["store_ok"]
+    assert m["ok"] and m["warnings"][0]["code"] == "linked" and m["store_ok"]
     assert entry["integrity"] == f"LinkedFolderError: a linked sub-folder is not followed: {link}"
     assert entered == [link.parent]  # the linked folder is never walked into
     assert (elsewhere / "far.md").is_file()
@@ -215,7 +219,7 @@ def test_a_folder_seen_as_a_symbolic_link_is_named_on_every_machine(db, monkeypa
     monkeypatch.setattr(Path, "is_symlink", lambda self: self == plugin / "linked" or real(self))
     m = backup.backup(out_root=db / "local", keep=2, with_docs=True, docs_root=db / "project", extra_docs=[plugin])
     entry = _entry(m, 1)
-    assert not m["ok"] and entry["integrity"].startswith("LinkedFolderError") and str(plugin / "linked") in entry["integrity"]
+    assert m["ok"] and m["warnings"][0]["code"] == "linked" and entry["integrity"].startswith("LinkedFolderError") and str(plugin / "linked") in entry["integrity"]
 
 
 def test_a_value_error_while_archiving_fails_only_its_part_and_names_the_file(db, monkeypatch) -> None:
@@ -229,7 +233,7 @@ def test_a_value_error_while_archiving_fails_only_its_part_and_names_the_file(db
     m = backup.backup(out_root=db / "local", keep=2, copy_to=db / "nas", with_docs=True, docs_root=db / "project",
                       extra_docs=[plugin])
     entry = _entry(m, 1)
-    assert not m["ok"] and m["store_ok"] and entry["integrity"].startswith("ValueError: ")
+    assert m["ok"] and m["warnings"][0]["code"] == "unreadable" and entry["integrity"].startswith("ValueError: ")
     assert str(plugin / "plan.md") in entry["integrity"] and "ZIP refuses this member" in entry["integrity"]
     assert (Path(m["copy"]["dir"]) / "s.sqlite").is_file()
 
@@ -250,7 +254,7 @@ def test_a_partial_archive_that_cannot_be_removed_still_fails_only_its_part(db, 
     monkeypatch.setattr(Path, "unlink", in_use)
     m = backup.backup(out_root=db / "local", keep=2, copy_to=db / "nas", with_docs=True, docs_root=db / "project",
                       extra_docs=[plugin])
-    assert not m["ok"] and m["store_ok"] and _entry(m, 1)["integrity"].startswith("PermissionError")
+    assert m["ok"] and m["warnings"] and m["store_ok"] and _entry(m, 1)["integrity"].startswith("PermissionError")
     assert (Path(m["copy"]["dir"]) / "s.sqlite").is_file()
 
 

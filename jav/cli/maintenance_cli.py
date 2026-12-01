@@ -453,9 +453,13 @@ def cmd_store(args: argparse.Namespace) -> int:
 
 
 def cmd_backup(args: argparse.Namespace) -> int:
+    """0: done; 1: the backup failed; 2: the copy to the second location failed; 3 (286): done, with a further
+    folder left out. `--check` (286) only checks the further folders: 0 when every one can be backed up, 1 if not."""
     from jav.runtime import backup
     from jav.core import applog
 
+    if args.check:
+        return _check_further_folders()
     if args.scheduled:  # 064: the daily scheduled backup, per the `backup` section of configs/service.json
         applog.setup("backup")
         m = backup.scheduled()
@@ -472,9 +476,33 @@ def cmd_backup(args: argparse.Namespace) -> int:
     copy = m.get("copy")
     if copy:
         print(f"Copy: {copy['dir']} - " + ("checked" if copy["ok"] else f"ERROR: {copy.get('error')}"))
+    for w in m.get("warnings", []):  # 286: a further folder left out is said, with where its last good copy is
+        kept = f"; its newest good copy stays in {w['last_good']}" if w.get("last_good") else ""
+        print(f"warning: {w['folder']} was left out: {w['detail']}{kept}")
+    if m.get("warnings"):
+        print(backup.EXTRA_DOCS_FIX)
     if not m["ok"]:
         return 1
-    return 2 if copy and not copy["ok"] else 0
+    if copy and not copy["ok"]:
+        return 2
+    return 3 if m.get("warnings") else 0
+
+
+def _check_further_folders() -> int:
+    """286: each further folder of the local settings (as they are now) checked as the backup would take it."""
+    from jav.runtime import backup
+
+    checks = backup.check_extra_docs()
+    if not checks:
+        print(f"no further document folder is set ({backup.EXTRA_DOCS_ENV})")
+        return 0
+    for c in checks:
+        said = f"{c['files']} file(s)" if c["ok"] else f"{c['detail']} ({c['code']})"
+        print(f"{'OK  ' if c['ok'] else 'FAIL'} {c['folder']}: {said}")
+    if any(not c["ok"] for c in checks):
+        print(backup.EXTRA_DOCS_FIX)
+        return 1
+    return 0
 
 
 def cmd_cases_adopt(args: argparse.Namespace) -> int:
@@ -1090,6 +1118,8 @@ def register(sub) -> None:
     p.add_argument("--keep", type=int, default=None, help="how many of the latest backups stay (default: the daily backup's, configs/service.json backup.keep)")
     p.add_argument("--copy-to", help="a checked copy of the backup here too (e.g. a network folder); --keep applies there as well")
     p.add_argument("--scheduled", action="store_true", help="the daily scheduled backup, by configs/service.json's backup section")
+    p.add_argument("--check", action="store_true", help="only check the further folders of JAV_BACKUP_EXTRA_DOCS in the "
+                                                        "local settings as they are now, backing nothing up")
     p.set_defaults(fn=cmd_backup)
     p = sub.add_parser("burr-prune", help="thin out the process state store (only the last state of each process) and compact it")
     p.add_argument("--no-vacuum", action="store_true", help="thin out only, without compacting (the file does not shrink then)")
