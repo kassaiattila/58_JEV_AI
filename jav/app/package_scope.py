@@ -340,14 +340,16 @@ def _check(wp: dict[str, Any], party_id: str | None, period_start: str | None, p
 
 
 def set_scope(wp_id: str, *, party_id: str | None, period_start: str | None, period_end: str | None,
-              role_name: str | None, actor: identity.Who) -> dict[str, Any]:
+              role_name: str | None, actor: identity.Who, expected_meta_revision: int | None = None) -> dict[str, Any]:
     """A person gives a package its scope (replacing an earlier one); recorded in the package's log. 231 (C3b4): the
     further parts a process or a rule put there stay (a case step's binding, the package's rule), so a person's party,
-    period or role never unbinds the package from its case."""
+    period or role never unbinds the package from its case. 285: against the version of the package's own settings the
+    person's page read (`work.bump_meta`)."""
     wp = work.get(wp_id)
     scope = _check(wp, party_id, period_start, period_end, role_name)
     with store.connect() as c:
         store.begin_immediate(c)
+        work.bump_meta(c, wp_id, expected_meta_revision)
         kept = (stored(wp_id, c) or {}).get("parts") or {}
         save(c, wp_id, party_id=scope["party_id"], period_start=scope["period_start"], period_end=scope["period_end"],
              role=scope["role"], parts=kept, actor=actor)
@@ -355,14 +357,16 @@ def set_scope(wp_id: str, *, party_id: str | None, period_start: str | None, per
     return scope_of(wp_id, kind=wp["source_kind"]) or {}
 
 
-def clear_scope(wp_id: str, *, actor: identity.Who) -> dict[str, Any] | None:
+def clear_scope(wp_id: str, *, actor: identity.Who, expected_meta_revision: int | None = None) -> dict[str, Any] | None:
     """A person takes the package's own scope away (a scope of its workflow shows again). 186: a logic pack's own scope
     stays (it is in the same store; a person never gave it). 231 (C3b4): so do the further parts a process or a rule put
-    there (a case step's binding, the package's rule): only the person's party, period and role go."""
+    there (a case step's binding, the package's rule): only the person's party, period and role go. 285: against the
+    version of the package's own settings the person's page read (`work.bump_meta`)."""
     wp = work.get(wp_id)
     if not _own_scope(wp):
         with store.connect() as c:
             store.begin_immediate(c)
+            work.bump_meta(c, wp_id, expected_meta_revision)
             kept = (stored(wp_id, c) or {}).get("parts") or {}
             if kept:
                 save(c, wp_id, parts=kept, actor=actor)

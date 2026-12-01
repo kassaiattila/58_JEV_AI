@@ -34,6 +34,7 @@ export function WorkpackageActions({ view, onChanged }: { view: WorkpackageView;
     setMode("menu");
     setError(null);
   };
+  const meta = wp.meta_revision;  // 285: the version of the package's own settings this page read
   const act = async (fn: () => Promise<unknown>, after: () => void = onChanged) => {
     setBusy(true);
     setError(null);
@@ -42,7 +43,11 @@ export function WorkpackageActions({ view, onChanged }: { view: WorkpackageView;
       close();
       after();
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : String(e));
+      // 285: someone changed the package meanwhile: nothing was written; the page reloads and says so
+      if (e instanceof ApiError && e.status === 409 && e.code === "revision_conflict") {
+        setError(t("Someone changed the package meanwhile; it has been reloaded."));
+        onChanged();
+      } else setError(e instanceof ApiError ? e.message : String(e));
     } finally {
       setBusy(false);
     }
@@ -70,11 +75,11 @@ export function WorkpackageActions({ view, onChanged }: { view: WorkpackageView;
               <button type="button" className="menu-item" onClick={() => setMode("scope")}><Icon name="edit" />{t("Party, period and role…")}</button>
             ) : null}
             {archived ? (
-              <button type="button" className="menu-item" disabled={busy} onClick={() => void act(() => api.restoreWorkpackage(wp.id))}>
+              <button type="button" className="menu-item" disabled={busy} onClick={() => void act(() => api.restoreWorkpackage(wp.id, meta))}>
                 <Icon name="restore" />{t("Show in the list again")}
               </button>
             ) : (
-              <button type="button" className="menu-item" disabled={busy} onClick={() => void act(() => api.archiveWorkpackage(wp.id))}>
+              <button type="button" className="menu-item" disabled={busy} onClick={() => void act(() => api.archiveWorkpackage(wp.id, meta))}>
                 <Icon name="hide" />{t("Hide from the list")}
               </button>
             )}
@@ -87,10 +92,10 @@ export function WorkpackageActions({ view, onChanged }: { view: WorkpackageView;
           </div>
         ) : mode === "scope" ? (
           <ScopeForm view={view} busy={busy} onCancel={() => setMode("menu")}
-            onSave={(scope) => void act(() => api.setPackageScope(wp.id, scope))}
-            onClear={() => void act(() => api.clearPackageScope(wp.id))} />
+            onSave={(scope) => void act(() => api.setPackageScope(wp.id, scope, meta))}
+            onClear={() => void act(() => api.clearPackageScope(wp.id, meta))} />
         ) : mode === "rename" ? (
-          <form className="create" onSubmit={(e) => { e.preventDefault(); void act(() => api.renameWorkpackage(wp.id, name.trim())); }}>
+          <form className="create" onSubmit={(e) => { e.preventDefault(); void act(() => api.renameWorkpackage(wp.id, name.trim(), meta)); }}>
             <label className="block">{t("New name")}
               <input value={name} onChange={(e) => setName(e.target.value)} maxLength={200} required autoFocus />
             </label>
@@ -104,7 +109,7 @@ export function WorkpackageActions({ view, onChanged }: { view: WorkpackageView;
             <p className="small">{t("The batch and its item list are deleted; the files stay where they are. Deletion cannot be undone; the fact of deletion is kept in the log.")}</p>
             <FormActions onCancel={() => setMode("menu")} busy={busy}>
               <button type="button" className="danger" disabled={busy}
-                onClick={() => void act(() => api.deleteWorkpackage(wp.id), () => go({ view: "workpackages" }))}>
+                onClick={() => void act(() => api.deleteWorkpackage(wp.id, wp.revision, meta), () => go({ view: "workpackages" }))}>
                 {t("Delete permanently")}
               </button>
             </FormActions>

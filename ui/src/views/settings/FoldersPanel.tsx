@@ -79,7 +79,7 @@ function FolderPage({ id }: { id: string }) {
     setBusy(true);
     setMsg(null);
     try {
-      const res = await api.saveFolders(next);
+      const res = await api.saveFolders(next, data.data?.version);  // 285: against the list the page read
       setDraft(null);
       if (done) setMsg({ error: false, text: done });
       data.reload();
@@ -87,7 +87,11 @@ function FolderPage({ id }: { id: string }) {
       then(res.folders);
     } catch (e) {
       const err = e as ApiError;
-      setMsg({ error: true, text: err.code === "forbidden_path" ? t("A path is outside the allowed locations (listed below).")
+      // 285: someone changed the folders meanwhile: nothing was written; the list reloads, this page keeps its changes
+      const conflict = err.status === 409 && err.code === "revision_conflict";
+      if (conflict) data.reload();
+      setMsg({ error: true, text: conflict ? t("Someone else changed the settings meanwhile. We refreshed them; your choices are kept, save again.")
+        : err.code === "forbidden_path" ? t("A path is outside the allowed locations (listed below).")
         : err.code === "folder_overlap" ? t("A work folder cannot be inside the output folder, nor contain it (below).") : err.message });
     } finally {
       setBusy(false);

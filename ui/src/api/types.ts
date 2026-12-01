@@ -23,6 +23,7 @@ export interface Workpackage {
   id: string; name: string; source_kind: string; source_ref: string | null; revision: number; status: string;
   created_at: string; updated_at: string; items: Item[]; assignment: Assignment | null;
   owner?: string | null; // 061: the package's owner
+  meta_revision?: number; // 285: the version of its own settings (name, owner, visibility, scope), sent back on a change
 }
 export interface WorkpackageRow {
   id: string; name: string; source_kind: string; source_ref: string | null; revision: number; created_at: string;

@@ -88,13 +88,17 @@ export const systemApi = {
   /** 231 (E1): `workers` running of the `slots` the service configuration allows */
   worker: () => request<{ running: boolean; workers?: number; slots?: number; stop_requested: boolean; jobs: Record<string, number>;
     pdf_protection?: PdfProtection }>("GET", "/worker"),
-  users: () => request<{ users: string[] }>("GET", "/settings/users"),
-  saveUsers: (users: string[]) => request<{ users: string[] }>("PUT", "/settings/users", { users }),
-  folders: () => request<{ folders: WatchedFolder[]; roots: string[] }>("GET", "/settings/folders"),
-  saveFolders: (folders: WatchedFolder[]) => request<{ folders: WatchedFolder[]; roots: string[] }>("PUT", "/settings/folders", {
-    folders: folders.map(({ id, name, path, enabled, recursive, batch_mode, recipe_id, params, interval_min }) =>
-      ({ id: id ?? null, name, path, enabled, recursive, batch_mode, recipe_id, params, interval_min })),
-  }),
+  // 285: a list's `version` is sent back with its save; a list changed meanwhile is a 409, never overwritten
+  users: () => request<{ users: string[]; version?: string }>("GET", "/settings/users"),
+  saveUsers: (users: string[], expected_version?: string) =>
+    request<{ users: string[]; version?: string }>("PUT", "/settings/users", { users, expected_version }),
+  folders: () => request<{ folders: WatchedFolder[]; roots: string[]; version?: string }>("GET", "/settings/folders"),
+  saveFolders: (folders: WatchedFolder[], expected_version?: string) =>
+    request<{ folders: WatchedFolder[]; roots: string[]; version?: string }>("PUT", "/settings/folders", {
+      folders: folders.map(({ id, name, path, enabled, recursive, batch_mode, recipe_id, params, interval_min }) =>
+        ({ id: id ?? null, name, path, enabled, recursive, batch_mode, recipe_id, params, interval_min })),
+      expected_version,
+    }),
   scanFolder: (id: string) => request<{ status: string; new?: number; settling?: number; workpackage?: string | null; error?: string }>(
     "POST", `/settings/folders/${enc(id)}/scan`, {}),
   /** 078: where the content-named copies of a run are written (never inside a watched folder). */

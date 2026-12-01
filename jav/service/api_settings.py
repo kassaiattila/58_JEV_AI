@@ -25,12 +25,18 @@ from jav.service.service_shared import Empty, In, actor_unless_first_users, allo
 log = logging.getLogger("jav.service.api")
 
 
+# 285 (S3): the version of a list the page read (`app_settings.users_version`, `folders_version`); left out: not checked
+ListVersion = Annotated[str, Field(pattern=r"^[0-9a-f]{16}$")]
+
+
 class SaveUsers(In):
     users: Annotated[list[Annotated[str, Field(max_length=64)]], Field(max_length=200)]
+    expected_version: ListVersion | None = None
 
 
 class SaveFolders(In):
     folders: Annotated[list[app_settings.WatchedFolder], Field(max_length=50)]
+    expected_version: ListVersion | None = None
 
 
 class SaveOutputFolder(In):
@@ -48,23 +54,28 @@ def routes(app: FastAPI, r: str) -> None:
 
     @app.get(r + "/settings/users")
     def settings_users() -> dict[str, Any]:
-        return {"users": app_settings.users()}
+        names = app_settings.users()
+        return {"users": names, "version": app_settings.users_version(names)}
 
     @app.put(r + "/settings/users")
     def settings_save_users(body: SaveUsers, who: Annotated[identity.Actor | None, Depends(actor_unless_first_users)]) -> dict[str, Any]:
-        saved = app_settings.save_users(body.users)
+        saved = app_settings.save_users(body.users, expected_version=body.expected_version)
         log.info("user list saved by %s: %d names", who.name if who else "(first setup)", len(saved))  # 066 Á35
-        return {"users": saved}
+        return {"users": saved, "version": app_settings.users_version(saved)}
 
     @app.get(r + "/settings/folders")
     def settings_folders() -> dict[str, Any]:
-        return work_views.jsonable({"folders": app_settings.folders(), "roots": [str(p) for p in allowed_roots()]})
+        rows = app_settings.folders()
+        return work_views.jsonable({"folders": rows, "version": app_settings.folders_version(rows),
+                                    "roots": [str(p) for p in allowed_roots()]})
 
     @app.put(r + "/settings/folders")
     def settings_save_folders(body: SaveFolders, _who: Annotated[identity.Actor, Depends(human_actor)]) -> dict[str, Any]:
         """Replaces the whole list; every path must be an existing folder (under the allowed roots when restricted)."""
-        saved = app_settings.save_folders(body.folders, check_dir=lambda raw: checked_path(raw, want_dir=True))
-        return work_views.jsonable({"folders": saved, "roots": [str(p) for p in allowed_roots()]})
+        saved = app_settings.save_folders(body.folders, check_dir=lambda raw: checked_path(raw, want_dir=True),
+                                          expected_version=body.expected_version)
+        return work_views.jsonable({"folders": saved, "version": app_settings.folders_version(saved),
+                                    "roots": [str(p) for p in allowed_roots()]})
 
     @app.get(r + "/settings/output-folder")
     def settings_output_folder() -> dict[str, Any]:

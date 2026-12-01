@@ -61,7 +61,7 @@ describe("Ki dolgozik? (061)", () => {
 
 describe("The users' list (061)", () => {
   it("adding and deleting are saved at once, without a separate Save", async () => {
-    vi.spyOn(api, "users").mockResolvedValue({ users: ["Minta Anna"] });
+    vi.spyOn(api, "users").mockResolvedValue({ users: ["Minta Anna"], version: "0123456789abcdef" });
     const save = vi.spyOn(api, "saveUsers").mockImplementation(async (users) => ({ users }));
     const user = userEvent.setup();
     vi.spyOn(api, "datasetQuery").mockResolvedValue(EMPTY);
@@ -70,22 +70,22 @@ describe("The users' list (061)", () => {
     await user.type(await screen.findByLabelText("Új név"), "Teszt Elek");
     await waitFor(() => expect((screen.getByRole("button", { name: "Felvétel" }) as HTMLButtonElement).disabled).toBe(false));
     await user.click(screen.getByRole("button", { name: "Felvétel" }));
-    expect(save).toHaveBeenLastCalledWith(["Minta Anna", "Teszt Elek"]);
+    expect(save).toHaveBeenLastCalledWith(["Minta Anna", "Teszt Elek"], "0123456789abcdef");  // 285: the version read
     await waitFor(() => expect(window.location.hash).toBe("#/settings/users/Teszt%20Elek"));
     added.unmount();
     // ... and removed on its own page (073: it asks first)
-    vi.spyOn(api, "users").mockResolvedValue({ users: ["Minta Anna", "Teszt Elek"] });
+    vi.spyOn(api, "users").mockResolvedValue({ users: ["Minta Anna", "Teszt Elek"], version: "fedcba9876543210" });
     render(<UsersPanel item="Minta Anna" />);
     await user.click(await screen.findByRole("button", { name: "Minta Anna törlése a listából" }));
     await user.click(confirmAction());
-    expect(save).toHaveBeenLastCalledWith(["Teszt Elek"]);
+    expect(save).toHaveBeenLastCalledWith(["Teszt Elek"], "fedcba9876543210");
     expect(screen.queryByRole("button", { name: "Mentés" })).toBeNull();
   });
 });
 
 describe("The user name's rule (066 Á25)", () => {
   it("a name the author header cannot carry is refused in Hungarian before the save", async () => {
-    vi.spyOn(api, "users").mockResolvedValue({ users: ["Minta Anna"] });
+    vi.spyOn(api, "users").mockResolvedValue({ users: ["Minta Anna"], version: "0123456789abcdef" });
     const save = vi.spyOn(api, "saveUsers").mockImplementation(async (users) => ({ users }));
     const user = userEvent.setup();
     render(<UsersPanel item="new" />);  // 264 (F6): a name is added on its own page
@@ -97,7 +97,7 @@ describe("The user name's rule (066 Á25)", () => {
     await user.clear(screen.getByLabelText("Új név"));
     await user.type(screen.getByLabelText("Új név"), "Kővári Ödön");
     await user.click(screen.getByRole("button", { name: "Felvétel" }));
-    expect(save).toHaveBeenLastCalledWith(["Minta Anna", "Kővári Ödön"]);
+    expect(save).toHaveBeenLastCalledWith(["Minta Anna", "Kővári Ödön"], "0123456789abcdef");
   });
 });
 

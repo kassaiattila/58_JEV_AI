@@ -21,6 +21,7 @@ watched folder in either direction, so the watcher never takes the copies in aga
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -39,6 +40,7 @@ from jav.app import work, work_recipes
 from jav.core import display, identity, store
 from jav.documents.native_contracts import DOCUMENT_SUFFIXES
 from jav.core import lock
+from jav.core.decisions import RevisionConflict
 from jav.core.user_messages import explained
 from jav.core.clock import utc_now as _now
 
@@ -131,9 +133,22 @@ def canonical_user(name: str, c: sqlite3.Connection | None = None) -> str | None
 ACTOR_RE = re.compile(r"^[\w.@ -]{1,64}$")
 
 
-def save_users(names: list[str]) -> list[str]:
+def _digest(content: Any) -> str:
+    """285 (S3): a list's version, a short digest of its content (the lists have no counter of their own)."""
+    return hashlib.sha256(json.dumps(content, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()[:16]
+
+
+def users_version(names: list[str]) -> str:
+    """285 (S3, the last writer no longer wins): the version of the name list a page read; a save against another one
+    is refused (`save_users`)."""
+    return _digest(sorted(names))
+
+
+def save_users(names: list[str], *, expected_version: str | None = None) -> list[str]:
     """Replaces the whole name list. Empty and duplicate (case-insensitive) names are dropped; 066 Á25: a name that
-    breaks the author rule (with which nothing could be done afterwards) is an error, and the list does not change."""
+    breaks the author rule (with which nothing could be done afterwards) is an error, and the list does not change.
+    285 (S3): with `expected_version` (`users_version` of the list the page read), a list changed meanwhile is not
+    overwritten (`RevisionConflict`); None: not checked (a script's own call)."""
     clean: dict[str, str] = {}
     bad: list[str] = []
     for n in names:
@@ -150,6 +165,9 @@ def save_users(names: list[str]) -> list[str]:
         raise explained(ValueError, "at most 200 users")
     # 264 (F6): a name that stays keeps when it was added (its page says so); only the new ones get the time now
     with store.connect() as c:
+        store.begin_immediate(c)
+        if expected_version is not None and users_version(users(c)) != expected_version:
+            raise explained(RevisionConflict, "the user list changed meanwhile; reload it")
         added = {r["name"]: r["created_at"] for r in c.execute("SELECT name, created_at FROM app_users")}
         c.execute("DELETE FROM app_users")
         c.executemany("INSERT INTO app_users(name, created_at) VALUES (?,?)",
@@ -188,14 +206,31 @@ def _folder_row(r: Any) -> dict[str, Any]:
     return d
 
 
-def folders() -> list[dict[str, Any]]:
-    with store.connect() as c:
-        return [_folder_row(r) for r in c.execute("SELECT * FROM watched_folders ORDER BY name COLLATE NOCASE")]
+def folders(c: sqlite3.Connection | None = None) -> list[dict[str, Any]]:
+    """The watched folders; with `c` (285) on the caller's connection, inside its transaction."""
+    if c is None:
+        with store.connect() as own:
+            return folders(own)
+    return [_folder_row(r) for r in c.execute("SELECT * FROM watched_folders ORDER BY name COLLATE NOCASE")]
 
 
-def save_folders(items: list[WatchedFolder], *, check_dir: Callable[[str], Path]) -> list[dict[str, Any]]:
+# 285 (S3): what a person sets for a folder; the worker's check times and results are not part of the list's version
+FOLDER_SETTINGS = tuple(WatchedFolder.model_fields)
+
+
+def folders_version(rows: list[dict[str, Any]]) -> str:
+    """285 (S3, the last writer no longer wins): the version of the folder list a page read, from what a person sets
+    (`FOLDER_SETTINGS`), so the worker checking a folder never makes the page out of date; a save against another one
+    is refused (`save_folders`)."""
+    return _digest(sorted(({k: r.get(k) for k in FOLDER_SETTINGS} for r in rows), key=lambda r: str(r["id"])))
+
+
+def save_folders(items: list[WatchedFolder], *, check_dir: Callable[[str], Path],
+                 expected_version: str | None = None) -> list[dict[str, Any]]:
     """Replaces the whole list (like the legacy V4 PUT). `check_dir`: the service's path check (under an allowed
-    root, an existing folder) — on error nothing is saved. A folder that stays keeps its scan time and result."""
+    root, an existing folder) — on error nothing is saved. A folder that stays keeps its scan time and result. 285
+    (S3): with `expected_version` (`folders_version` of the list the page read), a list changed meanwhile is not
+    overwritten (`RevisionConflict`); None: not checked (a script's own call)."""
     if len(items) > 50:
         raise explained(ValueError, "at most 50 watched folders")
     known = {f["id"]: f for f in folders()}
@@ -225,6 +260,9 @@ def save_folders(items: list[WatchedFolder], *, check_dir: Callable[[str], Path]
                      (prev or {}).get("last_status"), json.dumps((prev or {}).get("last_result")) if prev and prev.get("last_result") else None,
                      _iso(_now())))
     with store.connect() as c:
+        store.begin_immediate(c)
+        if expected_version is not None and folders_version(folders(c)) != expected_version:
+            raise explained(RevisionConflict, "the watched folders changed meanwhile; reload them")
         c.execute("DELETE FROM watched_folders")
         c.executemany("INSERT INTO watched_folders(id, name, path, enabled, recursive, batch_mode, recipe_id, params, interval_min,"
                       " next_at, last_at, last_status, last_result, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
@@ -530,5 +568,6 @@ def save_engine_default(engine: str, *, actor: identity.Who) -> dict[str, Any]:
     return engine_setting()
 
 
-__all__ = ["WatchedFolder", "check_output_folder", "engine_default", "engine_setting", "folders", "output_folder",
-           "save_engine_default", "save_folders", "save_output_folder", "save_users", "scan", "tick", "users"]
+__all__ = ["WatchedFolder", "check_output_folder", "engine_default", "engine_setting", "folders", "folders_version",
+           "output_folder", "save_engine_default", "save_folders", "save_output_folder", "save_users", "scan", "tick",
+           "users", "users_version"]

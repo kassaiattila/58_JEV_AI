@@ -71,10 +71,14 @@ export function OwnerPicker({ view, onChanged }: { view: WorkpackageView; onChan
   async function change(v: string) {
     setError(null);
     try {
-      await api.setOwner(view.workpackage.id, v || null);
+      await api.setOwner(view.workpackage.id, v || null, view.workpackage.meta_revision);
       onChanged();
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : String(e));
+      // 285: someone changed the package meanwhile: nothing was written; the page reloads and says so
+      if (e instanceof ApiError && e.status === 409 && e.code === "revision_conflict") {
+        setError(t("Someone changed the package meanwhile; it has been reloaded."));
+        onChanged();
+      } else setError(e instanceof ApiError ? e.message : String(e));
     }
   }
   return (

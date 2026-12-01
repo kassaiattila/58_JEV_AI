@@ -38,20 +38,26 @@ export function UsersPanel({ item }: { item?: string }) {
   );
 }
 
-/** Saves the whole list (the service keeps when a staying name was added) and tells the header and the owner picker. */
-function useSave() {
+/** Saves the whole list (the service keeps when a staying name was added) and tells the header and the owner picker.
+ * 285: against the list's version the page read (`version`); a list changed meanwhile is reloaded (`reload`), not
+ * overwritten, and the person saves again. */
+function useSave(version: string | undefined, reload: () => void) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   async function save(next: string[]): Promise<boolean> {
     setBusy(true);
     setError(null);
     try {
-      await api.saveUsers(next);
+      await api.saveUsers(next, version);
       window.dispatchEvent(new Event(USERS_EVENT)); // the header and the owner picker refresh
       settingsChanged();
       return true;
     } catch (e) {
-      setError((e as ApiError).message);
+      const err = e as ApiError;
+      if (err.status === 409 && err.code === "revision_conflict") {
+        setError(t("Someone else changed the settings meanwhile. We refreshed them; your choices are kept, save again."));
+        reload();
+      } else setError(err.message);
       return false;
     } finally {
       setBusy(false);
@@ -66,7 +72,7 @@ function NewUser() {
   useSettingsTitle(t("New user"));
   const data = useLoad("users", api.users);
   const [add, setAdd] = useState("");
-  const { busy, error, setError, save } = useSave();
+  const { busy, error, setError, save } = useSave(data.data?.version, data.reload);
   const submit = () => {
     const name = add.trim();
     if (!name || !data.data) return;
@@ -93,7 +99,7 @@ function UserPage({ name }: { name: string }) {
   useSettingsTitle(name);
   const data = useLoad("users", api.users);
   const added = useLoad(`settings-user:${name}`, () => api.datasetQuery(LIST, {}, { keys: [name], limit: 1 }));
-  const { busy, error, save } = useSave();
+  const { busy, error, save } = useSave(data.data?.version, data.reload);
   if (data.error) return <p className="notice error" role="alert">{data.error.message}</p>;
   if (!data.data) return <p className="muted">{t("Loading…")}</p>;
   if (!data.data.users.includes(name)) return <p className="notice warn">{t("It is not on the list (any more).")}</p>;
