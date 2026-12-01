@@ -41,12 +41,17 @@ output templates.
 from __future__ import annotations
 
 import json
+import logging
 from typing import Any
 
 from jav.app import capabilities, letter_frames, partners, process_packs, rule_defaults, scopes
 from jav.core import cfg, identity, store, trace, versions
 from jav.core.clock import utc_stamp as _now
 from jav.core.user_messages import explained
+
+log = logging.getLogger(__name__)
+# 284 (W8): the own values a choice overrules, logged once per process and resource (the settings page reads them often)
+_overruled_logged: set[tuple[str, str]] = set()
 
 __all__ = ["CONFIG", "KINDS", "RESOURCE", "RULE", "MissingAtStart", "SettingError", "SettingRefused", "UnknownSetting", "activate", "at_start",
            "case_settings",
@@ -143,9 +148,13 @@ def effective_resources(pack: process_packs.ProcessPack) -> dict[str, str]:
     2026-11-29), as the settings view shows."""
     with store.connect() as c:
         own = {r["key"]: json.loads(r["value"]) for r in _active_rows(c, pack.id, RESOURCE)}
+    chosen = set(pack.fixed) | pack.option_resources()
+    for key in sorted(k for k in own if k in chosen and (pack.id, k) not in _overruled_logged):
+        # 284 (W8): an active own value a choice overrules leaves a trace (its key, never its value)
+        _overruled_logged.add((pack.id, key))
+        log.warning("process %s: the active own value of resource %s does not apply, as a choice sets it", pack.id, key)
     resources = {**pack.resources, **{k: str(v) for k, v in own.items()
-                                      if k in pack.resources and k not in pack.derived and k not in pack.fixed
-                                      and k not in pack.option_resources()}}
+                                      if k in pack.resources and k not in pack.derived and k not in chosen}}
     for key in pack.derived:
         if (brought := _brought(pack, key, resources)) is not None:
             resources[key] = brought

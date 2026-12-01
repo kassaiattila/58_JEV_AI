@@ -44,11 +44,25 @@ def test_a_skill_s_name_is_its_folder_and_it_says_when_to_use_it(path: Path) -> 
 SKILL_NAMED = re.compile(r"`(jav-[\w-]+)`(?: and `(jav-[\w-]+)`)? (?:project )?skills?\b")
 
 
-def _tracked_texts() -> dict[str, str]:
-    """Every tracked Markdown file and the hook settings (the internal working documents are not tracked)."""
-    out = subprocess.run(["git", "ls-files", "-z", "*.md", ".claude/settings.json"], cwd=ROOT, check=True,
+def _tracked_texts(root: Path = ROOT) -> dict[str, str]:
+    """Every tracked Markdown file and the hook settings (the internal working documents are not tracked); git's
+    list split on NUL, so a path with a space or an accented letter is read whole."""
+    out = subprocess.run(["git", "ls-files", "-z", "*.md", ".claude/settings.json"], cwd=root, check=True,
                          capture_output=True, text=True, encoding="utf-8").stdout.split("\0")
-    return {name: (ROOT / name).read_text(encoding="utf-8") for name in out if name and (ROOT / name).is_file()}
+    return {name: (root / name).read_text(encoding="utf-8") for name in out if name and (root / name).is_file()}
+
+
+def test_a_tracked_path_with_a_space_or_an_accented_letter_is_read_whole(tmp_path: Path) -> None:
+    """284 (U5-uto (3)): git quotes such a path in its plain list; split on NUL, it comes back as it is."""
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "core.hooksPath=",
+           "-c", "core.quotepath=true"]
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "two words \u00e9.md").write_text("spaced", encoding="utf-8")
+    (tmp_path / "plain.md").write_text("plain", encoding="utf-8")
+    (tmp_path / "untracked.md").write_text("not in git", encoding="utf-8")
+    for args in (["init", "-q"], ["add", "docs", "plain.md"], ["commit", "-q", "-m", "invented"]):
+        subprocess.run([*git, *args], cwd=tmp_path, check=True, capture_output=True)
+    assert _tracked_texts(tmp_path) == {"docs/two words \u00e9.md": "spaced", "plain.md": "plain"}
 
 
 @pytest.mark.parametrize("source", ["AGENTS.md", ".claude/settings.json", "docs/guides/DEVELOPMENT.md"])

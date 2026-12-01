@@ -26,7 +26,7 @@ import argparse
 import json
 import subprocess
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -106,15 +106,17 @@ def _write(path: Path, text: str) -> None:
         f.write(text)
 
 
-def stale(breakages: Sequence[Breakage], root: Path = PROJECT_ROOT) -> list[str]:
-    """The breakages whose line is not in their file exactly once, each with how often it is there; a line gone with
-    the breakage's own text in its place is named as a breakage an interrupted run may have left."""
+def stale(breakages: Sequence[Breakage], root: Path = PROJECT_ROOT, *, dirty: Collection[str] = ()) -> list[str]:
+    """The breakages whose line is not in their file exactly once, each with how often it is there. A line gone from
+    a file with uncommitted changes (`dirty`), the breakage's own text there instead, is named as a breakage an
+    interrupted run may have left; a replacement that is part of its own line (a breakage that removes something) is
+    there whether or not the breakage is, so such a line is only counted."""
     out = []
     for b in breakages:
         path = root / b.file
         text = _read(path) if path.is_file() else None
         count = -1 if text is None else text.count(b.old)
-        if count == 0 and b.new and b.new in text:
+        if count == 0 and b.file in dirty and b.new and b.new not in b.old and b.new in text:
             out.append(f"{b.id}: its breakage seems left in {b.file} (its replacement is there, its line is not): "
                        f"an interrupted run? undo it from `git diff -- {b.file}`")
         elif count != 1:
@@ -186,7 +188,11 @@ def main(argv: Sequence[str] | None = None, *, root: Path = PROJECT_ROOT, runner
     try:
         breakages = load([k if k.is_absolute() else root / k for k in args.kits], root)
         if args.command == "check":
-            if problems := stale(breakages, root):
+            try:  # a breakage an interrupted run left shows as an uncommitted change
+                dirty = uncommitted(sorted({b.file for b in breakages}), root)
+            except BreakageError:  # no repository: lines are only counted
+                dirty = []
+            if problems := stale(breakages, root, dirty=dirty):
                 print("stale:\n  " + "\n  ".join(problems))
                 return 2
             print(f"{len(breakages)} breakage(s), every line in place")

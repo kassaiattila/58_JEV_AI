@@ -30,11 +30,16 @@ def cmd_email(args: argparse.Namespace) -> int:
 def cmd_email_ingest_server(args: argparse.Namespace) -> int:
     from pathlib import Path
 
-    from jav.domains.email.ingest_server import INBOX_ROOT, serve
+    from jav.domains.email.ingest_server import INBOX_ROOT, IngestKeyError, serve
 
     # 265 (code review SEC-02): `--run` asks JEV of every email: under the command's budget, or earlier answers only
-    with under_budget(args, "email-ingest"):
-        serve(port=args.port, run_flow=args.run, inbox_root=Path(args.inbox) if args.inbox else INBOX_ROOT, token=args.token)
+    try:
+        with under_budget(args, "email-ingest"):
+            serve(port=args.port, run_flow=args.run, inbox_root=Path(args.inbox) if args.inbox else INBOX_ROOT,
+                  token=args.token)
+    except IngestKeyError as exc:  # 284: a configured key the bridge would misread; the message never shows the key
+        print(f"refused: {exc}")
+        return 2
     return 0
 
 

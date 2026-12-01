@@ -240,7 +240,7 @@ def test_a_case_of_a_pack_another_took_the_place_of_runs_on_and_goes_on_as_the_n
     assert [s.id for s in process_runtime.pack_for(following).steps] == ["emails", "statements", "reconcile"]
 
 
-def test_a_resource_an_option_sets_is_the_cases_choice_not_the_processs_own_value(tmp_path, monkeypatch) -> None:
+def test_a_resource_an_option_sets_is_the_cases_choice_not_the_processs_own_value(tmp_path, monkeypatch, caplog) -> None:
     import json
 
     from jav.app import process_settings
@@ -253,6 +253,7 @@ def test_a_resource_an_option_sets_is_the_cases_choice_not_the_processs_own_valu
     own = [{"key": "letter_frame", "value": json.dumps("own_frame"), "setting_id": "s", "version": 1},
            {"key": "send_mode", "value": json.dumps("own_mode"), "setting_id": "t", "version": 1}]
     monkeypatch.setattr(process_settings, "_active_rows", lambda c, pack_id, kind: own if kind == process_settings.RESOURCE else [])
+    monkeypatch.setattr(process_settings, "_overruled_logged", set())
     with store.use_store(tmp_path / "own.sqlite"):
         assert process_settings.effective_resources(process_packs.chosen(pack, {"frame": "other"}))["letter_frame"] == "chosen_frame"
         # the owner's decision of 2026-11-29: an own value from before the choice does not reach the default option's
@@ -267,6 +268,11 @@ def test_a_resource_an_option_sets_is_the_cases_choice_not_the_processs_own_valu
     assert process_packs.chosen(pack, {"frame": "other"}).fixed == ("letter_frame",)
     assert process_packs.chosen(pack, {}).fixed == ("letter_frame",)
     assert pack.option_resources() == {"letter_frame"}
+    # 284 (W8): the overruled own value leaves one trace, by its key only, however often the resources are read
+    lines = [r.getMessage() for r in caplog.records if "does not apply" in r.getMessage()]
+    assert lines == ["process insurance_offer: the active own value of resource letter_frame does not apply, as a choice "
+                     "sets it"]
+    assert "own_frame" not in caplog.text
 
 
 def test_an_own_value_from_before_a_choice_set_the_resource_cannot_be_made_active(tmp_path) -> None:

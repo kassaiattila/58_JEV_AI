@@ -21,7 +21,8 @@ see only the chosen steps; the check (`_problems`) tries every combination (`var
 choices=)` keeps them in the case's data (`choices`; only for a pack that asks some) and `pack_for` narrows by them; a
 taken-over, wrapped or sub-case's case runs on the defaults. A resource any option sets stays the case's
 (`ProcessPack.fixed`: the chosen option's value, or the file's where that option sets none): the process's own value
-does not go over it, not even one saved before the resource became a choice, and the process cannot take or make
+does not go over it, not even one saved before the resource became a choice (such an active value leaves a warning
+in the log, by its key, once per process and resource), and the process cannot take or make
 active one of its own for it (its settings show each option's value, `chosen_at_start`). A pack that took the place of others names them
 (`replaces`, with the choices that make a case of it what theirs was): their files are gone, their cases run on as their
 start's snapshot holds them (`_pack_for_in` falls back to it), their next period is a case of the successor

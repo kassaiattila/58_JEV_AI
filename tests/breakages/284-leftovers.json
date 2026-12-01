@@ -1,0 +1,99 @@
+{
+ "meta": {
+  "stage": "284",
+  "branch": "leftovers-284",
+  "note": "The deliberate breakages of plan 284's stage E (the leftovers), one per switch it adds."
+ },
+ "breakages": [
+  {
+   "id": "breakage-test-path-outside",
+   "file": "jav/devtools/breakages.py",
+   "old": "for named in (entry[\"file\"], *(t.split(\"::\", 1)[0] for t in tests)):",
+   "new": "for named in (entry[\"file\"],):",
+   "tests": [
+    "tests/test_breakages_284.py"
+   ],
+   "why": "a test path outside the repository is refused"
+  },
+  {
+   "id": "breakage-kit-not-an-object",
+   "file": "jav/devtools/breakages.py",
+   "old": "entries = data.get(\"breakages\") if isinstance(data, dict) else None",
+   "new": "entries = data.get(\"breakages\")",
+   "tests": [
+    "tests/test_breakages_284.py"
+   ],
+   "why": "a kit that is no object is refused, not a traceback"
+  },
+  {
+   "id": "breakage-leftover-only-where-provable",
+   "file": "jav/devtools/breakages.py",
+   "old": "if count == 0 and b.file in dirty and b.new and b.new not in b.old and b.new in text:",
+   "new": "if count == 0 and b.new and b.new in text:",
+   "tests": [
+    "tests/test_breakages_284.py"
+   ],
+   "why": "a leftover is named only in a dirty file and for a replacement that is not part of its line"
+  },
+  {
+   "id": "receiver-command-refusal",
+   "file": "jav/domains/email/email_cli.py",
+   "old": "    except IngestKeyError as exc:",
+   "new": "    except ZeroDivisionError as exc:",
+   "tests": [
+    "tests/test_ingest_key_284.py"
+   ],
+   "why": "the receiver command refuses a dashed key with a message"
+  },
+  {
+   "id": "launcher-unreadable-script",
+   "file": "scripts/hooks/run_hook.sh",
+   "old": "elif ! true 2>/dev/null < \"$dir/$script\"; then\n  missing=unreadable\n",
+   "new": "",
+   "tests": [
+    "tests/test_agent_guard_281.py"
+   ],
+   "why": "a hook script that cannot be read is never run (Python's 2 would read as a refusal)"
+  },
+  {
+   "id": "overruled-own-value-logged",
+   "file": "jav/app/process_settings.py",
+   "old": "        log.warning(\"process %s: the active own value of resource %s does not apply, as a choice sets it\", pack.id, key)\n",
+   "new": "",
+   "tests": [
+    "tests/test_process_choices_277.py"
+   ],
+   "why": "an active own value a choice overrules leaves a log line"
+  },
+  {
+   "id": "overruled-own-value-once",
+   "file": "jav/app/process_settings.py",
+   "old": " and (pack.id, k) not in _overruled_logged)",
+   "new": ")",
+   "tests": [
+    "tests/test_process_choices_277.py"
+   ],
+   "why": "the line is written once per process and resource"
+  },
+  {
+   "id": "tracked-texts-nul",
+   "file": "tests/test_project_skills_281.py",
+   "old": ".stdout.split(\"\\0\")\n    return {name: (root / name)",
+   "new": ".stdout.split()\n    return {name: (root / name)",
+   "tests": [
+    "tests/test_project_skills_281.py"
+   ],
+   "why": "git's list is split on NUL, so a spaced or accented path is read whole"
+  },
+  {
+   "id": "tracked-texts-root",
+   "file": "tests/test_project_skills_281.py",
+   "old": "\"*.md\", \".claude/settings.json\"], cwd=root, check=True,",
+   "new": "\"*.md\", \".claude/settings.json\"], cwd=ROOT, check=True,",
+   "tests": [
+    "tests/test_project_skills_281.py"
+   ],
+   "why": "the helper reads the repository it is given"
+  }
+ ]
+}
