@@ -153,27 +153,39 @@ def test_a_file_dated_outside_zips_range_is_kept_not_refused(db) -> None:
         assert z.getinfo("old.md").date_time[0] == 1980  # the nearest date ZIP can hold
 
 
-def _linked_backup(db: Path, make) -> tuple[dict, Path, Path]:
-    """A further folder with a linked sub-folder (made by `make(link, target)`), backed up; the link removed after."""
+def _linked_backup(db: Path, make, monkeypatch) -> tuple[dict, Path, Path, list[Path]]:
+    """A further folder with a linked sub-folder (made by `make(link, target)`), backed up while every folder the walk
+    enters is noted; the link removed after."""
     elsewhere = _folder(db / "elsewhere", {"far.md": "invented"})
     plugin = _folder(db / "plugin", {"plan.md": "invented"})
     link = plugin / "linked"
     remove = make(link, elsewhere)
+    entered: list[Path] = []
+    real_walk = os.walk
+
+    def noted(top, *args, **kwargs):
+        for base, dirs, names in real_walk(top, *args, **kwargs):
+            entered.append(Path(base))
+            yield base, dirs, names
+
+    monkeypatch.setattr(backup.os, "walk", noted)
     try:
         m = backup.backup(out_root=db / "local", keep=2, with_docs=True, docs_root=db / "project", extra_docs=[plugin])
     finally:
         remove(link)  # the link itself, never what it points to
-    return m, link, elsewhere
+    return m, link, elsewhere, entered
 
 
-def _assert_named(m: dict, link: Path, elsewhere: Path) -> None:
+def _assert_named(m: dict, link: Path, elsewhere: Path, entered: list[Path]) -> None:
     entry = _entry(m, 1)
-    assert not m["ok"] and m["store_ok"] and entry["integrity"].startswith("LinkedFolderError: a linked sub-folder")
-    assert str(link) in entry["integrity"] and (elsewhere / "far.md").is_file()
+    assert not m["ok"] and m["store_ok"]
+    assert entry["integrity"] == f"LinkedFolderError: a linked sub-folder is not followed: {link}"
+    assert entered == [link.parent]  # the linked folder is never walked into
+    assert (elsewhere / "far.md").is_file()
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="a junction is a Windows folder link")
-def test_a_junction_is_named_not_followed(db) -> None:
+def test_a_junction_is_named_not_followed(db, monkeypatch) -> None:
     """`os.walk` would enter a junction (it is no symbolic link to `os.path.islink`) and archive what lies outside."""
     import _winapi
 
@@ -181,10 +193,10 @@ def test_a_junction_is_named_not_followed(db) -> None:
         _winapi.CreateJunction(str(target), str(link))
         return os.rmdir
 
-    _assert_named(*_linked_backup(db, junction))
+    _assert_named(*_linked_backup(db, junction, monkeypatch))
 
 
-def test_a_symbolic_link_is_named_not_left_out(db) -> None:
+def test_a_symbolic_link_is_named_not_left_out(db, monkeypatch) -> None:
     """`os.walk` lists a symbolically linked folder but never enters it: its files would be left out silently."""
     def symlink(link: Path, target: Path):
         try:
@@ -193,7 +205,7 @@ def test_a_symbolic_link_is_named_not_left_out(db) -> None:
             pytest.skip(f"no symbolic link here: {exc}")
         return os.rmdir if sys.platform == "win32" else os.unlink
 
-    _assert_named(*_linked_backup(db, symlink))
+    _assert_named(*_linked_backup(db, symlink, monkeypatch))
 
 
 def test_a_folder_seen_as_a_symbolic_link_is_named_on_every_machine(db, monkeypatch) -> None:
@@ -252,6 +264,21 @@ def test_an_error_that_cannot_take_the_files_name_is_named_through_its_base(db, 
     m = backup.backup(out_root=db / "local", keep=2, with_docs=True, docs_root=db / "project", extra_docs=[plugin])
     entry = _entry(m, 1)
     assert m["store_ok"] and entry["integrity"].startswith(f"ValueError: UnicodeEncodeError: {plugin / 'plan.md'}: ")
+
+
+def test_an_os_error_that_cannot_take_the_files_name_is_named_through_its_base(db, monkeypatch) -> None:
+    plugin = _folder(db / "plugin", {"plan.md": "invented"})
+
+    class OddDeviceError(OSError):  # an invented error whose class takes two arguments, never one
+        def __init__(self, device, detail):
+            super().__init__(f"{device}: {detail}")
+
+    def odd(self, filename, arcname=None, *args, **kwargs):
+        raise OddDeviceError("disk", "not ready")
+
+    monkeypatch.setattr(zipfile.ZipFile, "write", odd)
+    m = backup.backup(out_root=db / "local", keep=2, with_docs=True, docs_root=db / "project", extra_docs=[plugin])
+    assert _entry(m, 1)["integrity"].startswith(f"OSError: OddDeviceError: {plugin / 'plan.md'}: ")
 
 
 def test_the_tests_never_see_the_machines_further_folders() -> None:

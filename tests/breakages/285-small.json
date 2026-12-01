@@ -335,6 +335,26 @@
     "tests/test_backup_extra_docs_285.py"
    ],
    "why": "an error that cannot take the file's name is named through its base"
+  },
+  {
+   "id": "extra-docs-linked-not-entered",
+   "file": "jav/runtime/backup.py",
+   "old": "                dirs.remove(name)\n",
+   "new": "",
+   "tests": [
+    "tests/test_backup_extra_docs_285.py"
+   ],
+   "why": "a linked sub-folder is never walked into"
+  },
+  {
+   "id": "archive-member-error-os-base",
+   "file": "jav/runtime/backup.py",
+   "old": "(OSError if isinstance(exc, OSError) else ValueError)",
+   "new": "ValueError",
+   "tests": [
+    "tests/test_backup_extra_docs_285.py"
+   ],
+   "why": "an OS error that cannot take a message is named through OSError"
   }
  ]
 }
