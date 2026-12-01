@@ -232,10 +232,10 @@ def test_the_parts_of_one_state_add_up_to_the_whole_suite(tmp_path) -> None:
 def test_another_state_a_failed_part_and_a_broken_record_do_not_count(tmp_path) -> None:
     runs = tmp_path / "runs"
     _record(runs, "a_1", python=[1, 2], python_ok=True)
-    _record(runs, "a_2", python=[2, 2], python_ok=True, state="other")
-    _record(runs, "a_3", python=[2, 2], python_ok=False)
-    (runs / "a_4").mkdir()
-    (runs / "a_4" / "record.json").write_text('{"state": "s1", "pyth', encoding="utf-8")  # a run stopped mid-write
+    _record(runs, "a_2", python=[2, 2], python_ok=False)
+    (runs / "a_3").mkdir()
+    (runs / "a_3" / "record.json").write_text('{"state": "s1", "pyth', encoding="utf-8")  # a run stopped mid-write
+    _record(runs, "a_4", python=[2, 2], python_ok=True, state="other")  # the latest, but of other code
     assert test_worktree.coverage("s1", runs) == "this code state (s1): Python parts 1 of 2 green; UI not run"
 
 
