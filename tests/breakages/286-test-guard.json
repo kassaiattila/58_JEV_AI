@@ -588,8 +588,8 @@
   {
    "id": "worktree-prunes-itself",
    "file": "jav/devtools/test_worktree.py",
-   "old": "files=files, prune=False,",
-   "new": "files=files, prune=True,",
+   "old": "prune=False, shard=ui_part)",
+   "new": "prune=True, shard=ui_part)",
    "tests": [
     "tests/test_test_parts_286.py"
    ],
@@ -694,6 +694,156 @@
     "tests/test_breakages_ui_286.py"
    ],
    "why": "the check goes on beside a running breakage run"
+  },
+  {
+   "id": "worktree-prunes-its-runs",
+   "file": "jav/devtools/test_worktree.py",
+   "old": "    prune_runs(state if state is not None else before)  # the runs of the state being tested stay either way\n",
+   "new": "",
+   "tests": [
+    "tests/test_test_parts_286.py"
+   ],
+   "why": "a run prunes its run folders"
+  },
+  {
+   "id": "worktree-prunes-by-state",
+   "file": "jav/devtools/test_worktree.py",
+   "old": "prune_runs(state if state is not None else before)",
+   "new": "prune_runs(None)",
+   "tests": [
+    "tests/test_test_parts_286.py"
+   ],
+   "why": "a run keeps every run of its own code state"
+  },
+  {
+   "id": "process-list-time-limit",
+   "file": "jav/devtools/test_worktree.py",
+   "old": "                           timeout=PROCESS_LIST_TIMEOUT_S, check=False)",
+   "new": "                           check=False)",
+   "tests": [
+    "tests/test_test_parts_286.py"
+   ],
+   "why": "the process list has a time limit"
+  },
+  {
+   "id": "state-taken-before-the-copy",
+   "file": "jav/devtools/test_worktree.py",
+   "old": "    before = state_digest()\n    state: str | None = before\n    path, head, changed = prepare(worktree)\n",
+   "new": "    path, head, changed = prepare(worktree)\n    before = state_digest()\n    state: str | None = before\n",
+   "tests": [
+    "tests/test_test_parts_286.py"
+   ],
+   "why": "the code state is read before the work is copied"
+  },
+  {
+   "id": "cut-short-record-has-no-state",
+   "file": "jav/devtools/test_worktree.py",
+   "old": "    except (OSError, ValueError):\n        return None  # no record",
+   "new": "    except OSError:\n        return None  # no record",
+   "tests": [
+    "tests/test_test_parts_286.py"
+   ],
+   "why": "a cut-short record belongs to no state"
+  },
+  {
+   "id": "run-tests-can-leave-out-pytest",
+   "file": "jav/devtools/preflight.py",
+   "old": "prune=prune) if python else None",
+   "new": "prune=prune)",
+   "tests": [
+    "tests/test_test_parts_286.py"
+   ],
+   "why": "a UI part leaves pytest out"
+  },
+  {
+   "id": "run-tests-can-leave-out-the-ui",
+   "file": "jav/devtools/preflight.py",
+   "old": "shard=shard) if ui else None",
+   "new": "shard=shard)",
+   "tests": [
+    "tests/test_test_parts_286.py"
+   ],
+   "why": "a Python part leaves the UI out"
+  },
+  {
+   "id": "run-tests-passes-the-files",
+   "file": "jav/devtools/preflight.py",
+   "old": "files=files, max_workers=max_workers,",
+   "new": "files=None, max_workers=max_workers,",
+   "tests": [
+    "tests/test_test_parts_286.py"
+   ],
+   "why": "a part's files reach pytest"
+  },
+  {
+   "id": "run-tests-passes-the-shard",
+   "file": "jav/devtools/preflight.py",
+   "old": "ui_dir=root / \"ui\", shard=shard)",
+   "new": "ui_dir=root / \"ui\", shard=None)",
+   "tests": [
+    "tests/test_test_parts_286.py"
+   ],
+   "why": "a UI part's share reaches vitest"
+  },
+  {
+   "id": "prune-keeps-the-state-set-out",
+   "file": "jav/devtools/test_worktree.py",
+   "old": "prune_runs(state if state is not None else before)",
+   "new": "prune_runs(state)",
+   "tests": [
+    "tests/test_test_parts_286.py"
+   ],
+   "why": "a run whose work changed while copied keeps the state it set out to test"
+  },
+  {
+   "id": "records-in-finish-order",
+   "file": "jav/devtools/test_worktree.py",
+   "old": "    records.sort(key=lambda r: r.get(\"finished\") if isinstance(r.get(\"finished\"), (int, float)) else 0)\n",
+   "new": "",
+   "tests": [
+    "tests/test_test_parts_286.py"
+   ],
+   "why": "the runs count in the order they finished"
+  },
+  {
+   "id": "run-refuses-parts-out-of-range",
+   "file": "jav/devtools/test_worktree.py",
+   "old": "        if given is not None and not 1 <= given[0] <= given[1] <= MAX_PARTS:\n",
+   "new": "        if given is not None and given[1] > MAX_PARTS:\n",
+   "tests": [
+    "tests/test_test_parts_286.py"
+   ],
+   "why": "a part out of range is refused"
+  },
+  {
+   "id": "coverage-split-in-range",
+   "file": "jav/devtools/test_worktree.py",
+   "old": "            and 1 <= which[0] <= which[1] <= MAX_PARTS)\n",
+   "new": "            and True)\n",
+   "tests": [
+    "tests/test_test_parts_286.py"
+   ],
+   "why": "a split out of range proves nothing"
+  },
+  {
+   "id": "closing-text-from-valid-records",
+   "file": "jav/devtools/test_worktree.py",
+   "old": "    valid = [r[kind] for r in records if r[kind] == \"all\" or _split(r[kind])]\n",
+   "new": "    valid = [r[kind] for r in records]\n",
+   "tests": [
+    "tests/test_test_parts_286.py"
+   ],
+   "why": "the closing text reads only valid records"
+  },
+  {
+   "id": "record-has-its-finish-time",
+   "file": "jav/devtools/test_worktree.py",
+   "old": ", \"finished\": time.time()}",
+   "new": "}",
+   "tests": [
+    "tests/test_test_parts_286.py"
+   ],
+   "why": "a record says when its run finished"
   }
  ]
 }

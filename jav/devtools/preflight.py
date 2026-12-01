@@ -268,14 +268,18 @@ def _ui_static_checks(ui_dir: Path, tsc_bin: Path) -> str | None:
     return None
 
 
-def run_tests(folder: Path, *, root: Path = PROJECT_ROOT, env: dict[str, str] | None = None) -> tuple[tuple[bool, str], tuple[bool, str] | None]:
+def run_tests(folder: Path, *, root: Path = PROJECT_ROOT, env: dict[str, str] | None = None, python: bool = True,
+              ui: bool = True, files: Sequence[str] | None = None, max_workers: int | None = None, prune: bool = True,
+              shard: tuple[int, int] | None = None) -> tuple[tuple[bool, str] | None, tuple[bool, str] | None]:
     """189: pytest and the UI checks at the same time (both are subprocesses, each waited for in its own thread), their
     raw outputs in the same folder: (pytest's result, the UI's result or None when it is not installed). 231: `root`
-    and `env` run both in another working tree."""
+    and `env` run both in another working tree. 286: either half may be left out (its result is then None), and a
+    part's options go to `run_pytest` (`files`, `max_workers`, `prune`) and `run_ui_checks` (`shard`)."""
     with ThreadPoolExecutor(max_workers=2) as pool:
-        tests = pool.submit(run_pytest, folder, root=root, env=env)
-        ui = pool.submit(run_ui_checks, folder, ui_dir=root / "ui")
-        return tests.result(), ui.result()
+        tests = pool.submit(run_pytest, folder, root=root, env=env, files=files, max_workers=max_workers,
+                            prune=prune) if python else None
+        checks = pool.submit(run_ui_checks, folder, ui_dir=root / "ui", shard=shard) if ui else None
+        return (tests.result() if tests is not None else None), (checks.result() if checks is not None else None)
 
 
 def latest_handoff() -> tuple[Path | None, int]:
@@ -437,7 +441,9 @@ def preflight(*, skip_pytest: bool = False) -> int:
 
     if not skip_pytest:
         with full_run_lock():
-            (ok, summary), ui = run_tests(log_folder())
+            tests, ui = run_tests(log_folder())
+        assert tests is not None  # pytest runs unless told otherwise
+        ok, summary = tests
         results.append(("pytest", ok, summary))
         results.append(("interface", ui[0], ui[1]) if ui else ("interface", True, "skipped (ui/node_modules is not installed)"))
 

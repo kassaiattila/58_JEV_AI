@@ -42,7 +42,7 @@ from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from jav.core import lock
+from jav.core import jsonfile, lock
 from jav.core.config import PROJECT_ROOT
 
 Runner = Callable[[Sequence[str]], tuple[int, str]]  # the tests to run -> pytest's exit code (0: pass) and output
@@ -239,13 +239,9 @@ def _text_digest(text: str) -> str:
 
 def _note(root: Path, b: Breakage, original: str, broken: str) -> None:
     """286: the note of a breakage about to be applied, written whole before the file is touched."""
-    note = root / NOTE
-    note.parent.mkdir(parents=True, exist_ok=True)
-    draft = note.with_name(note.name + ".tmp")
-    draft.write_text(json.dumps({"id": b.id, "kit": b.kit, "file": b.file, "original": original,
-                                 "broken_sha256": _text_digest(broken), "pid": os.getpid(),
-                                 "started": time.strftime("%Y-%m-%dT%H:%M:%S")}), encoding="utf-8")
-    os.replace(draft, note)
+    jsonfile.write_atomic(root / NOTE, {"id": b.id, "kit": b.kit, "file": b.file, "original": original,
+                                        "broken_sha256": _text_digest(broken), "pid": os.getpid(),
+                                        "started": time.strftime("%Y-%m-%dT%H:%M:%S")})
 
 
 def restore_left(root: Path = PROJECT_ROOT) -> str | None:

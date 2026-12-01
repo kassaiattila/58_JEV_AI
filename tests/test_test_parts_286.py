@@ -189,8 +189,10 @@ def test_a_python_part_runs_only_its_files_and_keeps_a_record(stand_ins) -> None
     assert lines[1:3] == ["pytest part 2/8 (1 file(s)): 3 passed",
                           "UI: not run (a Python part; the UI's parts go with --ui-part)"]
     assert lines[3] == "this code state (0123456789abcdef): Python parts 2 of 8 green; UI not run"
-    assert _record_of(folder) == {"state": "0123456789abcdef", "commit": "a" * 40, "python": [2, 8],
-                                  "python_ok": True, "ui": None, "ui_ok": None}
+    record = _record_of(folder)
+    assert isinstance(record.pop("finished"), float)
+    assert record == {"state": "0123456789abcdef", "commit": "a" * 40, "python": [2, 8], "python_ok": True, "ui": None,
+                      "ui_ok": None}
     assert (folder / "summary.txt").read_text(encoding="utf-8").splitlines() == lines
 
 
@@ -217,6 +219,13 @@ def test_both_parts_run_side_by_side_and_a_whole_run_is_unchanged(stand_ins) -> 
     assert ok and stand_ins["ui"] == [] and not any(line.startswith("UI:") for line in lines)
 
 
+@pytest.mark.parametrize("kw", [{"part": (1, 0)}, {"part": (0, 3)}, {"ui_part": (2, 1)}, {"part": (1, 65)}])
+def test_a_part_out_of_range_is_refused_before_anything_runs(stand_ins, kw) -> None:
+    with pytest.raises(WorktreeError, match="a part needs 1 <= K <= N"):
+        test_worktree.run(**kw)
+    assert stand_ins["pytest"] == [] and stand_ins["ui"] == []
+
+
 def test_a_ui_part_cannot_go_with_no_ui(stand_ins) -> None:
     with pytest.raises(WorktreeError, match="cannot go with --no-ui"):
         test_worktree.run(ui=False, ui_part=(1, 3))
@@ -237,12 +246,36 @@ def test_a_failed_ui_result_fails_the_run_and_its_record(stand_ins, monkeypatch,
     assert not ok and _record_of(folder)["ui_ok"] is False and "UI: 1 failed" in lines
 
 
-def test_work_changed_while_it_was_copied_counts_for_no_state(stand_ins, monkeypatch) -> None:
-    states = iter(["0123456789abcdef", "fedcba9876543210"])
-    monkeypatch.setattr(test_worktree, "state_digest", lambda: next(states))
+def test_work_changed_while_it_was_copied_counts_for_no_state(stand_ins, monkeypatch, tmp_path) -> None:
+    work = {"state": "0123456789abcdef"}
+
+    def prepare(_worktree):
+        work["state"] = "fedcba9876543210"  # a file saved while the work was copied
+        return tmp_path / "wt", "a" * 40, 2
+
+    monkeypatch.setattr(test_worktree, "state_digest", lambda: work["state"])
+    monkeypatch.setattr(test_worktree, "prepare", prepare)
+    monkeypatch.setattr(preflight, "KEEP_LOGS", 1)
+    for i in range(3):  # parts of the state the run set out to test stay
+        _run_folder(tmp_path / "runs", f"20200101_00000{i}_1", "0123456789abcdef")
     ok, lines, folder = test_worktree.run(part=(1, 8))
+    assert [f"20200101_00000{i}_1" for i in range(3)] == sorted(p.name for p in (tmp_path / "runs").iterdir())[:3]
     assert ok and not (folder / "record.json").exists()
     assert lines[-1] == "the work changed while it was copied: this run counts for no code state"
+
+
+def test_a_run_prunes_the_other_states_runs_and_keeps_its_own(stand_ins, monkeypatch, tmp_path) -> None:
+    runs = tmp_path / "runs"
+    monkeypatch.setattr(preflight, "KEEP_LOGS", 2)
+    for i in range(3):
+        _run_folder(runs, f"20200101_00000{i}_1", "0123456789abcdef")  # older parts of the state now tested
+    for i in range(4):
+        _run_folder(runs, f"20200102_00000{i}_1", "another")
+    ok, lines, folder = test_worktree.run(part=(1, 8))
+    kept = sorted(p.name for p in runs.iterdir())
+    assert [f"20200101_00000{i}_1" for i in range(3)] == kept[:3] and folder.name in kept
+    assert kept[3:5] == ["20200102_000002_1", "20200102_000003_1"] and len(kept) == 6
+    assert lines[-1].endswith("Python parts 1 of 8 green; UI not run")
 
 
 def test_a_failed_part_fails_the_run_and_its_record(stand_ins, monkeypatch) -> None:
@@ -280,6 +313,21 @@ def test_another_state_a_failed_part_and_a_broken_record_do_not_count(tmp_path) 
     (runs / "a_3" / "record.json").write_text('{"state": "s1", "pyth', encoding="utf-8")  # a run stopped mid-write
     _record(runs, "a_4", python=[2, 2], python_ok=True, state="other")  # the latest, but of other code
     assert test_worktree.coverage("s1", runs) == "this code state (s1): Python parts 1 of 2 green; UI not run"
+
+
+def test_the_runs_count_in_the_order_they_finished_not_by_folder_name(tmp_path) -> None:
+    """The folders are named in local time, which goes back an hour once a year."""
+    runs = tmp_path / "runs"
+    _record(runs, "f_1", python=[1, 1], python_ok=False, finished=2000.0)  # sorts first, finished last
+    _record(runs, "f_2", python=[1, 1], python_ok=True, finished=1000.0)
+    assert "Python no part of 1 green" in test_worktree.coverage("s1", runs)
+
+
+def test_a_split_out_of_range_proves_nothing(tmp_path) -> None:
+    runs = tmp_path / "runs"
+    _record(runs, "g_1", python=[1, 0], python_ok=True)
+    _record(runs, "g_2", python=[0, 0], python_ok=True)
+    assert test_worktree.coverage("s1", runs) == "this code state (s1): Python not green; UI not run"
 
 
 def test_a_later_run_of_a_part_replaces_an_earlier_one(tmp_path) -> None:
@@ -338,6 +386,7 @@ def test_the_runs_of_the_tested_state_are_never_pruned(tmp_path, monkeypatch) ->
         _run_folder(runs, f"20261201_10{i:02d}00_1", "s1")  # the oldest: a split of this state
     for i in range(6):
         _run_folder(runs, f"20261201_11{i:02d}00_1", "other" if i % 2 else None)
+    (runs / "20261201_110000_1" / "record.json").write_text('{"state": "s1", "pyth', encoding="utf-8")  # cut short
     removed = test_worktree.prune_runs("s1", runs)
     assert removed == ["20261201_110000_1", "20261201_110100_1", "20261201_110200_1"]
     assert sorted(p.name for p in runs.iterdir()) == [f"20261201_10{i:02d}00_1" for i in range(5)] + [
@@ -395,7 +444,8 @@ def test_both_process_lists_are_read_on_any_machine() -> None:
 
 def test_a_process_list_that_does_not_answer_in_time_is_unknown(monkeypatch) -> None:
     def slow(cmd, **kw):
-        raise subprocess.TimeoutExpired(cmd, kw.get("timeout", 30))
+        assert kw["timeout"] == test_worktree.PROCESS_LIST_TIMEOUT_S  # a list that never answers must not hold the run
+        raise subprocess.TimeoutExpired(cmd, kw["timeout"])
 
     monkeypatch.setattr(test_worktree.subprocess, "run", slow)
     assert test_worktree.running_processes() is None

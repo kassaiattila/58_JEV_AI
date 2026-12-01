@@ -30,10 +30,9 @@ import shutil
 import subprocess
 import time
 from collections.abc import Iterable
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path, PurePosixPath
 
-from jav.core import doc_scope
+from jav.core import doc_scope, jsonfile
 from jav.core.config import LEGACY_ROOT_ENV, OLD_PROJECT_ROOT, PROJECT_ROOT
 from jav.core.digest import file_sha256
 from jav.devtools import preflight
@@ -49,6 +48,7 @@ MAX_PARTS = 64
 WHOLE_RUN_GB = preflight.MAX_TEST_WORKERS * preflight.GB_PER_TEST_WORKER + 2.0
 RECORD = "record.json"
 WATCHED_PROCESSES = ("python", "node")
+PROCESS_LIST_TIMEOUT_S = 30  # a process list that does not answer must not hold the run before it starts
 
 
 class WorktreeError(RuntimeError):
@@ -171,7 +171,8 @@ def running_processes() -> dict[str, int] | None:
     windows = os.name == "nt"
     cmd = ["tasklist", "/FO", "CSV", "/NH"] if windows else ["ps", "-A", "-o", "comm="]
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30, check=False)
+        r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           timeout=PROCESS_LIST_TIMEOUT_S, check=False)
     except (OSError, subprocess.SubprocessError):  # no such program, or it did not answer in time
         return None
     if r.returncode != 0:
@@ -218,12 +219,21 @@ def coverage(state: str, runs: Path | None = None) -> str:
             continue  # a record cut short (a stopped run): it proves nothing
         if isinstance(record, dict) and record.get("state") == state:
             records.append(record)
+    # by when each run finished, in seconds since the epoch: the folders are named in local time, which goes back an
+    # hour once a year (a record without the time sorts first, in its folder's order)
+    records.sort(key=lambda r: r.get("finished") if isinstance(r.get("finished"), (int, float)) else 0)
     said, complete = [], True
     for kind, label in (("python", "Python"), ("ui", "UI")):
         text, green = _coverage_of(kind, [r for r in records if r.get(kind) is not None])
         said.append(f"{label} {text}")
         complete = complete and green
     return f"this code state ({state}): " + "; ".join(said) + ("; the whole suite is green" if complete else "")
+
+
+def _split(which: object) -> bool:
+    """A record's part `[K, N]` within range (1 <= K <= N <= `MAX_PARTS`)."""
+    return (isinstance(which, list) and len(which) == 2 and all(isinstance(x, int) for x in which)
+            and 1 <= which[0] <= which[1] <= MAX_PARTS)
 
 
 def _coverage_of(kind: str, records: list[dict[str, object]]) -> tuple[str, bool]:
@@ -237,7 +247,7 @@ def _coverage_of(kind: str, records: list[dict[str, object]]) -> tuple[str, bool
             whole = ok
             if not ok:  # a red whole run withdraws every split before it
                 parts = {}
-        elif isinstance(which, list) and len(which) == 2 and all(isinstance(x, int) for x in which):
+        elif _split(which):  # a split out of range proves nothing
             k, n = which
             if not ok:  # a red part withdraws an earlier green whole run and the other splits
                 if whole:
@@ -249,7 +259,10 @@ def _coverage_of(kind: str, records: list[dict[str, object]]) -> tuple[str, bool
     for n, done in sorted(parts.items()):
         if all(done.get(k) for k in range(1, n + 1)):
             return f"every part of {n} green", True
-    latest = records[-1][kind]
+    valid = [r[kind] for r in records if r[kind] == "all" or _split(r[kind])]
+    if not valid:
+        return "not green", False
+    latest = valid[-1]
     if not isinstance(latest, list):
         return "whole suite not green", False
     green = sorted(k for k, ok in parts.get(latest[1], {}).items() if ok)
@@ -287,6 +300,9 @@ def run(*, ui: bool = True, worktree: Path = WORKTREE, part: tuple[int, int] | N
 
     if ui_part is not None and not ui:
         raise WorktreeError("a UI part runs the UI tests: it cannot go with --no-ui")
+    for given in (part, ui_part):  # the command line refuses these too (`parse_part`)
+        if given is not None and not 1 <= given[0] <= given[1] <= MAX_PARTS:
+            raise WorktreeError(f"a part needs 1 <= K <= N <= {MAX_PARTS}: {given[0]}/{given[1]}")
     try:
         with preflight.full_run_lock():
             return _run(ui=ui, worktree=worktree, part=part, ui_part=ui_part)
@@ -296,7 +312,8 @@ def run(*, ui: bool = True, worktree: Path = WORKTREE, part: tuple[int, int] | N
 
 def _run(*, ui: bool, worktree: Path, part: tuple[int, int] | None,
          ui_part: tuple[int, int] | None) -> tuple[bool, list[str], Path]:
-    state: str | None = state_digest()
+    before = state_digest()
+    state: str | None = before
     path, head, changed = prepare(worktree)
     if state_digest() != state:  # a file saved while the work was copied: the copy may hold either version
         state = None
@@ -306,12 +323,9 @@ def _run(*, ui: bool, worktree: Path, part: tuple[int, int] | None,
     python = part is not None or ui_part is None
     with_ui = ui and (ui_part is not None or part is None)
     files = part_files(path, part) if part is not None else None
-    with ThreadPoolExecutor(max_workers=2) as pool:  # 189: side by side, each waited for in its own thread
-        tests = pool.submit(preflight.run_pytest, folder, root=path, env=env, files=files, prune=False,
-                            max_workers=PART_TEST_WORKERS if part is not None else None) if python else None
-        checks = pool.submit(preflight.run_ui_checks, folder, ui_dir=path / "ui", shard=ui_part) if with_ui else None
-        tests_result = tests.result() if tests is not None else None
-        ui_result = checks.result() if checks is not None else None
+    tests_result, ui_result = preflight.run_tests(folder, root=path, env=env, python=python, ui=with_ui, files=files,
+                                                  max_workers=PART_TEST_WORKERS if part is not None else None,
+                                                  prune=False, shard=ui_part)
     lines = [f"commit {head[:7]} + {changed} changed file(s), worktree {path}"]
     if tests_result is None:
         lines.append("pytest: not run (a UI part)")
@@ -331,14 +345,14 @@ def _run(*, ui: bool, worktree: Path, part: tuple[int, int] | None,
               "python": list(part) if part is not None else ("all" if python else None),
               "python_ok": tests_result[0] if tests_result is not None else None,
               "ui": None if ui_result is None else (list(ui_part) if ui_part is not None else "all"),
-              "ui_ok": ui_result[0] if ui_result is not None else None}
+              "ui_ok": ui_result[0] if ui_result is not None else None, "finished": time.time()}
     if state is not None:
-        (folder / RECORD).write_text(json.dumps(record) + "\n", encoding="utf-8")
+        jsonfile.write_atomic(folder / RECORD, record)  # whole or not at all
         lines.append(coverage(state))
     else:
         lines.append("the work changed while it was copied: this run counts for no code state")
     (folder / "summary.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
-    prune_runs(state)
+    prune_runs(state if state is not None else before)  # the runs of the state being tested stay either way
     return ok, lines, folder
 
 
