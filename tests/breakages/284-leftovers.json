@@ -94,6 +94,56 @@
     "tests/test_project_skills_281.py"
    ],
    "why": "the helper reads the repository it is given"
+  },
+  {
+   "id": "check-reads-git-state",
+   "file": "jav/devtools/breakages.py",
+   "old": "                dirty = uncommitted(sorted({b.file for b in breakages}), root)\n",
+   "new": "                dirty = []\n",
+   "tests": [
+    "tests/test_breakages_284.py"
+   ],
+   "why": "the check reads the files' git state to name a breakage left in place"
+  },
+  {
+   "id": "check-falls-back-with-a-note",
+   "file": "jav/devtools/breakages.py",
+   "old": "                print(f\"note: {exc}; a breakage left in place is not told from a stale line\")\n",
+   "new": "",
+   "tests": [
+    "tests/test_breakages_284.py"
+   ],
+   "why": "without a repository or git, the check says so before counting lines"
+  },
+  {
+   "id": "check-falls-back",
+   "file": "jav/devtools/breakages.py",
+   "old": "            except BreakageError as exc:  # no repository or no git: said, then lines are only counted\n",
+   "new": "            except ZeroDivisionError as exc:\n",
+   "tests": [
+    "tests/test_breakages_284.py"
+   ],
+   "why": "without a repository or git, the check still counts lines"
+  },
+  {
+   "id": "git-cannot-start",
+   "file": "jav/devtools/breakages.py",
+   "old": "    except OSError as exc:  # no git to run\n",
+   "new": "    except ZeroDivisionError as exc:\n",
+   "tests": [
+    "tests/test_breakages_284.py"
+   ],
+   "why": "git that cannot start is a refusal, never a traceback"
+  },
+  {
+   "id": "overruled-own-value-per-process",
+   "file": "jav/app/process_settings.py",
+   "old": " and (pack.id, k) not in _overruled_logged)",
+   "new": " and k not in {seen for _, seen in _overruled_logged})",
+   "tests": [
+    "tests/test_process_choices_277.py"
+   ],
+   "why": "each process logs its own overruled value"
   }
  ]
 }
