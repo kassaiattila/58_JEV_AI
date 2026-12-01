@@ -69,10 +69,11 @@ def _changed(entry, change) -> None:
     lambda d: d.update(page_sizes=595),  # a number would raise where the sizes are read
     lambda d: d["words"][0][0].update(x0=float("nan")),
     lambda d: d["signals"].update(low_conf_ratio=float("inf")),
+    lambda d: d.update(page_sizes=[[0, 842.0]]),  # the word layer divides by it
 ], ids=["word-side", "word-text", "word-number", "signal-low", "signal-mean", "line-text", "layout", "page-count",
         "page-count-fraction", "page-count-flag", "engine-version", "engine", "words-not-a-list", "page-size-not-a-pair",
         "page-size-short", "page-size-number", "page-count-negative", "page-sizes-not-a-list", "word-nan",
-        "signal-infinite"])
+        "signal-infinite", "page-size-zero"])
 def test_a_whole_documents_changed_entry_is_recognised_again(recognised, change, caplog):
     source, entry, runs = recognised
     _changed(entry, change)
