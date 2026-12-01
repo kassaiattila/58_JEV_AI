@@ -192,9 +192,14 @@ def word(data: bytes, parts: dict, reading: Reading):
                 seen_parts.add(part_name)
     for name, content in parts.items():
         lower = name.lower()  # 284 (W5): its target is not read; spelt as the package check reads it
-        if lower.startswith("word/_rels/") and lower.endswith(".rels") and any(
-                node.attrib.get("TargetMode", "").lower() == "external" for node in xml(content).iter()):
-            reading.issue("unread_content", f"External Word hyperlink retained in original; not followed: {name}")
+        if lower.startswith("word/_rels/") and lower.endswith(".rels"):
+            kinds = {node.attrib.get("Type", "").rsplit("/", 1)[-1] for node in xml(content).iter()
+                     if node.attrib.get("TargetMode", "").lower() == "external"}
+            if "attachedTemplate" in kinds:  # 285: the template it was made from, a path never opened
+                reading.issue("unread_content",
+                              f"External Word template reference retained in original; not followed: {name}")
+            if kinds - {"attachedTemplate"}:
+                reading.issue("unread_content", f"External Word hyperlink retained in original; not followed: {name}")
         if "/media/" in name and name not in seen_images:
             reading.child(name, content)
             reading.issue("unread_content", f"Media without a mapped host: {name}")
