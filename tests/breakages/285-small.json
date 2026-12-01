@@ -1,0 +1,169 @@
+{
+ "meta": {
+  "stage": "285",
+  "branch": "small-285",
+  "note": "The deliberate breakages of plan 285's stage A (the small items), one per switch it adds."
+ },
+ "breakages": [
+  {
+   "id": "git-message-one-line",
+   "file": "jav/devtools/breakages.py",
+   "old": "    flat = \" \".join(text.split())\n",
+   "new": "    flat = text.strip()\n",
+   "tests": [
+    "tests/test_breakages_284.py"
+   ],
+   "why": "git's message is flattened to one line"
+  },
+  {
+   "id": "git-message-empty",
+   "file": "jav/devtools/breakages.py",
+   "old": "    if not flat:\n",
+   "new": "    if False:\n",
+   "tests": [
+    "tests/test_breakages_284.py"
+   ],
+   "why": "an empty message is named by git's exit code"
+  },
+  {
+   "id": "git-message-cut-marked",
+   "file": "jav/devtools/breakages.py",
+   "old": "flat[:limit] + \" [...]\"",
+   "new": "flat[:limit]",
+   "tests": [
+    "tests/test_breakages_284.py"
+   ],
+   "why": "a cut message says so"
+  },
+  {
+   "id": "git-output-utf8",
+   "file": "jav/devtools/breakages.py",
+   "old": "                                text=True, encoding=\"utf-8\", errors=\"replace\", check=False)\n    except OSError",
+   "new": "                                text=True, check=False)\n    except OSError",
+   "tests": [
+    "tests/test_breakages_284.py"
+   ],
+   "why": "git's output is read as UTF-8, whatever the code page"
+  },
+  {
+   "id": "word-template-inert",
+   "file": "jav/documents/readers/limits.py",
+   "old": "        inert = inert or (\"word/document.xml\" in parts and name == WORD_SETTINGS_RELS\n",
+   "new": "        inert = inert or (False and name == WORD_SETTINGS_RELS\n",
+   "tests": [
+    "tests/test_word_hyperlink_284.py"
+   ],
+   "why": "a Word document's attached template does not exclude it"
+  },
+  {
+   "id": "word-template-settings-only",
+   "file": "jav/documents/readers/limits.py",
+   "old": "and name == WORD_SETTINGS_RELS\n",
+   "new": "and name.startswith(\"word/_rels/\")\n",
+   "tests": [
+    "tests/test_word_hyperlink_284.py"
+   ],
+   "why": "only the settings' relationships may hold the inert template"
+  },
+  {
+   "id": "word-template-kind-only",
+   "file": "jav/documents/readers/limits.py",
+   "old": "                          and kind == relationship + \"attachedTemplate\")",
+   "new": "                          and kind != \"\")",
+   "tests": [
+    "tests/test_word_hyperlink_284.py"
+   ],
+   "why": "only the attached template is inert in the settings' relationships"
+  },
+  {
+   "id": "word-template-gap-named",
+   "file": "jav/documents/readers/native.py",
+   "old": "            if \"attachedTemplate\" in kinds:",
+   "new": "            if False:",
+   "tests": [
+    "tests/test_word_hyperlink_284.py"
+   ],
+   "why": "the template is named as a template gap"
+  },
+  {
+   "id": "word-template-not-a-hyperlink",
+   "file": "jav/documents/readers/native.py",
+   "old": "            if kinds - {\"attachedTemplate\"}:",
+   "new": "            if kinds:",
+   "tests": [
+    "tests/test_word_hyperlink_284.py"
+   ],
+   "why": "a template alone is no hyperlink gap"
+  },
+  {
+   "id": "extra-docs-archived",
+   "file": "jav/runtime/backup.py",
+   "old": "        for n, folder in enumerate(extra_docs, 1):",
+   "new": "        for n, folder in enumerate((), 1):",
+   "tests": [
+    "tests/test_backup_extra_docs_285.py"
+   ],
+   "why": "each further folder goes into the backup"
+  },
+  {
+   "id": "extra-docs-after-store-ok",
+   "file": "jav/runtime/backup.py",
+   "old": "        store_ok = all(x[\"integrity\"] == \"ok\" for x in files)\n        for n, folder",
+   "new": "        for n, folder",
+   "tests": [
+    "tests/test_backup_extra_docs_285.py"
+   ],
+   "why": "a missing folder never holds the store's copy (store_ok counts the store's parts only)"
+  },
+  {
+   "id": "extra-docs-missing-fails",
+   "file": "jav/runtime/backup.py",
+   "old": "    if not folder.is_dir():\n",
+   "new": "    if not folder.is_dir() and False:\n",
+   "tests": [
+    "tests/test_backup_extra_docs_285.py"
+   ],
+   "why": "a missing folder fails its part, never skipped silently"
+  },
+  {
+   "id": "extra-docs-relative-names",
+   "file": "jav/runtime/backup.py",
+   "old": "            z.write(p, p.relative_to(folder).as_posix())",
+   "new": "            z.write(p, p.as_posix())",
+   "tests": [
+    "tests/test_backup_extra_docs_285.py"
+   ],
+   "why": "the names in the archive are relative to the folder"
+  },
+  {
+   "id": "extra-docs-only-with-docs",
+   "file": "jav/runtime/backup.py",
+   "old": "list(extra_docs)) if with_docs else []",
+   "new": "list(extra_docs))",
+   "tests": [
+    "tests/test_backup_extra_docs_285.py"
+   ],
+   "why": "the further folders go only with the internal documents"
+  },
+  {
+   "id": "extra-docs-from-env",
+   "file": "jav/runtime/backup.py",
+   "old": "(configured_extra_docs() if extra_docs is None else list(extra_docs))",
+   "new": "(list(extra_docs or []))",
+   "tests": [
+    "tests/test_backup_extra_docs_285.py"
+   ],
+   "why": "the folders come from the local settings by default"
+  },
+  {
+   "id": "extra-docs-parts-trimmed",
+   "file": "jav/runtime/backup.py",
+   "old": "if part.strip()]",
+   "new": "]",
+   "tests": [
+    "tests/test_backup_extra_docs_285.py"
+   ],
+   "why": "an empty part of the setting is dropped"
+  }
+ ]
+}
