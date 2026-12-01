@@ -23,7 +23,7 @@ from pydantic import Field
 from jav.core import identity
 from jav.service import local_picker
 from jav.app import app_settings, package_scope, parties, work, work_recipes, work_views
-from jav.service.service_shared import Empty, In, IsoDay, ItemId, PartyId, Revision, WpId, checked_path, human_actor
+from jav.service.service_shared import In, IsoDay, ItemId, PartyId, Revision, WpId, checked_path, human_actor
 from jav.core.user_messages import explained
 
 
@@ -75,11 +75,22 @@ class RemoveItems(ItemIds):
     reason: Annotated[str, Field(min_length=1, max_length=500)]
 
 
-class RenameWorkpackage(In):
+class OwnSettingsVersion(In):
+    """285 (S3): the version of the package's own settings the page read (`meta_revision`); a change made
+    meanwhile is refused (409) instead of overwritten. Left out: not checked (a script's own call)."""
+    expected_meta_revision: Annotated[int, Field(ge=0)] | None = None
+
+
+class DeleteWorkpackage(OwnSettingsVersion):
+    """285: the deletion also against the package's items' version the page read (`revision`)."""
+    expected_revision: Annotated[int, Field(ge=0)] | None = None
+
+
+class RenameWorkpackage(OwnSettingsVersion):
     name: Annotated[str, Field(min_length=1, max_length=200)]
 
 
-class SetPackageScope(In):
+class SetPackageScope(OwnSettingsVersion):
     """181: the party, the period and the role a person gives a package (`jav/app/package_scope.py`); any may be left out."""
     party_id: PartyId | None = None
     period_start: IsoDay | None = None
@@ -87,7 +98,7 @@ class SetPackageScope(In):
     role: Annotated[str, Field(pattern=r"^[a-z_]{1,40}$")] | None = None
 
 
-class SetOwner(In):
+class SetOwner(OwnSettingsVersion):
     """061: the package's owner (a name from the user list); None: no owner."""
     owner: Annotated[str, Field(min_length=1, max_length=64)] | None
 
@@ -156,18 +167,20 @@ def routes(app: FastAPI, r: str) -> None:
     # 058: hiding (runs and results are kept), restoring, renaming; deletion only for a package without runs
 
     @app.post(r + "/workpackages/{wp_id}/archive")
-    def archive_workpackage(wp_id: WpId, body: Empty, who: Annotated[identity.Actor, Depends(human_actor)]) -> dict[str, Any]:
-        work.archive_workpackage(wp_id, actor=who)
+    def archive_workpackage(wp_id: WpId, body: OwnSettingsVersion,
+                            who: Annotated[identity.Actor, Depends(human_actor)]) -> dict[str, Any]:
+        work.archive_workpackage(wp_id, actor=who, expected_meta_revision=body.expected_meta_revision)
         return work_views.workpackage_view(wp_id)
 
     @app.post(r + "/workpackages/{wp_id}/restore")
-    def restore_workpackage(wp_id: WpId, body: Empty, who: Annotated[identity.Actor, Depends(human_actor)]) -> dict[str, Any]:
-        work.restore_workpackage(wp_id, actor=who)
+    def restore_workpackage(wp_id: WpId, body: OwnSettingsVersion,
+                            who: Annotated[identity.Actor, Depends(human_actor)]) -> dict[str, Any]:
+        work.restore_workpackage(wp_id, actor=who, expected_meta_revision=body.expected_meta_revision)
         return work_views.workpackage_view(wp_id)
 
     @app.post(r + "/workpackages/{wp_id}/rename")
     def rename_workpackage(wp_id: WpId, body: RenameWorkpackage, who: Annotated[identity.Actor, Depends(human_actor)]) -> dict[str, Any]:
-        work.rename_workpackage(wp_id, body.name, actor=who)
+        work.rename_workpackage(wp_id, body.name, actor=who, expected_meta_revision=body.expected_meta_revision)
         return work_views.workpackage_view(wp_id)
 
     @app.get(r + "/package-roles")
@@ -186,13 +199,14 @@ def routes(app: FastAPI, r: str) -> None:
     def set_package_scope(wp_id: WpId, body: SetPackageScope, who: Annotated[identity.Actor, Depends(human_actor)]) -> dict[str, Any]:
         """181: a person gives the package its party, period and role (recorded in its log)."""
         package_scope.set_scope(wp_id, party_id=body.party_id, period_start=body.period_start, period_end=body.period_end,
-                                role_name=body.role, actor=who)
+                                role_name=body.role, actor=who, expected_meta_revision=body.expected_meta_revision)
         return work_views.workpackage_view(wp_id)
 
     @app.post(r + "/workpackages/{wp_id}/scope/clear")
-    def clear_package_scope(wp_id: WpId, body: Empty, who: Annotated[identity.Actor, Depends(human_actor)]) -> dict[str, Any]:
+    def clear_package_scope(wp_id: WpId, body: OwnSettingsVersion,
+                            who: Annotated[identity.Actor, Depends(human_actor)]) -> dict[str, Any]:
         """181: a person takes the package's own scope away (a scope of its workflow shows again)."""
-        package_scope.clear_scope(wp_id, actor=who)
+        package_scope.clear_scope(wp_id, actor=who, expected_meta_revision=body.expected_meta_revision)
         return work_views.workpackage_view(wp_id)
 
     @app.post(r + "/workpackages/{wp_id}/owner")
@@ -203,12 +217,14 @@ def routes(app: FastAPI, r: str) -> None:
             owner = app_settings.canonical_user(body.owner)
             if owner is None:
                 raise explained(ValueError, "unknown user: the owner must be in the user list")
-        work.set_owner(wp_id, owner, actor=who)
+        work.set_owner(wp_id, owner, actor=who, expected_meta_revision=body.expected_meta_revision)
         return work_views.workpackage_view(wp_id)
 
     @app.post(r + "/workpackages/{wp_id}/delete")  # a POST with a JSON body, like the other deletions
-    def delete_workpackage(wp_id: WpId, body: Empty, who: Annotated[identity.Actor, Depends(human_actor)]) -> dict[str, Any]:
-        work.delete_workpackage(wp_id, actor=who)
+    def delete_workpackage(wp_id: WpId, body: DeleteWorkpackage,
+                           who: Annotated[identity.Actor, Depends(human_actor)]) -> dict[str, Any]:
+        work.delete_workpackage(wp_id, actor=who, expected_revision=body.expected_revision,
+                                expected_meta_revision=body.expected_meta_revision)
         return {"deleted": wp_id}
 
     def _sources(body: ItemSources) -> tuple[list[Path], list[Path], Path | None]:

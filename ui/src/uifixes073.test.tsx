@@ -65,6 +65,6 @@ describe("one-click deletions ask for confirmation (073)", () => {
     await user.click(await screen.findByRole("button", { name: "Minta Anna törlése a listából" }));
     expect(save).not.toHaveBeenCalled();
     await user.click(confirmAction());
-    expect(save).toHaveBeenLastCalledWith(["Teszt Elek"]);
+    expect(save).toHaveBeenLastCalledWith(["Teszt Elek"], undefined);
   });
 });

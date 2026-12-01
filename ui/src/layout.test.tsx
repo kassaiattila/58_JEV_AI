@@ -9,7 +9,7 @@ import { stageStatus, WorkpackageDetail } from "./views/WorkpackageDetail";
 function view(over: Partial<WorkpackageView> = {}): WorkpackageView {
   return {
     workpackage: {
-      id: "wp-1", name: "Közmű minta", source_kind: "manual", source_ref: null, revision: 1, status: "open", created_at: "2026-09-28T10:00:00Z",
+      id: "wp-1", name: "Közmű minta", source_kind: "manual", source_ref: null, revision: 1, meta_revision: 3, status: "open", created_at: "2026-09-28T10:00:00Z",
       updated_at: "2026-09-28T10:00:00Z", items: [{ item_id: "a", kind: "document", source_path: "C:/x/a.pdf", sha256: "a", added_revision: 1 }],
       assignment: { workpackage_id: "wp-1", revision: 1, recipe_id: "document-processing", recipe_version: 2, recipe_hash: "h", params: { arm: "auto" },
         actor: "Teszt Elek", note: null, created_at: "2026-09-28T10:00:00Z" },
@@ -83,10 +83,10 @@ describe("handling a batch (058)", () => {
     await user.click(screen.getByRole("button", { name: "Végleges törlés…" }));
     expect(del).not.toHaveBeenCalled(); // confirmation first
     await user.click(screen.getByRole("button", { name: "Végleges törlés" }));
-    expect(del).toHaveBeenCalledWith("wp-1");
+    expect(del).toHaveBeenCalledWith("wp-1", 1, 3);  // 285: the versions the page read
     await user.click(screen.getByRole("button", { name: "Köteg kezelése" }));
     await user.click(screen.getByRole("button", { name: "Elrejtés a listából" }));
-    expect(archive).toHaveBeenCalledWith("wp-1");
+    expect(archive).toHaveBeenCalledWith("wp-1", 3);
   });
 
   it("a batch with a run has no delete, a hidden batch a restore and a mark", async () => {

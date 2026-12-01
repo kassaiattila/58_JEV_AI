@@ -22,8 +22,7 @@ import { stepLabel, tmap } from "../labels";
 import { batchOfCase, caseUnder, go, routeHash, type Route } from "../route";
 import { CaseSettingsCard } from "./CaseSettings";
 import { batchOf, caseTrack, defaultItem, packageOf, type TrackItem } from "./caseTrack";
-import { WorkpackageActions } from "./WorkpackageActions";
-import { EmbeddedBatch, OwnerPicker } from "./WorkpackageDetail";
+import { EmbeddedBatch, PackageControls } from "./WorkpackageDetail";
 
 /** What a step may wait for that only a person or the other side ends (A7e: a task, the letter's acceptance, a reply). */
 const PEOPLE = new Set(["approval", "task_closed", "acceptance", "reply"]);
@@ -348,9 +347,11 @@ export function CasePage({ caseId, tab, sub, of, batch }: { caseId: string; tab?
     const timer = setTimeout(() => setSettleUntil(null), Math.max(0, settleUntil - Date.now()) + 50);
     return () => clearTimeout(timer);
   }, [settleUntil]);
-  const changed = () => { page.reload(); setSettleUntil(Date.now() + SETTLE_MS); };
+  // 285: a person's action may change the container's own settings too (a partner linked writes its scope), so the
+  // header's owner and menu reload with it, or their next change would be refused as someone else's
+  const changed = () => { page.reload(); container.reload(); setSettleUntil(Date.now() + SETTLE_MS); };
   // 261 (Q-rogzites-409): an action's answer is the case's page after it: shown at once, before any reload ends
-  const answered = (fresh: CaseView) => { page.replace(fresh); setSettleUntil(Date.now() + SETTLE_MS); };
+  const answered = (fresh: CaseView) => { page.replace(fresh); container.reload(); setSettleUntil(Date.now() + SETTLE_MS); };
   // 263 (E2): a sub-case's address leads to its main case's page, under the step that runs it
   const parent = page.data?.case.parent;
   useEffect(() => {
@@ -437,7 +438,7 @@ export function CasePage({ caseId, tab, sub, of, batch }: { caseId: string; tab?
     <div className="case-page">
       <PageHeader compact crumbs={[{ label: t("Cases"), href: "#/cases" }]} title={view.case.name ?? t(view.case.title)}
         summary={summary} actionsSlot={setSlot}
-        actions={container.data ? <><OwnerPicker view={container.data} onChanged={reload} /><WorkpackageActions view={container.data} onChanged={reload} /></> : null} />
+        actions={container.data ? <PackageControls view={container.data} onChanged={reload} /> : null} />
       <PageActionsSlot value={slot}>
         <CaseLinks caseId={caseId} view={view} />
         {body}

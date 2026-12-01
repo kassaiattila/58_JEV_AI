@@ -34,10 +34,17 @@ export function ScopeForm({ view, busy, onSave, onClear, onCancel }: {
   const scope = view.scope;
   const parties = useLoad("own-parties", api.ownParties);
   const roles = useLoad("package-roles", api.packageRoles);
-  const [party, setParty] = useState(scope?.party_id ?? "");
-  const [start, setStart] = useState(scope?.period_start ?? "");
-  const [end, setEnd] = useState(scope?.period_end ?? "");
-  const [role, setRole] = useState(scope?.role ?? "");
+  // 285: only what the person changed is kept; the rest follows the package as (re)loaded, so after a conflict the
+  // form shows, and a save again keeps, what someone else changed meanwhile
+  const [edits, setEdits] = useState<{ party?: string; start?: string; end?: string; role?: string }>({});
+  const party = edits.party ?? scope?.party_id ?? "";
+  const start = edits.start ?? scope?.period_start ?? "";
+  const end = edits.end ?? scope?.period_end ?? "";
+  const role = edits.role ?? scope?.role ?? "";
+  const setParty = (v: string) => setEdits((e) => ({ ...e, party: v }));
+  const setStart = (v: string) => setEdits((e) => ({ ...e, start: v }));
+  const setEnd = (v: string) => setEdits((e) => ({ ...e, end: v }));
+  const setRole = (v: string) => setEdits((e) => ({ ...e, role: v }));
   const fitting = (roles.data?.roles ?? []).filter((r) => r.package_kinds.includes(wp.source_kind));
   const periodOk = (!start && !end) || (Boolean(start) && Boolean(end) && start <= end);
   const given = Boolean(party || start || role);

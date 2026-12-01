@@ -147,6 +147,9 @@ def _migrate(conn) -> None:
     })
     # 061: the person responsible for the package (a name from the name list)
     store.add_columns(conn, "workpackages", {"owner": "TEXT"})
+    # 285 (S3, the last writer no longer wins): the version of the package's own settings (its name, owner, visibility and scope), apart from
+    # `revision`, the version of a run's input, so that renaming a package never makes its runs look out of date
+    store.add_columns(conn, "workpackages", {"meta_revision": "INTEGER NOT NULL DEFAULT 0"})
     store.add_columns(conn, "runs", {
         "plan": "TEXT",  # 082: the pre-start overview (`run_plan`), compared with the actual calls
         "stopped_at": "TEXT", "stopped_by": "TEXT",  # 160 (review R-4): a person stopped the run (it ends cancelled)
@@ -294,15 +297,30 @@ def create_workpackage_in(c: Any, *, name: str, source_kind: str, source_ref: st
     return wp_id
 
 
-def _bump(c, wp_id: str, expected_revision: int) -> int:
-    row = c.execute("SELECT revision FROM workpackages WHERE id=?", (wp_id,)).fetchone()
+# 285: a package's two versions and how each steps: `revision` (a run's input) and `meta_revision` (its own settings)
+_VERSION_STEP = {"revision": "revision=revision+1, updated_at=?", "meta_revision": "meta_revision=meta_revision+1"}
+
+
+def _versioned(c, wp_id: str, column: str, expected: int | None, *, step: bool) -> int:
+    """One of the package's versions (`_VERSION_STEP`) inside the caller's transaction: with `expected` (the version the
+    caller read), another one is refused (`RevisionConflict`); with `step`, it steps one. Returns the version after."""
+    if column not in _VERSION_STEP:
+        raise ValueError(f"not a version of a work package: {column!r}")
+    row = c.execute(f"SELECT {column} FROM workpackages WHERE id=?", (wp_id,)).fetchone()
     if row is None:
         raise KeyError(wp_id)
-    if row["revision"] != expected_revision:
+    if expected is not None and row[column] != expected:
         raise explained(RevisionConflict, "workpackage {{wp_id}} is at revision {{revision}}, not {{expected_revision}}",
-                        wp_id=wp_id, revision=row["revision"], expected_revision=expected_revision)
-    c.execute("UPDATE workpackages SET revision=revision+1, updated_at=? WHERE id=?", (_now(), wp_id))
-    return expected_revision + 1
+                        wp_id=wp_id, revision=row[column], expected_revision=expected)
+    if not step:
+        return row[column]
+    c.execute(f"UPDATE workpackages SET {_VERSION_STEP[column]} WHERE id=?",
+              (_now(), wp_id) if column == "revision" else (wp_id,))
+    return row[column] + 1
+
+
+def _bump(c, wp_id: str, expected_revision: int) -> int:
+    return _versioned(c, wp_id, "revision", expected_revision, step=True)
 
 
 def _begin(c) -> None:
@@ -895,9 +913,29 @@ def register_delete_guard(fn: Callable[[sqlite3.Connection, str], None]) -> None
         _DELETE_GUARDS.append(fn)
 
 
+def bump_meta(c: sqlite3.Connection, wp_id: str, expected_meta_revision: int | None) -> int:
+    """285 (S3, the last writer no longer wins): inside the caller's transaction, the package's own settings step one version; with
+    `expected_meta_revision` (the version the person's page read) a change made meanwhile is refused instead of
+    overwritten (`RevisionConflict`, the package's conflict message). None: a change of the system's own (a routing, a
+    clean-up), never checked. Returns the new version."""
+    return _versioned(c, wp_id, "meta_revision", expected_meta_revision, step=True)
+
+
+def check_meta(c: sqlite3.Connection, wp_id: str, expected_meta_revision: int | None) -> int:
+    """285: `bump_meta`'s check alone, for a change whose own write steps the version (a scope, `package_scope.save`)."""
+    return _versioned(c, wp_id, "meta_revision", expected_meta_revision, step=False)
+
+
+def step_meta(c: sqlite3.Connection, wp_id: str) -> None:
+    """285: a write of the package's own settings steps their version, never checked (`package_scope.save` and
+    `remove`, whoever calls them: a person, a routing, a process), so a person's page read before it is refused."""
+    c.execute(f"UPDATE workpackages SET {_VERSION_STEP['meta_revision']} WHERE id=?", (wp_id,))
+
+
 def _set_wp(wp_id: str, action: str, actor: identity.Who, *, ids: dict[str, str | None] | None = None,
-            **fields: Any) -> dict[str, Any]:
-    """`fields` are written and logged; `ids` (229: the owner's stable id) are written beside them, not logged."""
+            expected_meta_revision: int | None = None, **fields: Any) -> dict[str, Any]:
+    """`fields` are written and logged; `ids` (229: the owner's stable id) are written beside them, not logged. 285:
+    against the version of the package's own settings the page read (`bump_meta`)."""
     written = {**fields, **(ids or {})}
     cols = ", ".join(f"{k}=?" for k in written)
     with store.connect() as c:
@@ -905,6 +943,7 @@ def _set_wp(wp_id: str, action: str, actor: identity.Who, *, ids: dict[str, str 
         before = c.execute("SELECT name, status, owner FROM workpackages WHERE id=?", (wp_id,)).fetchone()
         if before is None:
             raise KeyError(wp_id)
+        bump_meta(c, wp_id, expected_meta_revision)
         c.execute(f"UPDATE workpackages SET {cols}, updated_at=? WHERE id=?", (*written.values(), _now(), wp_id))
         _event(c, wp_id, action, actor, {"before": dict(before), "after": fields})
         if "owner" in fields:
@@ -912,28 +951,31 @@ def _set_wp(wp_id: str, action: str, actor: identity.Who, *, ids: dict[str, str 
     return get(wp_id)
 
 
-def set_owner(wp_id: str, owner: identity.Who | None, *, actor: identity.Who) -> dict[str, Any]:
+def set_owner(wp_id: str, owner: identity.Who | None, *, actor: identity.Who,
+              expected_meta_revision: int | None = None) -> dict[str, Any]:
     """061: the person responsible for the package (None: nobody). Not part of the run's input, so it does not bump
     the revision; logged. 215: the package's open human tasks go to whom the owner's rule names now. 229: with the
-    owner's stable id."""
-    return _set_wp(wp_id, "owner", actor, owner=identity.name_of(owner), ids={"owner_id": identity.id_of(owner)})
+    owner's stable id. 285: against the version of the package's own settings the page read."""
+    return _set_wp(wp_id, "owner", actor, owner=identity.name_of(owner), ids={"owner_id": identity.id_of(owner)},
+                   expected_meta_revision=expected_meta_revision)
 
 
-def archive_workpackage(wp_id: str, *, actor: identity.Who) -> dict[str, Any]:
+def archive_workpackage(wp_id: str, *, actor: identity.Who, expected_meta_revision: int | None = None) -> dict[str, Any]:
     """Hides the package from the list: the runs, the call log and the results are kept; the package can still be
     opened directly."""
-    return _set_wp(wp_id, "archive", actor, status="archived")
+    return _set_wp(wp_id, "archive", actor, status="archived", expected_meta_revision=expected_meta_revision)
 
 
-def restore_workpackage(wp_id: str, *, actor: identity.Who) -> dict[str, Any]:
-    return _set_wp(wp_id, "restore", actor, status="open")
+def restore_workpackage(wp_id: str, *, actor: identity.Who, expected_meta_revision: int | None = None) -> dict[str, Any]:
+    return _set_wp(wp_id, "restore", actor, status="open", expected_meta_revision=expected_meta_revision)
 
 
-def rename_workpackage(wp_id: str, name: str, *, actor: identity.Who) -> dict[str, Any]:
+def rename_workpackage(wp_id: str, name: str, *, actor: identity.Who,
+                       expected_meta_revision: int | None = None) -> dict[str, Any]:
     name = name.strip()
     if not name or len(name) > 200:
         raise explained(ValueError, "name must be 1-200 characters")
-    return _set_wp(wp_id, "rename", actor, name=name)
+    return _set_wp(wp_id, "rename", actor, name=name, expected_meta_revision=expected_meta_revision)
 
 
 def workpackage_events(wp_id: str) -> list[dict[str, Any]]:
@@ -941,15 +983,19 @@ def workpackage_events(wp_id: str) -> list[dict[str, Any]]:
         return [dict(r) for r in c.execute("SELECT * FROM workpackage_events WHERE workpackage_id=? ORDER BY rowid", (wp_id,))]
 
 
-def delete_workpackage(wp_id: str, *, actor: identity.Who) -> None:
+def delete_workpackage(wp_id: str, *, actor: identity.Who, expected_revision: int | None = None,
+                       expected_meta_revision: int | None = None) -> None:
     """Permanent deletion only for a package without runs (one with runs can only be hidden, because the call log and
     the results refer to it). The items' original files stay where they are; their source instances are released
-    unless another item still refers to them."""
+    unless another item still refers to them. 285: with the versions the person's page read (its items' and its own
+    settings'), a package changed meanwhile is not deleted (`RevisionConflict`)."""
     with store.connect() as c:
         _begin(c)
         row = c.execute("SELECT name, source_kind, source_ref FROM workpackages WHERE id=?", (wp_id,)).fetchone()
         if row is None:
             raise KeyError(wp_id)
+        _versioned(c, wp_id, "revision", expected_revision, step=False)
+        bump_meta(c, wp_id, expected_meta_revision)
         if c.execute("SELECT 1 FROM runs WHERE workpackage_id=? LIMIT 1", (wp_id,)).fetchone() is not None:
             raise explained(NotReady, "a work package with runs can only be archived",
                             [{"code": "has_runs", "message": display.text("The batch has runs: it can only be hidden.")}])

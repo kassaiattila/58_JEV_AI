@@ -1,0 +1,329 @@
+{
+ "meta": {
+  "stage": "285",
+  "branch": "last-writer-285",
+  "note": "The deliberate breakages of plan 285's stage B (the last writer no longer wins), one per switch it adds."
+ },
+ "breakages": [
+  {
+   "id": "meta-checked",
+   "file": "jav/app/work.py",
+   "old": "    if expected is not None and row[column] != expected:\n",
+   "new": "    if False:\n",
+   "tests": [
+    "tests/test_last_writer_285.py"
+   ],
+   "why": "a change against an older version of the package's own settings is refused"
+  },
+  {
+   "id": "meta-stepped",
+   "file": "jav/app/work.py",
+   "old": "    return _versioned(c, wp_id, \"meta_revision\", expected_meta_revision, step=True)\n",
+   "new": "    return _versioned(c, wp_id, \"meta_revision\", expected_meta_revision, step=False)\n",
+   "tests": [
+    "tests/test_last_writer_285.py"
+   ],
+   "why": "each change steps the version of the package's own settings"
+  },
+  {
+   "id": "meta-apart-from-revision",
+   "file": "jav/app/work.py",
+   "old": "\"meta_revision\": \"meta_revision=meta_revision+1\"}",
+   "new": "\"meta_revision\": \"meta_revision=meta_revision+1, revision=revision+1\"}",
+   "tests": [
+    "tests/test_last_writer_285.py"
+   ],
+   "why": "renaming never steps the version of a run's input"
+  },
+  {
+   "id": "set-wp-checks",
+   "file": "jav/app/work.py",
+   "old": "        bump_meta(c, wp_id, expected_meta_revision)\n        c.execute(f\"UPDATE workpackages SET {cols}",
+   "new": "        c.execute(f\"UPDATE workpackages SET {cols}",
+   "tests": [
+    "tests/test_last_writer_285.py"
+   ],
+   "why": "renaming, the owner, hiding and restoring go through the check"
+  },
+  {
+   "id": "owner-passes-version",
+   "file": "jav/app/work.py",
+   "old": "ids={\"owner_id\": identity.id_of(owner)},\n                   expected_meta_revision=expected_meta_revision)",
+   "new": "ids={\"owner_id\": identity.id_of(owner)})",
+   "tests": [
+    "tests/test_last_writer_285.py"
+   ],
+   "why": "the owner is set against the version read"
+  },
+  {
+   "id": "archive-passes-version",
+   "file": "jav/app/work.py",
+   "old": "status=\"archived\", expected_meta_revision=expected_meta_revision)",
+   "new": "status=\"archived\")",
+   "tests": [
+    "tests/test_last_writer_285.py"
+   ],
+   "why": "hiding is checked"
+  },
+  {
+   "id": "restore-passes-version",
+   "file": "jav/app/work.py",
+   "old": "status=\"open\", expected_meta_revision=expected_meta_revision)",
+   "new": "status=\"open\")",
+   "tests": [
+    "tests/test_last_writer_285.py"
+   ],
+   "why": "restoring is checked"
+  },
+  {
+   "id": "rename-passes-version",
+   "file": "jav/app/work.py",
+   "old": "name=name, expected_meta_revision=expected_meta_revision)",
+   "new": "name=name)",
+   "tests": [
+    "tests/test_last_writer_285.py"
+   ],
+   "why": "renaming is checked"
+  },
+  {
+   "id": "delete-items-checked",
+   "file": "jav/app/work.py",
+   "old": "        _versioned(c, wp_id, \"revision\", expected_revision, step=False)\n",
+   "new": "",
+   "tests": [
+    "tests/test_last_writer_285.py"
+   ],
+   "why": "a deletion against an older version of the items is refused"
+  },
+  {
+   "id": "delete-settings-checked",
+   "file": "jav/app/work.py",
+   "old": "        bump_meta(c, wp_id, expected_meta_revision)\n        if c.execute(\"SELECT 1 FROM runs",
+   "new": "        if c.execute(\"SELECT 1 FROM runs",
+   "tests": [
+    "tests/test_last_writer_285.py"
+   ],
+   "why": "a deletion against an older version of the own settings is refused"
+  },
+  {
+   "id": "scope-set-checked",
+   "file": "jav/app/package_scope.py",
+   "old": "        store.begin_immediate(c)\n        work.check_meta(c, wp_id, expected_meta_revision)  # `save` steps it\n",
+   "new": "        store.begin_immediate(c)\n",
+   "tests": [
+    "tests/test_last_writer_285.py"
+   ],
+   "why": "giving a scope is checked"
+  },
+  {
+   "id": "scope-clear-checked",
+   "file": "jav/app/package_scope.py",
+   "old": "            work.check_meta(c, wp_id, expected_meta_revision)  # `save` or `remove` steps it\n",
+   "new": "",
+   "tests": [
+    "tests/test_last_writer_285.py"
+   ],
+   "why": "taking the scope away is checked"
+  },
+  {
+   "id": "route-rename",
+   "file": "jav/service/api_workpackages.py",
+   "old": "work.rename_workpackage(wp_id, body.name, actor=who, expected_meta_revision=body.expected_meta_revision)",
+   "new": "work.rename_workpackage(wp_id, body.name, actor=who)",
+   "tests": [
+    "tests/test_last_writer_285.py"
+   ],
+   "why": "the rename route passes the version"
+  },
+  {
+   "id": "route-owner",
+   "file": "jav/service/api_workpackages.py",
+   "old": "work.set_owner(wp_id, owner, actor=who, expected_meta_revision=body.expected_meta_revision)",
+   "new": "work.set_owner(wp_id, owner, actor=who)",
+   "tests": [
+    "tests/test_last_writer_285.py"
+   ],
+   "why": "the owner route passes the version"
+  },
+  {
+   "id": "route-archive",
+   "file": "jav/service/api_workpackages.py",
+   "old": "work.archive_workpackage(wp_id, actor=who, expected_meta_revision=body.expected_meta_revision)",
+   "new": "work.archive_workpackage(wp_id, actor=who)",
+   "tests": [
+    "tests/test_last_writer_285.py"
+   ],
+   "why": "the hiding route passes the version"
+  },
+  {
+   "id": "route-restore",
+   "file": "jav/service/api_workpackages.py",
+   "old": "work.restore_workpackage(wp_id, actor=who, expected_meta_revision=body.expected_meta_revision)",
+   "new": "work.restore_workpackage(wp_id, actor=who)",
+   "tests": [
+    "tests/test_last_writer_285.py"
+   ],
+   "why": "the restoring route passes the version"
+  },
+  {
+   "id": "route-scope",
+   "file": "jav/service/api_workpackages.py",
+   "old": "role_name=body.role, actor=who, expected_meta_revision=body.expected_meta_revision)",
+   "new": "role_name=body.role, actor=who)",
+   "tests": [
+    "tests/test_last_writer_285.py"
+   ],
+   "why": "the scope route passes the version"
+  },
+  {
+   "id": "route-scope-clear",
+   "file": "jav/service/api_workpackages.py",
+   "old": "package_scope.clear_scope(wp_id, actor=who, expected_meta_revision=body.expected_meta_revision)",
+   "new": "package_scope.clear_scope(wp_id, actor=who)",
+   "tests": [
+    "tests/test_last_writer_285.py"
+   ],
+   "why": "the scope-clearing route passes the version"
+  },
+  {
+   "id": "route-delete",
+   "file": "jav/service/api_workpackages.py",
+   "old": "work.delete_workpackage(wp_id, actor=who, expected_revision=body.expected_revision,\n                                expected_meta_revision=body.expected_meta_revision)",
+   "new": "work.delete_workpackage(wp_id, actor=who)",
+   "tests": [
+    "tests/test_last_writer_285.py"
+   ],
+   "why": "the deletion route passes both versions"
+  },
+  {
+   "id": "version-is-a-count",
+   "file": "jav/service/api_workpackages.py",
+   "old": "    expected_meta_revision: Annotated[int, Field(ge=0)] | None = None\n",
+   "new": "    expected_meta_revision: int | None = None\n",
+   "tests": [
+    "tests/test_last_writer_285.py"
+   ],
+   "why": "a version that is not a count is refused"
+  },
+  {
+   "id": "users-checked",
+   "file": "jav/app/app_settings.py",
+   "old": "        if expected_version is not None and users_version(users(c)) != expected_version:\n",
+   "new": "        if False:\n",
+   "tests": [
+    "tests/test_last_writer_285.py"
+   ],
+   "why": "a user list changed meanwhile is not overwritten"
+  },
+  {
+   "id": "users-version-unordered",
+   "file": "jav/app/app_settings.py",
+   "old": "    return _digest(sorted(names))\n",
+   "new": "    return _digest(names)\n",
+   "tests": [
+    "tests/test_last_writer_285.py"
+   ],
+   "why": "the user list's version follows its names, not their order"
+  },
+  {
+   "id": "folders-checked",
+   "file": "jav/app/app_settings.py",
+   "old": "        if expected_version is not None and folders_version(list(now.values())) != expected_version:\n",
+   "new": "        if False:\n",
+   "tests": [
+    "tests/test_last_writer_285.py"
+   ],
+   "why": "a folder list changed meanwhile is not overwritten"
+  },
+  {
+   "id": "folders-version-settings-only",
+   "file": "jav/app/app_settings.py",
+   "old": "{k: r.get(k) for k in FOLDER_SETTINGS}",
+   "new": "dict(r)",
+   "tests": [
+    "tests/test_last_writer_285.py"
+   ],
+   "why": "the worker checking a folder does not put the page out of date"
+  },
+  {
+   "id": "route-users-version",
+   "file": "jav/service/api_settings.py",
+   "old": "app_settings.save_users(body.users, expected_version=body.expected_version)",
+   "new": "app_settings.save_users(body.users)",
+   "tests": [
+    "tests/test_last_writer_285.py"
+   ],
+   "why": "the user list's route passes the version"
+  },
+  {
+   "id": "route-users-get-version",
+   "file": "jav/service/api_settings.py",
+   "old": "        return {\"users\": names, \"version\": app_settings.users_version(names)}\n",
+   "new": "        return {\"users\": names}\n",
+   "tests": [
+    "tests/test_last_writer_285.py"
+   ],
+   "why": "the user list is read with its version"
+  },
+  {
+   "id": "route-folders-version",
+   "file": "jav/service/api_settings.py",
+   "old": "check_dir=lambda raw: checked_path(raw, want_dir=True),\n                                          expected_version=body.expected_version)",
+   "new": "check_dir=lambda raw: checked_path(raw, want_dir=True))",
+   "tests": [
+    "tests/test_last_writer_285.py"
+   ],
+   "why": "the folder list's route passes the version"
+  },
+  {
+   "id": "list-version-shape",
+   "file": "jav/service/api_settings.py",
+   "old": "ListVersion = Annotated[str, Field(pattern=r\"^[0-9a-f]{16}$\")]",
+   "new": "ListVersion = str",
+   "tests": [
+    "tests/test_last_writer_285.py"
+   ],
+   "why": "a list version must look like one"
+  },
+  {
+   "id": "delete-version-is-a-count",
+   "file": "jav/service/api_workpackages.py",
+   "old": "    expected_revision: Annotated[int, Field(ge=0)] | None = None\n",
+   "new": "    expected_revision: int | None = None\n",
+   "tests": [
+    "tests/test_last_writer_285.py"
+   ],
+   "why": "a deletion's items version that is not a count is refused"
+  },
+  {
+   "id": "scope-save-steps",
+   "file": "jav/app/package_scope.py",
+   "old": "    work.step_meta(c, wp_id)  # 285: the scope is one of the package's own settings, whoever writes it\n",
+   "new": "",
+   "tests": [
+    "tests/test_last_writer_285.py"
+   ],
+   "why": "a scope written by the system steps the version of the package's own settings"
+  },
+  {
+   "id": "scope-remove-steps",
+   "file": "jav/app/package_scope.py",
+   "old": "    if removed:\n        work.step_meta(c, wp_id)\n",
+   "new": "",
+   "tests": [
+    "tests/test_last_writer_285.py"
+   ],
+   "why": "a scope taken away steps the version"
+  },
+  {
+   "id": "folders-worker-result-under-lock",
+   "file": "jav/app/app_settings.py",
+   "old": "(prev := now.get(s[0]) or {}).get(\"next_at\")",
+   "new": "(prev := {}).get(\"next_at\")",
+   "tests": [
+    "tests/test_last_writer_285.py"
+   ],
+   "why": "a staying folder keeps the worker's check result as it is under the write lock"
+  }
+ ]
+}

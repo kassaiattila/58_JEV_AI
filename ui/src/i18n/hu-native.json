@@ -3358,6 +3358,8 @@
   "Not asked": "Nem kérdezve",
   "Accepted": "Elfogadott",
   "the units changed meanwhile; reload them": "az egységek közben megváltoztak; töltsd be újra őket",
+  "the user list changed meanwhile; reload it": "a felhasználók listája közben megváltozott; töltsd be újra",
+  "the watched folders changed meanwhile; reload them": "a munkamappák listája közben megváltozott; töltsd be újra",
   "there is no unit to freeze": "nincs rögzíthető egység",
   "Check and freeze the facts": "A tények ellenőrzése és rögzítése",
   "A fact another step offers": "Egy másik lépés által felkínált tény",

@@ -4,7 +4,7 @@
 // shows the handovers to check above the cases only while there are some. Synthetic data, a mocked service.
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { api, type CaseEvent, setActor, type CaseView, type DsPage } from "../api";
+import { api, ApiError, type CaseEvent, setActor, type CaseView, type DsPage } from "../api";
 import { setLanguage } from "../i18n";
 import { CaseList } from "./CaseList";
 import { CasePage } from "./CasePage";
@@ -72,6 +72,28 @@ describe("a case's send, follow-up and history (231 A7e)", () => {
     expect(rows[2].textContent).toContain("Arrival unknown");
     fireEvent.click(within(card).getByRole("button", { name: "It arrived" }));
     await waitFor(() => expect(act).toHaveBeenCalledWith(CASE, "send", "delivered"));
+  });
+
+  it("reloads its container after a person's action, so the header's next change carries the version it stepped (285)", async () => {
+    // a step started (the page reloads) and a step's action answered (the page taken at once): the container too
+    const container = vi.spyOn(api, "workpackage").mockRejectedValue(new ApiError(404, "not_found", "synthetic"));
+    vi.spyOn(api, "casePage").mockResolvedValue(page({ send: { start: "person", awaiting_start: true, phase: "awaiting_start" } }));
+    vi.spyOn(api, "startCaseStep").mockResolvedValue(page({}));
+    const first = render(<CasePage caseId={CASE} tab="sent" />);
+    const card = await screen.findByRole("region", { name: "Sending" });
+    await waitFor(() => expect(container).toHaveBeenCalledTimes(1));
+    fireEvent.click(within(card).getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(container).toHaveBeenCalledTimes(2));
+    first.unmount();
+    container.mockClear();
+    vi.spyOn(api, "casePage").mockResolvedValue(page({ send: { waiting_for: "task_closed", actions: [
+      { name: "delivered", label: "It arrived" }, { name: "not_delivered", label: "It did not arrive" }] } }));
+    vi.spyOn(api, "caseStepAction").mockResolvedValue(page({}));
+    render(<CasePage caseId={CASE} tab="sent" />);
+    const asked = await screen.findByRole("region", { name: "Sending" });
+    await waitFor(() => expect(container).toHaveBeenCalledTimes(1));
+    fireEvent.click(within(asked).getByRole("button", { name: "It arrived" }));
+    await waitFor(() => expect(container).toHaveBeenCalledTimes(2));
   });
 
   it("records the reply on the Follow-up tab once the follow-up opened", async () => {

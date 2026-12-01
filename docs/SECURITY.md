@@ -133,7 +133,7 @@ The backup holds what a restore needs to show every result against its document:
 - **Recovery:** restoring the working system from a backup in a separate location has not been rehearsed (a recovery drill with written steps and a measured time).
 - **Authentication:** there is no real login (password or Windows authentication) and no permissions, only choosing a name; this must be solved before network or multi-user use.
 - **Folder restriction:** it is off by default; switch it back on before anyone else can reach the service.
-- **Last writer wins:** settings and work-package data are saved without version checking, so the last save wins; this must be solved before multi-user use.
+- **Last writer wins (partly solved):** a work package's items, its own settings (name, owner, visibility, scope) and its deletion, the user list and the watched folders are saved against the version the page read, so a change made meanwhile is refused, not overwritten; some other settings (for example the output folder and the default AI engine) are still saved without a version check, so there the last save wins; this must be solved before multi-user use.
 
 ## 10. Reporting a vulnerability
 

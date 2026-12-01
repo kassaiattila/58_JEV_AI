@@ -238,12 +238,17 @@ def save(c: sqlite3.Connection, wp_id: str, *, party_id: str | None = None, peri
     else:
         c.execute("UPDATE workpackage_scopes SET party_id=?, period_start=?, period_end=?, role=?, set_by=?, set_by_id=?,"
                   " set_at=?, parts=?, revision=revision+1 WHERE workpackage_id=?", (*values, wp_id))
+    work.step_meta(c, wp_id)  # 285: the scope is one of the package's own settings, whoever writes it
     return stored(wp_id, c) or {}
 
 
 def remove(c: sqlite3.Connection, wp_id: str) -> bool:
-    """The package's scope taken away, in the caller's write transaction; whether it had one."""
-    return c.execute("DELETE FROM workpackage_scopes WHERE workpackage_id=?", (wp_id,)).rowcount > 0
+    """The package's scope taken away, in the caller's write transaction; whether it had one. 285: taking it away steps
+    the version of the package's own settings."""
+    removed = c.execute("DELETE FROM workpackage_scopes WHERE workpackage_id=?", (wp_id,)).rowcount > 0
+    if removed:
+        work.step_meta(c, wp_id)
+    return removed
 
 
 def copy_older(conn: sqlite3.Connection, table: str, convert: Callable[[dict[str, Any]], dict[str, Any]]) -> None:
@@ -340,14 +345,16 @@ def _check(wp: dict[str, Any], party_id: str | None, period_start: str | None, p
 
 
 def set_scope(wp_id: str, *, party_id: str | None, period_start: str | None, period_end: str | None,
-              role_name: str | None, actor: identity.Who) -> dict[str, Any]:
+              role_name: str | None, actor: identity.Who, expected_meta_revision: int | None = None) -> dict[str, Any]:
     """A person gives a package its scope (replacing an earlier one); recorded in the package's log. 231 (C3b4): the
     further parts a process or a rule put there stay (a case step's binding, the package's rule), so a person's party,
-    period or role never unbinds the package from its case."""
+    period or role never unbinds the package from its case. 285: against the version of the package's own settings the
+    person's page read (`work.check_meta`)."""
     wp = work.get(wp_id)
     scope = _check(wp, party_id, period_start, period_end, role_name)
     with store.connect() as c:
         store.begin_immediate(c)
+        work.check_meta(c, wp_id, expected_meta_revision)  # `save` steps it
         kept = (stored(wp_id, c) or {}).get("parts") or {}
         save(c, wp_id, party_id=scope["party_id"], period_start=scope["period_start"], period_end=scope["period_end"],
              role=scope["role"], parts=kept, actor=actor)
@@ -355,14 +362,16 @@ def set_scope(wp_id: str, *, party_id: str | None, period_start: str | None, per
     return scope_of(wp_id, kind=wp["source_kind"]) or {}
 
 
-def clear_scope(wp_id: str, *, actor: identity.Who) -> dict[str, Any] | None:
+def clear_scope(wp_id: str, *, actor: identity.Who, expected_meta_revision: int | None = None) -> dict[str, Any] | None:
     """A person takes the package's own scope away (a scope of its workflow shows again). 186: a logic pack's own scope
     stays (it is in the same store; a person never gave it). 231 (C3b4): so do the further parts a process or a rule put
-    there (a case step's binding, the package's rule): only the person's party, period and role go."""
+    there (a case step's binding, the package's rule): only the person's party, period and role go. 285: against the
+    version of the package's own settings the person's page read (`work.check_meta`)."""
     wp = work.get(wp_id)
     if not _own_scope(wp):
         with store.connect() as c:
             store.begin_immediate(c)
+            work.check_meta(c, wp_id, expected_meta_revision)  # `save` or `remove` steps it
             kept = (stored(wp_id, c) or {}).get("parts") or {}
             if kept:
                 save(c, wp_id, parts=kept, actor=actor)

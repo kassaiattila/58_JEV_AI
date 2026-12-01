@@ -20,10 +20,16 @@ export const workApi = {
     request<{ workpackage: Workpackage; readiness: Readiness }>("POST", "/workpackages", { paths, name }),
   /** 187: `expectedState` is the task's `decision_state` as the page read it (a change on a stale page is a 409). */
   // 058: hiding (the runs and the results are kept), restoring, renaming; deletion only for a package without runs
-  archiveWorkpackage: (id: string) => request<WorkpackageView>("POST", `/workpackages/${enc(id)}/archive`, {}),
-  restoreWorkpackage: (id: string) => request<WorkpackageView>("POST", `/workpackages/${enc(id)}/restore`, {}),
-  renameWorkpackage: (id: string, name: string) => request<WorkpackageView>("POST", `/workpackages/${enc(id)}/rename`, { name }),
-  deleteWorkpackage: (id: string) => request<{ deleted: string }>("POST", `/workpackages/${enc(id)}/delete`, {}),
+  // 285: each against the version of the package's own settings the page read (a change made meanwhile is a 409)
+  archiveWorkpackage: (id: string, expected_meta_revision?: number) =>
+    request<WorkpackageView>("POST", `/workpackages/${enc(id)}/archive`, { expected_meta_revision }),
+  restoreWorkpackage: (id: string, expected_meta_revision?: number) =>
+    request<WorkpackageView>("POST", `/workpackages/${enc(id)}/restore`, { expected_meta_revision }),
+  renameWorkpackage: (id: string, name: string, expected_meta_revision?: number) =>
+    request<WorkpackageView>("POST", `/workpackages/${enc(id)}/rename`, { name, expected_meta_revision }),
+  /** 285: also against the version of its items the page read */
+  deleteWorkpackage: (id: string, expected_revision?: number, expected_meta_revision?: number) =>
+    request<{ deleted: string }>("POST", `/workpackages/${enc(id)}/delete`, { expected_revision, expected_meta_revision }),
   /** 160-C S1 (decision 163 D2): a removal needs a reason; the person is the chosen user (the `X-Actor` header). */
   /** 160-C S2: documents added to an existing package; `added` says what happened (the service's own counts). */
   /** 168: what the person unticked in the preview stays out (`exclude`: new documents; `restore`: the only removed
@@ -86,13 +92,16 @@ export const workApi = {
     request<ItemResult>("POST", `/runs/${enc(runId)}/items/${enc(itemId)}/correction`, body),
   resolveReason: (reasonId: number, note?: string) =>
     request<{ status: string }>("POST", `/review-reasons/${reasonId}/resolve`, note ? { note } : {}),
-  setOwner: (id: string, owner: string | null) => request<WorkpackageView>("POST", `/workpackages/${enc(id)}/owner`, { owner }),
+  setOwner: (id: string, owner: string | null, expected_meta_revision?: number) =>
+    request<WorkpackageView>("POST", `/workpackages/${enc(id)}/owner`, { owner, expected_meta_revision }),
   /** 181: an email routing package over email packages, and a person's decisions on its attachments */
   packageRoles: () => request<{ roles: PackageRole[] }>("GET", "/package-roles"),
   /** 181: a person gives the package its scope (any part may be left out) or takes its own scope away */
-  setPackageScope: (id: string, scope: { party_id: string | null; period_start: string | null; period_end: string | null; role: string | null }) =>
-    request<WorkpackageView>("POST", `/workpackages/${enc(id)}/scope`, scope),
-  clearPackageScope: (id: string) => request<WorkpackageView>("POST", `/workpackages/${enc(id)}/scope/clear`, {}),
+  setPackageScope: (id: string, scope: { party_id: string | null; period_start: string | null; period_end: string | null; role: string | null },
+    expected_meta_revision?: number) =>
+    request<WorkpackageView>("POST", `/workpackages/${enc(id)}/scope`, { ...scope, expected_meta_revision }),
+  clearPackageScope: (id: string, expected_meta_revision?: number) =>
+    request<WorkpackageView>("POST", `/workpackages/${enc(id)}/scope/clear`, { expected_meta_revision }),
   writeNamedCopies: (runId: string) =>
     request<{ path: string; ready: number; review: number; skipped: number }>("POST", `/runs/${enc(runId)}/named-copies`, {}),
   namedCopiesZipUrl: (runId: string) => `/api/runs/${enc(runId)}/named-copies.zip`,
