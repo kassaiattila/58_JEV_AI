@@ -62,6 +62,25 @@ def test_a_whole_scan_whose_recognition_failed_names_every_page_unread(tmp_path,
     assert pages.source is None and pages.unread == frozenset({1, 2}) and pages.unread_reason == "NoOcrEngine"
 
 
+def test_a_page_without_text_or_pictures_is_unread_when_nothing_was_recognised(tmp_path, monkeypatch,
+                                                                               flow_store):  # noqa: F811
+    """Its pictures' share aside: a page of text drawn as lines, or a small picture on a large page, is no scan by its
+    pictures, but with the recognition failed nothing read it either."""
+    monkeypatch.setattr(ocr, "native_exe", lambda: None)
+    ocr.engine.cache_clear()
+    blank_and_scan = write_mixed_pdf(tmp_path / "two.pdf", [("text", []), ("scan", SCANNED)])
+    pages = page_text.read_pages(blank_and_scan)
+    assert pages.unread == frozenset({1, 2}) and pages.unread_reason == "NoOcrEngine"
+
+
+def test_the_command_line_names_a_runs_unread_pages() -> None:
+    from jav.cli import maintenance_cli
+
+    assert maintenance_cli._unread_note({"pages": [3, 4], "reason": "NoOcrEngine"}) == "; pages not read: 3, 4 (NoOcrEngine)"
+    assert maintenance_cli._unread_note({"pages": [3], "reason": None}) == "; pages not read: 3"
+    assert maintenance_cli._unread_note({"pages": [], "reason": None}) == maintenance_cli._unread_note(None) == ""
+
+
 def test_a_recognised_whole_scan_has_no_unread_page(tmp_path, monkeypatch, local_engine, flow_store):  # noqa: F811
     monkeypatch.setenv(ocr.ENGINE_ENV, "native")  # a whole scan is read by the configured engine: here the stand-in
     local_engine.lines = SCANNED

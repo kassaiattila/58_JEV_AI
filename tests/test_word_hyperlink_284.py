@@ -79,7 +79,8 @@ def test_a_word_documents_hyperlinks_in_the_body_and_a_header_stay_inert() -> No
     assert any(name.startswith("word/_rels/header") for name in rels)
 
 
-@pytest.mark.parametrize("part", ["word/_rels/footnotes.xml.rels", "word/_rels/comments.xml.rels"])
+@pytest.mark.parametrize("part", ["word/_rels/footnotes.xml.rels", "word/_rels/endnotes.xml.rels",
+                                  "word/_rels/footer1.xml.rels", "word/_rels/comments.xml.rels"])
 def test_a_notes_or_a_comments_hyperlink_stays_inert(part: str) -> None:
     _check(_with_member(_document(), part, _rels(("hyperlink", URL))))
 
@@ -110,6 +111,32 @@ def test_a_word_hyperlink_part_without_the_word_document_still_fails_closed() ->
         package.writestr("word/_rels/document.xml.rels", _rels(("hyperlink", URL)))
     with pytest.raises(limits.ReadFailure, match="External Office relationship is not followed"):
         _check(out.getvalue())
+
+
+def _word_gaps(data: bytes, rename: dict[str, str] | None = None) -> list[str]:
+    """The reading gaps the Word reader names for the document's hyperlinks (read here, without the isolation)."""
+    from jav.documents.readers import native
+
+    parts = {(rename or {}).get(name, name): content for name, content in _check(data).items()}
+    reading = native.Reading("native-docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                             limits.DEFAULT_LIMITS)
+    native.word(data, parts, reading)
+    return [issue.message for issue in reading.issues if "Word hyperlink" in issue.message]
+
+
+def test_a_word_document_without_a_web_link_has_no_hyperlink_gap() -> None:
+    """Its relationship parts hold internal relationships only (the styles, the settings, the fonts)."""
+    document = docx.Document()
+    document.add_paragraph("No link here")
+    out = BytesIO()
+    document.save(out)
+    assert b"word/_rels/document.xml.rels" in out.getvalue() and _word_gaps(out.getvalue()) == []
+
+
+def test_the_hyperlink_gap_is_named_whatever_the_parts_spelling() -> None:
+    """The package check compares part names in lower case, so the reader names the gap the same way."""
+    gaps = _word_gaps(_document(), {"word/_rels/document.xml.rels": "Word/_rels/Document.xml.RELS"})
+    assert gaps == ["External Word hyperlink retained in original; not followed: Word/_rels/Document.xml.RELS"]
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows Job Object reader boundary")

@@ -191,7 +191,8 @@ def word(data: bytes, parts: dict, reading: Reading):
                 blocks(container, part_name, prefix=part_name)
                 seen_parts.add(part_name)
     for name, content in parts.items():
-        if name.startswith("word/_rels/") and name.endswith(".rels") and any(  # 284 (W5): its target is not read
+        lower = name.lower()  # 284 (W5): its target is not read; spelt as the package check reads it
+        if lower.startswith("word/_rels/") and lower.endswith(".rels") and any(
                 node.attrib.get("TargetMode", "").lower() == "external" for node in xml(content).iter()):
             reading.issue("unread_content", f"External Word hyperlink retained in original; not followed: {name}")
         if "/media/" in name and name not in seen_images:

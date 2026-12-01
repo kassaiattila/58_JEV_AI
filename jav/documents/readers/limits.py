@@ -17,8 +17,10 @@ DEFAULT_LIMITS = ReadLimits(
 )
 
 
-# 284 (W5): the relationship parts of a Word document's stories, where a hyperlink a person may click stands
-WORD_STORY_RELS = re.compile(r"word/_rels/(document|header\d*|footer\d*|footnotes|endnotes|comments)\.xml\.rels")
+# the parts that hold a Word document's text: the body, the headers and footers, the notes (text boxes are inside them)
+WORD_STORIES = r"document|header\d*|footer\d*|footnotes|endnotes"
+# 284 (W5): the relationship parts where a hyperlink a person may click stands: the stories' and the comments'
+WORD_STORY_RELS = re.compile(rf"word/_rels/(?:{WORD_STORIES}|comments)\.xml\.rels")
 
 
 class ReadFailure(ValueError):

@@ -65,9 +65,14 @@ def _changed(entry, change) -> None:
     lambda d: d.update(page_sizes=[1]),
     lambda d: d.update(page_sizes=[[595.0]]),
     lambda d: d.update(page_sizes=[[595.0, "tall"]]),
+    lambda d: d.update(page_count=-1),
+    lambda d: d.update(page_sizes=595),  # a number would raise where the sizes are read
+    lambda d: d["words"][0][0].update(x0=float("nan")),
+    lambda d: d["signals"].update(low_conf_ratio=float("inf")),
 ], ids=["word-side", "word-text", "word-number", "signal-low", "signal-mean", "line-text", "layout", "page-count",
         "page-count-fraction", "page-count-flag", "engine-version", "engine", "words-not-a-list", "page-size-not-a-pair",
-        "page-size-short", "page-size-number"])
+        "page-size-short", "page-size-number", "page-count-negative", "page-sizes-not-a-list", "word-nan",
+        "signal-infinite"])
 def test_a_whole_documents_changed_entry_is_recognised_again(recognised, change, caplog):
     source, entry, runs = recognised
     _changed(entry, change)
@@ -75,6 +80,13 @@ def test_a_whole_documents_changed_entry_is_recognised_again(recognised, change,
     assert again.lines == ["Payable"] and runs == [1, 1]  # recognised again, not failed
     assert "an unusable cache entry is recognised again" in caplog.text
     assert ocr.ocr_pdf(source, page_count=1).ocr["cached"] and runs == [1, 1]  # written whole
+
+
+def test_a_whole_documents_entry_that_is_no_mapping_is_recognised_again(recognised, caplog):
+    source, entry, runs = recognised
+    entry.write_text('["not", "an", "entry"]', encoding="utf-8")
+    assert ocr.ocr_pdf(source, page_count=1).lines == ["Payable"] and runs == [1, 1]
+    assert "an unusable cache entry is recognised again" in caplog.text
 
 
 def test_a_whole_documents_entry_without_words_still_gets_them_filled_in(recognised, caplog):
