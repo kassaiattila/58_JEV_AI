@@ -126,14 +126,22 @@ def stale(breakages: Sequence[Breakage], root: Path = PROJECT_ROOT, *, dirty: Co
 
 def uncommitted(files: Sequence[str], root: Path = PROJECT_ROOT) -> list[str]:
     """The named files with uncommitted changes (git's porcelain status), which a run must not touch."""
-    try:
+    try:  # git writes UTF-8; a byte the system's code page lacks must not end in a traceback
         result = subprocess.run(["git", "status", "--porcelain", "--", *files], cwd=root, capture_output=True,
-                                text=True, check=False)
+                                text=True, encoding="utf-8", errors="replace", check=False)
     except OSError as exc:  # no git to run
         raise BreakageError(f"git status could not start ({type(exc).__name__})") from exc
     if result.returncode != 0:
-        raise BreakageError(f"git status failed: {result.stderr.strip()[:200]}")
+        raise BreakageError(f"git status failed: {_one_line(result.stderr, result.returncode)}")
     return [line[3:] for line in result.stdout.splitlines() if line.strip()]
+
+
+def _one_line(text: str, code: int, limit: int = 200) -> str:
+    """git's message on one line, a cut marked; its exit code when it said nothing."""
+    flat = " ".join(text.split())
+    if not flat:
+        return f"exit code {code}, no message"
+    return flat if len(flat) <= limit else flat[:limit] + " [...]"
 
 
 def pytest_runner(root: Path = PROJECT_ROOT) -> Runner:

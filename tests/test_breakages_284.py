@@ -169,6 +169,33 @@ def test_git_failing_is_named(tmp_path) -> None:
         breakages.uncommitted(["code.py"], tmp_path)  # no repository here
 
 
+@pytest.mark.parametrize("stderr,code,said", [
+    ("fatal: detected dubious ownership\nhint: add safe.directory\n", 128,
+     "git status failed: fatal: detected dubious ownership hint: add safe.directory"),
+    ("", 129, "git status failed: exit code 129, no message"),
+    ("x" * 250, 1, "git status failed: " + "x" * 200 + " [...]"),
+], ids=["multi-line", "empty", "long"])
+def test_gits_message_is_one_line_its_cut_marked_and_an_empty_one_named_by_its_code(repo, monkeypatch, stderr, code,
+                                                                                    said) -> None:
+    done = subprocess.CompletedProcess(["git"], code, stdout="", stderr=stderr)
+    monkeypatch.setattr(breakages.subprocess, "run", lambda *args, **kwargs: done)
+    with pytest.raises(breakages.BreakageError) as refused:
+        breakages.uncommitted(["code.py"], repo)
+    assert str(refused.value) == said
+
+
+def test_gits_output_is_read_as_utf8_whatever_the_code_page(repo, monkeypatch) -> None:
+    seen = {}
+
+    def record(*args, **kwargs):
+        seen.update(kwargs)
+        return subprocess.CompletedProcess(["git"], 0, stdout=" M code.py\n", stderr="")
+
+    monkeypatch.setattr(breakages.subprocess, "run", record)
+    assert breakages.uncommitted(["code.py"], repo) == ["code.py"]
+    assert (seen["encoding"], seen["errors"]) == ("utf-8", "replace")
+
+
 def test_git_that_cannot_start_is_named_and_the_check_still_counts_lines(repo, monkeypatch, capsys) -> None:
     def no_git(*args, **kwargs):
         raise FileNotFoundError("git")
@@ -221,9 +248,14 @@ def test_one_id_in_two_kits_is_refused(repo) -> None:
 
 def test_the_command_line_checks_runs_and_answers_with_its_exit_codes(repo, capsys, monkeypatch) -> None:
     kit = _kit(repo, [_entry()])
+    def no_repository(files, root):
+        raise breakages.BreakageError("git status failed: not a git repository")
+
+    monkeypatch.setattr(breakages, "uncommitted", no_repository)  # whatever folder the test runs in
     assert breakages.main(["check", "kit.json"], root=repo) == 0
-    note, last = capsys.readouterr().out.strip().splitlines()  # the folder is no repository: said, lines counted
-    assert note.startswith("note: git status failed") and last == "1 breakage(s), every line in place"
+    note, last = capsys.readouterr().out.strip().splitlines()  # said, then lines counted
+    assert note == ("note: git status failed: not a git repository; a breakage left in place is not told from a "
+                    "stale line") and last == "1 breakage(s), every line in place"
     assert breakages.main(["check", str(_kit(repo, [_entry(old="n > 9", new="n > 8")], "stale.json"))], root=repo) == 2
     assert "stale:" in capsys.readouterr().out
     monkeypatch.setattr(breakages, "uncommitted", lambda files, root: [])  # the folder is no repository
