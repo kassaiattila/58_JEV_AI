@@ -127,7 +127,7 @@ Types: `feat` (new capability), `fix` (bug), `refactor` (no behaviour change), `
   (`scripts/hooks/run_hook.sh`) refuses a helper's call and the lead's start of a jav-implementer, and lets the lead's other calls and any
   helper's hand-back go on with exit 1, when the guard did not decide: the
   project's interpreter is missing or cannot start, the guard failed before it could decide, or its script is
-  missing; an input already read leaves nothing to tell a helper from the lead, so it is refused. It also refuses a shell
+  missing or cannot be read; an input already read leaves nothing to tell a helper from the lead, so it is refused. It also refuses a shell
   command, the lead's or a helper's, that names the key file in any case (`.env` or `.env.<name>`; `.env.example`
   holds no key), and a helper's search that could reach it without naming it: a recursive `grep`, `rg` with hidden or
   ignored files, an unquoted pattern that starts with a dot (a search pattern in quotes is not a path). A brace

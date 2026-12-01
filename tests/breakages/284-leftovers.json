@@ -44,6 +44,56 @@
     "tests/test_ingest_key_284.py"
    ],
    "why": "the receiver command refuses a dashed key with a message"
+  },
+  {
+   "id": "launcher-unreadable-script",
+   "file": "scripts/hooks/run_hook.sh",
+   "old": "elif ! true 2>/dev/null < \"$dir/$script\"; then\n  missing=unreadable\n",
+   "new": "",
+   "tests": [
+    "tests/test_agent_guard_281.py"
+   ],
+   "why": "a hook script that cannot be read is never run (Python's 2 would read as a refusal)"
+  },
+  {
+   "id": "overruled-own-value-logged",
+   "file": "jav/app/process_settings.py",
+   "old": "        log.warning(\"process %s: the active own value of resource %s does not apply, as a choice sets it\", pack.id, key)\n",
+   "new": "",
+   "tests": [
+    "tests/test_process_choices_277.py"
+   ],
+   "why": "an active own value a choice overrules leaves a log line"
+  },
+  {
+   "id": "overruled-own-value-once",
+   "file": "jav/app/process_settings.py",
+   "old": " and (pack.id, k) not in _overruled_logged)",
+   "new": ")",
+   "tests": [
+    "tests/test_process_choices_277.py"
+   ],
+   "why": "the line is written once per process and resource"
+  },
+  {
+   "id": "tracked-texts-nul",
+   "file": "tests/test_project_skills_281.py",
+   "old": ".stdout.split(\"\\0\")\n    return {name: (root / name)",
+   "new": ".stdout.split()\n    return {name: (root / name)",
+   "tests": [
+    "tests/test_project_skills_281.py"
+   ],
+   "why": "git's list is split on NUL, so a spaced or accented path is read whole"
+  },
+  {
+   "id": "tracked-texts-root",
+   "file": "tests/test_project_skills_281.py",
+   "old": "\"*.md\", \".claude/settings.json\"], cwd=root, check=True,",
+   "new": "\"*.md\", \".claude/settings.json\"], cwd=ROOT, check=True,",
+   "tests": [
+    "tests/test_project_skills_281.py"
+   ],
+   "why": "the helper reads the repository it is given"
   }
  ]
 }

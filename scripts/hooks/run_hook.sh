@@ -17,7 +17,8 @@
 #             that has finished is never trapped; an input already read (nothing left to tell them apart): exit 2;
 #   otherwise exit 1, which Claude Code shows as a non-blocking hook error.
 # A missing hook script is never run: Python would exit 2 by itself, which would read as the guard's refusal of every
-# call, the lead's too; it is handled as a hook that did not decide.
+# call, the lead's too; it is handled as a hook that did not decide. So is one that exists but cannot be read (284:
+# tried with the builtin `true` and a redirection, as `[ -r ]` reports such a file readable on Windows).
 # A guard that runs and fails refuses on its own (agent_guard.py: exit 2 for a helper and an implementer's start; a
 # helper's hand-back goes on).
 #
@@ -49,6 +50,8 @@ found=
 missing=
 if [ ! -f "$dir/$script" ]; then
   missing=yes
+elif ! true 2>/dev/null < "$dir/$script"; then
+  missing=unreadable
 else
   for py in "$root/.venv/Scripts/python.exe" "$root/.venv/bin/python" "$main/.venv/Scripts/python.exe" "$main/.venv/bin/python"; do
     if [ -x "$py" ]; then
@@ -66,7 +69,9 @@ else
     fi
   done
 fi
-if [ -n "$missing" ]; then
+if [ "$missing" = unreadable ]; then
+  echo "[hooks] the hook script $dir/$script cannot be read: the hook $script did not run" >&2
+elif [ -n "$missing" ]; then
   echo "[hooks] the hook script $dir/$script is missing: the hook $script did not run" >&2
 elif [ -n "$found" ]; then
   echo "[hooks] the interpreter $found ended with exit $code: the hook $script did not decide" >&2

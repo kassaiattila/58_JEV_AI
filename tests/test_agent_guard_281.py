@@ -11,6 +11,7 @@ from __future__ import annotations
 import importlib.util
 import io
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -798,6 +799,23 @@ def test_a_broken_guard_never_traps_another_helpers_hand_back(guard, monkeypatch
     monkeypatch.setattr(guard, "load_config", broken)
     assert _run(guard, monkeypatch, capsys, "pre-tool-use", _call("general-purpose", HANDBACK_TOOL))[0] == 0
     assert _run(guard, monkeypatch, capsys, "pre-tool-use", _call("general-purpose", "Write"))[0] == 2
+
+
+@pytest.mark.skipif(shutil.which("sh") is None or shutil.which("icacls") is None,
+                    reason="needs a POSIX shell and Windows access lists")
+@pytest.mark.parametrize("payload, expected", [(LEAD_CALL, 1), (HELPER_CALL, 2), (IMPLEMENTER_START, 2), (HAND_BACK, 1)])
+def test_a_hook_script_that_cannot_be_read_is_never_run_either(tmp_path, payload, expected) -> None:
+    """284: Python exits 2 for a script it cannot open, as for a missing one; the shell's `[ -r ]` calls such a file
+    readable on Windows, so the launcher tries to open it (the stand-in exits 2, as Python does)."""
+    launcher = _launcher(tmp_path, 2)
+    script = launcher.parent / "agent_guard.py"
+    subprocess.run(["icacls", str(script), "/deny", f"{os.environ['USERNAME']}:(R)"], capture_output=True, check=True)
+    try:
+        result = _guarded(launcher, payload)
+    finally:
+        script.unlink()  # deleting is not denied; the access list itself can no longer be read back
+    assert result.returncode == expected
+    assert "cannot be read" in result.stderr
 
 
 @pytest.mark.skipif(shutil.which("sh") is None, reason="needs a POSIX shell")
