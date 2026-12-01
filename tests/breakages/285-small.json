@@ -108,8 +108,8 @@
   {
    "id": "extra-docs-after-store-ok",
    "file": "jav/runtime/backup.py",
-   "old": "        store_ok = all(x[\"integrity\"] == \"ok\" for x in files)\n        for n, folder",
-   "new": "        for n, folder",
+   "old": "        store_ok = all(x[\"integrity\"] == \"ok\" for x in files)\n        for n, folder in enumerate(extra_docs, 1):  # 285: after `store_ok`, so a missing folder never holds the copy\n            files.append(_archive_folder(Path(folder), dest / EXTRA_DOCS_ARCHIVE.format(n=n)))\n",
+   "new": "        for n, folder in enumerate(extra_docs, 1):  # 285: after `store_ok`, so a missing folder never holds the copy\n            files.append(_archive_folder(Path(folder), dest / EXTRA_DOCS_ARCHIVE.format(n=n)))\n        store_ok = all(x[\"integrity\"] == \"ok\" for x in files)\n",
    "tests": [
     "tests/test_backup_extra_docs_285.py"
    ],
