@@ -10,17 +10,27 @@ the main folder. Each run's raw outputs are kept under `runs/test-worktree/<time
 - `prepare()` makes or refreshes the test worktree: the checked-out commit, the changed and new files copied, the
   deleted ones removed, the local-only inputs in place.
 - `run()` prepares it and runs pytest and the UI checks there with the main folder's Python (`jav/devtools/preflight.py`
-  `run_tests`), with the legacy project's location set, since its default is the folder next to the project.
+  `run_pytest` and `run_ui_checks`, side by side), with the legacy project's location set, since its default is the
+  folder next to the project.
+- 286: on a machine short of memory a whole run was stopped by the machine, so the suite can also run in parts, one
+  after another (`part` / `ui_part`, each well under ten minutes). Before a run the command says the free memory and
+  the running Python and Node processes (`memory_note`); each run keeps a record of the code state it tested
+  (`state_digest`), and the end of a run says which parts of that state are green so far (`coverage`).
 
 Layer: development tool; it runs git and the test runners, never the store.
 """
 
 from __future__ import annotations
 
+import csv
+import hashlib
+import json
 import os
 import shutil
 import subprocess
 import time
+from collections.abc import Iterable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from jav.core import doc_scope
@@ -30,6 +40,14 @@ from jav.devtools import preflight
 WORKTREE = PROJECT_ROOT.parent / f"{PROJECT_ROOT.name}_worktrees" / "test-run"
 RUNS = PROJECT_ROOT / "runs" / "test-worktree"
 LINKED = ("tools/tessdata", "ui/node_modules")  # large, local-only and only read by the tests: linked, not copied
+# 286 (the test run on a machine short of memory): a part of the Python tests runs in at most this many processes
+# (plan 285's parts ran with three, each under ten minutes); a whole run takes about this much free memory (six test
+# processes at their peak, the UI's tests and type check beside them); a run's record for `coverage`
+PART_TEST_WORKERS = 3
+MAX_PARTS = 64
+WHOLE_RUN_GB = preflight.MAX_TEST_WORKERS * preflight.GB_PER_TEST_WORKER + 2.0
+RECORD = "record.json"
+WATCHED_PROCESSES = ("python", "node")
 
 
 class WorktreeError(RuntimeError):
@@ -98,37 +116,192 @@ def prepare(worktree: Path = WORKTREE, root: Path = PROJECT_ROOT) -> tuple[Path,
     return worktree, head, len(present) + len(deleted)
 
 
-def run(*, ui: bool = True, worktree: Path = WORKTREE) -> tuple[bool, list[str], Path]:
+def parse_part(text: str) -> tuple[int, int]:
+    """286: `K/N` (the K-th of N parts) as a pair; ValueError unless 1 <= K <= N <= `MAX_PARTS`."""
+    k, sep, n = text.strip().partition("/")
+    if not sep or not k.isdigit() or not n.isdigit():
+        raise ValueError(f"a part is K/N, for example 3/8: {text!r}")
+    part = int(k), int(n)
+    if not 1 <= part[0] <= part[1] <= MAX_PARTS:
+        raise ValueError(f"a part needs 1 <= K <= N <= {MAX_PARTS}: {text!r}")
+    return part
+
+
+def part_files(root: Path, part: tuple[int, int]) -> list[str]:
+    """286: the test files of one part of the Python suite, as paths relative to `root`: every file pytest collects
+    under `tests/` (its default names), sorted, and dealt out in turn, so each part gets fast and slow modules alike
+    and the N parts together are the whole suite, each file in exactly one. More parts than files are refused (an
+    empty part would make pytest run the whole suite)."""
+    k, n = part
+    every = sorted({p.relative_to(root).as_posix() for pattern in ("test_*.py", "*_test.py")
+                    for p in (root / "tests").rglob(pattern)})
+    if n > len(every):
+        raise WorktreeError(f"{n} parts for {len(every)} test file(s): give at most {len(every)}")
+    return every[k - 1::n]
+
+
+def state_digest(root: Path = PROJECT_ROOT) -> str:
+    """286: the code state a run tests: the checked-out commit and the content of every changed, new or deleted file.
+    Parts run one after another count together only when they tested the same state."""
+    digest = hashlib.sha256(_git("rev-parse", "HEAD", cwd=root).strip().encode())
+    present, deleted = changed_paths(root)
+    for rel in present:
+        digest.update(b"\0F" + rel.encode() + b"\0" + hashlib.sha256((root / rel).read_bytes()).digest())
+    for rel in deleted:
+        digest.update(b"\0D" + rel.encode())
+    return digest.hexdigest()[:16]
+
+
+def count_processes(names: Iterable[str]) -> dict[str, int]:
+    """286: how many of the given process names belong to each of `WATCHED_PROCESSES` (`python.exe`, `pythonw`,
+    `python3.12` count as python)."""
+    counts: dict[str, int] = dict.fromkeys(WATCHED_PROCESSES, 0)
+    for name in names:
+        low = name.strip().lower().removesuffix(".exe")
+        for watched in WATCHED_PROCESSES:
+            if low.startswith(watched):
+                counts[watched] += 1
+    return counts
+
+
+def running_processes() -> dict[str, int] | None:
+    """286: the machine's running Python and Node processes (a stopped run can leave its test processes behind, each
+    holding memory); None when the process list cannot be read."""
+    if os.name == "nt":
+        cmd = ["tasklist", "/FO", "CSV", "/NH"]
+    else:
+        cmd = ["ps", "-A", "-o", "comm="]
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if r.returncode != 0:
+        return None
+    if os.name == "nt":
+        names = [row[0] for row in csv.reader(r.stdout.splitlines()) if row]
+    else:
+        names = [Path(ln.strip()).name for ln in r.stdout.splitlines() if ln.strip()]
+    return count_processes(names)
+
+
+def memory_note(*, in_parts: bool) -> str:
+    """286: said before a run starts: the free memory and the running Python and Node processes, and, when the free
+    memory is under what a whole run takes (`WHOLE_RUN_GB`), the advice to run it in parts. Only advice: the run goes
+    on either way (a whole run short of memory was stopped by the machine four times on 2026-12-01)."""
+    free = preflight.available_memory_gb()
+    said = [f"memory: {free:.1f} GB free" if free is not None else "memory: the free amount is unknown"]
+    running = running_processes()
+    if running is not None:
+        said.append("running: " + ", ".join(f"{name} {n}" for name, n in running.items()))
+    if free is not None and free < WHOLE_RUN_GB and not in_parts:
+        said.append(f"a whole run takes about {WHOLE_RUN_GB:.0f} GB and may be stopped for memory: run it in parts, "
+                    "one after another (--part K/N for the Python tests, --ui-part K/N for the UI's)")
+    return "; ".join(said)
+
+
+def coverage(state: str, runs: Path | None = None) -> str:
+    """286: what the runs kept under `runs` say about one code state: for the Python and the UI tests, whether the whole
+    suite or every part of one split is green (a part's latest run in that state counts), and when both are, that the
+    whole suite of the state is green, so the parts may stand for one whole run."""
+    records = []
+    for path in sorted((runs or RUNS).glob(f"*/{RECORD}")):
+        try:
+            record = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue  # a record cut short (a stopped run): it proves nothing
+        if isinstance(record, dict) and record.get("state") == state:
+            records.append(record)
+    said, complete = [], True
+    for kind, label in (("python", "Python"), ("ui", "UI")):
+        text, green = _coverage_of(kind, [r for r in records if r.get(kind) is not None])
+        said.append(f"{label} {text}")
+        complete = complete and green
+    return f"this code state ({state}): " + "; ".join(said) + ("; the whole suite is green" if complete else "")
+
+
+def _coverage_of(kind: str, records: list[dict[str, object]]) -> tuple[str, bool]:
+    if not records:
+        return "not run", False
+    whole: bool | None = None
+    parts: dict[int, dict[int, bool]] = {}
+    for record in records:  # oldest first: a later run of the same part or of the whole suite replaces an earlier one
+        which, ok = record[kind], record.get(f"{kind}_ok") is True
+        if which == "all":
+            whole = ok
+        elif isinstance(which, list) and len(which) == 2 and all(isinstance(x, int) for x in which):
+            parts.setdefault(which[1], {})[which[0]] = ok
+    if whole:
+        return "whole suite green", True
+    for n, done in sorted(parts.items()):
+        if all(done.get(k) for k in range(1, n + 1)):
+            return f"every part of {n} green", True
+    latest = records[-1][kind]
+    if not isinstance(latest, list):
+        return "whole suite not green", False
+    green = sorted(k for k, ok in parts.get(latest[1], {}).items() if ok)
+    return (f"parts {', '.join(map(str, green))} of {latest[1]} green" if green else f"no part of {latest[1]} green"), False
+
+
+def run(*, ui: bool = True, worktree: Path = WORKTREE, part: tuple[int, int] | None = None,
+        ui_part: tuple[int, int] | None = None) -> tuple[bool, list[str], Path]:
     """Runs pytest (and the UI checks) in the refreshed test worktree: (all green, report lines, the log folder). 265
     (code review TOOL-06): one full run at a time on the machine (`preflight.full_run_lock`), each in a log folder of
-    its own (the process id beside the time)."""
+    its own (the process id beside the time). 286: `part` runs only that part of the Python tests (`part_files`, in at
+    most `PART_TEST_WORKERS` processes) and `ui_part` only that part of the UI's; with one of them alone the other
+    suite is not run, with both they run side by side. A part holds the same lock as a whole run."""
     from jav.core import lock
 
+    if ui_part is not None and not ui:
+        raise WorktreeError("a UI part runs the UI tests: it cannot go with --no-ui")
     try:
         with preflight.full_run_lock():
-            return _run(ui=ui, worktree=worktree)
+            return _run(ui=ui, worktree=worktree, part=part, ui_part=ui_part)
     except lock.AlreadyRunning:
         raise WorktreeError("another full test run is going on this machine; run one at a time") from None
 
 
-def _run(*, ui: bool, worktree: Path) -> tuple[bool, list[str], Path]:
+def _run(*, ui: bool, worktree: Path, part: tuple[int, int] | None,
+         ui_part: tuple[int, int] | None) -> tuple[bool, list[str], Path]:
+    state = state_digest()
     path, head, changed = prepare(worktree)
     folder = RUNS / f"{time.strftime('%Y%m%d_%H%M%S')}_{os.getpid()}"
     folder.mkdir(parents=True, exist_ok=True)
     env = {**os.environ, LEGACY_ROOT_ENV: str(OLD_PROJECT_ROOT)}
-    if ui:
-        (tests_ok, tests), ui_result = preflight.run_tests(folder, root=path, env=env)
+    python = part is not None or ui_part is None
+    with_ui = ui and (ui_part is not None or part is None)
+    files = part_files(path, part) if part is not None else None
+    with ThreadPoolExecutor(max_workers=2) as pool:  # 189: side by side, each waited for in its own thread
+        tests = pool.submit(preflight.run_pytest, folder, root=path, env=env, files=files,
+                            max_workers=PART_TEST_WORKERS if part is not None else None) if python else None
+        checks = pool.submit(preflight.run_ui_checks, folder, ui_dir=path / "ui", shard=ui_part) if with_ui else None
+        tests_result = tests.result() if tests is not None else None
+        ui_result = checks.result() if checks is not None else None
+    lines = [f"commit {head[:7]} + {changed} changed file(s), worktree {path}"]
+    if tests_result is None:
+        lines.append("pytest: not run (a UI part)")
     else:
-        (tests_ok, tests), ui_result = preflight.run_pytest(folder, root=path, env=env), None
-    lines = [f"commit {head[:7]} + {changed} changed file(s), worktree {path}", f"pytest: {tests}"]
-    ok = tests_ok
+        which = f" part {part[0]}/{part[1]} ({len(files or [])} file(s))" if part is not None else ""
+        lines.append(f"pytest{which}: {tests_result[1]}")
     if ui_result is not None:
-        ok = ok and ui_result[0]
         lines.append(f"UI: {ui_result[1]}")
-    elif ui:
+    elif with_ui:
         lines.append("UI: not run (the UI's packages are not installed)")
+    elif ui:
+        lines.append("UI: not run (a Python part; the UI's parts go with --ui-part)")
+    ok = all(result[0] for result in (tests_result, ui_result) if result is not None)
+    if ui_part is not None and ui_result is None:  # a UI part that ran nothing proves nothing
+        ok = False
+    record = {"state": state, "commit": head,
+              "python": list(part) if part is not None else ("all" if python else None),
+              "python_ok": tests_result[0] if tests_result is not None else None,
+              "ui": None if ui_result is None else (list(ui_part) if ui_part is not None else "all"),
+              "ui_ok": ui_result[0] if ui_result is not None else None}
+    (folder / RECORD).write_text(json.dumps(record) + "\n", encoding="utf-8")
+    lines.append(coverage(state))
     (folder / "summary.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
     return ok, lines, folder
 
 
-__all__ = ["LINKED", "RUNS", "WORKTREE", "WorktreeError", "changed_paths", "prepare", "run"]
+__all__ = ["LINKED", "MAX_PARTS", "PART_TEST_WORKERS", "RECORD", "RUNS", "WHOLE_RUN_GB", "WORKTREE", "WorktreeError",
+           "changed_paths", "count_processes", "coverage", "memory_note", "parse_part", "part_files", "prepare", "run",
+           "running_processes", "state_digest"]

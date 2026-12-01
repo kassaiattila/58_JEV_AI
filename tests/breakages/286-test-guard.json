@@ -14,6 +14,256 @@
     "tests/test_last_writer_285.py"
    ],
    "why": "the column is checked before any SQL runs"
+  },
+  {
+   "id": "part-files-dealt-from-the-first",
+   "file": "jav/devtools/test_worktree.py",
+   "old": "    return every[k - 1::n]\n",
+   "new": "    return every[k::n]\n",
+   "tests": [
+    "tests/test_test_parts_286.py"
+   ],
+   "why": "part K takes every N-th file from the K-th"
+  },
+  {
+   "id": "part-files-more-parts-than-files",
+   "file": "jav/devtools/test_worktree.py",
+   "old": "    if n > len(every):\n",
+   "new": "    if n > len(every) + 1:\n",
+   "tests": [
+    "tests/test_test_parts_286.py"
+   ],
+   "why": "more parts than files are refused"
+  },
+  {
+   "id": "empty-part-refused",
+   "file": "jav/devtools/preflight.py",
+   "old": "        raise ValueError(\"no test files to run: an empty part would run the whole suite\")\n",
+   "new": "        pass\n",
+   "tests": [
+    "tests/test_test_parts_286.py"
+   ],
+   "why": "an empty part never reaches pytest"
+  },
+  {
+   "id": "part-workers-capped",
+   "file": "jav/devtools/preflight.py",
+   "old": "        workers = min(workers, max_workers)\n",
+   "new": "        workers = max(workers, max_workers)\n",
+   "tests": [
+    "tests/test_test_parts_286.py"
+   ],
+   "why": "a part runs in fewer processes"
+  },
+  {
+   "id": "part-files-passed-to-pytest",
+   "file": "jav/devtools/preflight.py",
+   "old": "*(files if files is not None else [\"tests/\"])",
+   "new": "\"tests/\"",
+   "tests": [
+    "tests/test_test_parts_286.py"
+   ],
+   "why": "a part runs its own files"
+  },
+  {
+   "id": "ui-static-checks-only-in-part-1",
+   "file": "jav/devtools/preflight.py",
+   "old": "    static = shard is None or shard[0] == 1\n",
+   "new": "    static = True\n",
+   "tests": [
+    "tests/test_test_parts_286.py"
+   ],
+   "why": "the type check, ESLint and translations run once, with part 1"
+  },
+  {
+   "id": "ui-shard-passed-to-vitest",
+   "file": "jav/devtools/preflight.py",
+   "old": "*([f\"--shard={shard[0]}/{shard[1]}\"] if shard else [])",
+   "new": "*([])",
+   "tests": [
+    "tests/test_test_parts_286.py"
+   ],
+   "why": "a UI part runs its share"
+  },
+  {
+   "id": "python-skipped-in-a-ui-part",
+   "file": "jav/devtools/test_worktree.py",
+   "old": "    python = part is not None or ui_part is None\n",
+   "new": "    python = True\n",
+   "tests": [
+    "tests/test_test_parts_286.py"
+   ],
+   "why": "a UI part does not run the Python tests"
+  },
+  {
+   "id": "ui-skipped-in-a-python-part",
+   "file": "jav/devtools/test_worktree.py",
+   "old": "    with_ui = ui and (ui_part is not None or part is None)\n",
+   "new": "    with_ui = ui\n",
+   "tests": [
+    "tests/test_test_parts_286.py"
+   ],
+   "why": "a Python part does not run the UI tests"
+  },
+  {
+   "id": "part-workers-passed",
+   "file": "jav/devtools/test_worktree.py",
+   "old": "max_workers=PART_TEST_WORKERS if part is not None else None",
+   "new": "max_workers=None",
+   "tests": [
+    "tests/test_test_parts_286.py"
+   ],
+   "why": "a part asks for fewer processes"
+  },
+  {
+   "id": "empty-ui-part-not-green",
+   "file": "jav/devtools/test_worktree.py",
+   "old": "    if ui_part is not None and ui_result is None:  # a UI part that ran nothing proves nothing\n        ok = False\n",
+   "new": "    if ui_part is not None and ui_result is None:  # a UI part that ran nothing proves nothing\n        ok = ok\n",
+   "tests": [
+    "tests/test_test_parts_286.py"
+   ],
+   "why": "a UI part that ran nothing is not green"
+  },
+  {
+   "id": "ui-part-refused-without-ui",
+   "file": "jav/devtools/test_worktree.py",
+   "old": "        raise WorktreeError(\"a UI part runs the UI tests: it cannot go with --no-ui\")\n",
+   "new": "        pass\n",
+   "tests": [
+    "tests/test_test_parts_286.py"
+   ],
+   "why": "a UI part cannot go with --no-ui"
+  },
+  {
+   "id": "record-names-the-part",
+   "file": "jav/devtools/test_worktree.py",
+   "old": "\"python\": list(part) if part is not None else (\"all\" if python else None),",
+   "new": "\"python\": \"all\" if python else None,",
+   "tests": [
+    "tests/test_test_parts_286.py"
+   ],
+   "why": "the record says which part ran"
+  },
+  {
+   "id": "coverage-latest-run-wins",
+   "file": "jav/devtools/test_worktree.py",
+   "old": "            parts.setdefault(which[1], {})[which[0]] = ok\n",
+   "new": "            parts.setdefault(which[1], {}).setdefault(which[0], ok)\n",
+   "tests": [
+    "tests/test_test_parts_286.py"
+   ],
+   "why": "a later run of a part replaces an earlier one"
+  },
+  {
+   "id": "coverage-same-state-only",
+   "file": "jav/devtools/test_worktree.py",
+   "old": "        if isinstance(record, dict) and record.get(\"state\") == state:\n",
+   "new": "        if isinstance(record, dict):\n",
+   "tests": [
+    "tests/test_test_parts_286.py"
+   ],
+   "why": "only runs of the same code state count"
+  },
+  {
+   "id": "coverage-failed-part-not-green",
+   "file": "jav/devtools/test_worktree.py",
+   "old": "record.get(f\"{kind}_ok\") is True",
+   "new": "record.get(f\"{kind}_ok\") is not None",
+   "tests": [
+    "tests/test_test_parts_286.py"
+   ],
+   "why": "a failed part is not green"
+  },
+  {
+   "id": "coverage-needs-both-suites",
+   "file": "jav/devtools/test_worktree.py",
+   "old": "        complete = complete and green\n",
+   "new": "        complete = complete or green\n",
+   "tests": [
+    "tests/test_test_parts_286.py"
+   ],
+   "why": "the whole suite is green only when the Python and the UI tests are"
+  },
+  {
+   "id": "state-follows-content",
+   "file": "jav/devtools/test_worktree.py",
+   "old": "b\"\\0\" + hashlib.sha256((root / rel).read_bytes()).digest()",
+   "new": "b\"\\0\"",
+   "tests": [
+    "tests/test_test_parts_286.py"
+   ],
+   "why": "the code state follows the changed files' content"
+  },
+  {
+   "id": "memory-advice-threshold",
+   "file": "jav/devtools/test_worktree.py",
+   "old": "    if free is not None and free < WHOLE_RUN_GB and not in_parts:\n",
+   "new": "    if free is not None and free <= WHOLE_RUN_GB and not in_parts:\n",
+   "tests": [
+    "tests/test_test_parts_286.py"
+   ],
+   "why": "exactly enough memory is enough"
+  },
+  {
+   "id": "memory-advice-not-in-parts",
+   "file": "jav/devtools/test_worktree.py",
+   "old": "    if free is not None and free < WHOLE_RUN_GB and not in_parts:\n",
+   "new": "    if free is not None and free < WHOLE_RUN_GB:\n",
+   "tests": [
+    "tests/test_test_parts_286.py"
+   ],
+   "why": "a part is not advised to run in parts"
+  },
+  {
+   "id": "processes-counted-by-prefix",
+   "file": "jav/devtools/test_worktree.py",
+   "old": "            if low.startswith(watched):\n",
+   "new": "            if low == watched:\n",
+   "tests": [
+    "tests/test_test_parts_286.py"
+   ],
+   "why": "pythonw and python3.12 count as python"
+  },
+  {
+   "id": "process-list-failure-said",
+   "file": "jav/devtools/test_worktree.py",
+   "old": "    if r.returncode != 0:\n        return None\n    if os.name",
+   "new": "    if r.returncode < 0:\n        return None\n    if os.name",
+   "tests": [
+    "tests/test_test_parts_286.py"
+   ],
+   "why": "an unreadable process list is unknown"
+  },
+  {
+   "id": "cli-ui-part-refused-without-ui",
+   "file": "jav/cli/maintenance_cli.py",
+   "old": "    if args.no_ui and args.ui_part:\n",
+   "new": "    if args.no_ui and args.part:\n",
+   "tests": [
+    "tests/test_test_parts_286.py"
+   ],
+   "why": "the command refuses --ui-part with --no-ui"
+  },
+  {
+   "id": "cli-memory-note-knows-parts",
+   "file": "jav/cli/maintenance_cli.py",
+   "old": "in_parts=bool(args.part or args.ui_part)",
+   "new": "in_parts=False",
+   "tests": [
+    "tests/test_test_parts_286.py"
+   ],
+   "why": "the memory note knows a part from a whole run"
+  },
+  {
+   "id": "cli-passes-the-parts",
+   "file": "jav/cli/maintenance_cli.py",
+   "old": "part=args.part, ui_part=args.ui_part",
+   "new": "part=None, ui_part=args.ui_part",
+   "tests": [
+    "tests/test_test_parts_286.py"
+   ],
+   "why": "the command passes the part on"
   }
  ]
 }

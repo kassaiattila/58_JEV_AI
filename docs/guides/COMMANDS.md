@@ -10,7 +10,7 @@ Activated venv: `.\.venv\Scripts\Activate.ps1`; without it: `.venv\Scripts\pytho
 
 ```powershell
 python -m jav.cli preflight [--skip-pytest]      # session start: tests (Python in parallel, the UI beside it) + contract lint + engine matrix + configs + handoff + git + data guard + merge gate + the active Python environment + language guard + Ruff limit + state snapshot
-python -m jav.cli test-worktree [--no-ui]         # the full test suite in a separate git worktree with the uncommitted changes (run it in the background; logs: runs/test-worktree/)
+python -m jav.cli test-worktree [--no-ui] [--part K/N] [--ui-part K/N]   # the full test suite in a separate git worktree with the uncommitted changes (run it in the background; on a machine short of memory in parts, one after another, e.g. --part 1/8 ... 8/8 and --ui-part 1/3 ... 3/3; logs: runs/test-worktree/)
 python scripts/hooks/handoff_guard.py autopilot on --plan <plan> [--session <id>] | off | status   # the autopilot (`CLAUDE.md` §2.7); it belongs to one session
 pytest tests/                                     # offline tests; a single test: pytest tests/test_emails.py -k next_flow
 python smoke_test.py [--jev-budget-usd X]         # venv + keys; with a budget one live JEV call (never outside one)

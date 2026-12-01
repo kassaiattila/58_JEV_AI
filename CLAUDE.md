@@ -73,7 +73,7 @@ A general, multilingual **AI-flow framework for processing documents and emails*
    - **Always stop for the owner:** any paid call or a new sub-budget; a visible UI change (design approval with screenshots, §9) or a release with one; an unsettled policy, threshold, class set, scope or order question; anything that contradicts `DECISIONS.md`; a destructive action on live data beyond a release's own backed-up migration; a check still failing after three attempts; a review still failing after two fixing rounds (281), or an override of the merge gate; a permission denial. To stop: write `.claude/autopilot/needs_owner.md` (the question, the options and your recommendation, in Hungarian per §8), send a push notification, then ask with the clarification tool; delete the marker once answered.
    - **Questions in one bundle** at the start of a stage; during the work, decide reversible implementation choices yourself and list them.
    - **One writer:** only the main session writes code and documents. Subagents survey, design and review read-only and report back; agents writing in parallel are not used. Exception (the owner's decision of 2026-10-31, DECISIONS 265): one **parallel session** may write in its own worktree and branch, started in that folder, under the rules of DEVELOPMENT §4.1 (no paid call, no release, no restart of the live service; the main session merges its branch). Parallel implementing helpers were piloted and rolled back (DECISIONS 281: not faster than serial work); the guard's part stays dormant (DEVELOPMENT §4.2).
-   - **Tests:** the affected tests in the main tree while working; the full suite with `python -m jav.cli test-worktree` in the background (a separate git worktree with the uncommitted changes, so the main tree stays free while it runs).
+   - **Tests:** the affected tests in the main tree while working; the full suite with `python -m jav.cli test-worktree` in the background (a separate git worktree with the uncommitted changes, so the main tree stays free while it runs); when the machine is short of memory (the command says so first), in the foreground in parts, one after another (`--part K/N`, `--ui-part K/N`; DEVELOPMENT §1).
 
 ## 3. Reuse: search first, write only afterwards
 
@@ -108,7 +108,7 @@ print a value.
 
 ```powershell
 python -m jav.cli preflight [--skip-pytest]      # session start; before a commit (--skip-pytest) and a merge
-python -m jav.cli test-worktree [--no-ui]         # the full suite in a separate worktree, in the background
+python -m jav.cli test-worktree [--no-ui] [--part K/N] [--ui-part K/N]   # the full suite in a separate worktree; short of memory: in parts
 pytest tests/test_emails.py -k next_flow         # the affected tests
 python scripts/hooks/handoff_guard.py autopilot on --plan <plan> [--session <id>] | off | status
 python -m jav.devtools.merge_gate status <branch> | verdict-line <branch> | audit
