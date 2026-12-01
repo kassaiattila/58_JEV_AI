@@ -14,7 +14,6 @@ from __future__ import annotations
 import json
 import logging
 import re
-import secrets
 import subprocess
 import threading
 from collections.abc import Callable, Mapping
@@ -183,7 +182,7 @@ def fetch(req: MailboxRequest, *, actor: identity.Who, runner: Runner | None = N
     """Download through our own temporary email receiver; new / changed messages become a work package with the
     default processing (080)."""
     run = runner or _runner_for(req)
-    token = secrets.token_urlsafe(24)
+    token = ingest_server.new_key()  # 284 (W6): passed on the script's command line, so never a leading dash
     stored: list[dict[str, Any]] = []
     lock = threading.Lock()
 
