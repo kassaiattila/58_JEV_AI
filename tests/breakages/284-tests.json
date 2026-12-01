@@ -1,0 +1,89 @@
+{
+ "meta": {
+  "stage": "284",
+  "branch": "tests-284",
+  "note": "The deliberate breakages of plan 284's stage D (tests and test gaps), one per switch it added."
+ },
+ "breakages": [
+  {
+   "id": "unread-failed-recognition-by-text-test",
+   "file": "jav/documents/page_text.py",
+   "old": "unread = frozenset(n for n, text in texts.items() if not pdf.text_layer_ok(text)) - set(skipped)",
+   "new": "unread = frozenset(n for n, text in texts.items() if not text.strip()) - set(skipped)",
+   "tests": [
+    "tests/test_unread_pages_284.py"
+   ],
+   "why": "a document nothing recognised judges each page by the text layer's test"
+  },
+  {
+   "id": "unread-failed-recognition-marking",
+   "file": "jav/documents/page_text.py",
+   "old": "unread = frozenset(n for n, text in texts.items() if not pdf.text_layer_ok(text)) - set(skipped)",
+   "new": "unread = frozenset(n for n, text in texts.items() if not pdf.text_layer_ok(text))",
+   "tests": [
+    "tests/test_unread_pages_284.py"
+   ],
+   "why": "a marked page of a document nothing recognised is not unread"
+  },
+  {
+   "id": "unread-recognised-empty-only",
+   "file": "jav/documents/page_text.py",
+   "old": "unread = frozenset(n for n, text in texts.items() if not text.strip()) - set(skipped)",
+   "new": "unread = frozenset(n for n, text in texts.items() if not pdf.text_layer_ok(text)) - set(skipped)",
+   "tests": [
+    "tests/test_unread_pages_284.py"
+   ],
+   "why": "a recognised document's short page was read"
+  },
+  {
+   "id": "mailbox-download-key",
+   "file": "jav/domains/email/mailbox_bridge.py",
+   "old": "token = ingest_server.new_key()",
+   "new": "import secrets; token = secrets.token_urlsafe(24)",
+   "tests": [
+    "tests/test_ingest_key_284.py"
+   ],
+   "why": "the download's key never begins with a dash"
+  },
+  {
+   "id": "receiver-own-key",
+   "file": "jav/domains/email/ingest_server.py",
+   "old": "or new_key()",
+   "new": "or secrets.token_urlsafe(24)",
+   "tests": [
+    "tests/test_ingest_key_284.py"
+   ],
+   "why": "a receiver started without a key gets a hexadecimal one"
+  },
+  {
+   "id": "recognised-page-bound-taken-back",
+   "file": "jav/documents/readers/visual_ocr.py",
+   "old": "        except ReadFailure as exc:\n            reading.elements, reading.source_layers = kept\n",
+   "new": "        except ReadFailure as exc:\n",
+   "tests": [
+    "tests/test_reader_word_bounds_284.py"
+   ],
+   "why": "a page over a bound keeps none of its lines"
+  },
+  {
+   "id": "recognised-page-rejected-taken-back",
+   "file": "jav/documents/readers/visual_ocr.py",
+   "old": "        except (ValueError, OSError, UnicodeError) as exc:\n            reading.elements, reading.source_layers = kept\n",
+   "new": "        except (ValueError, OSError, UnicodeError) as exc:\n",
+   "tests": [
+    "tests/test_reader_word_bounds_284.py"
+   ],
+   "why": "a result rejected part way keeps none of its lines"
+  },
+  {
+   "id": "recognised-layers-in-order",
+   "file": "jav/documents/native_results.py",
+   "old": "    return tuple(sorted({layer_id",
+   "new": "    return tuple(({layer_id",
+   "tests": [
+    "tests/test_reader_word_bounds_284.py"
+   ],
+   "why": "the recognised layers are named in order"
+  }
+ ]
+}

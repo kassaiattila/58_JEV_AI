@@ -51,6 +51,12 @@ Types: `feat` (new capability), `fix` (bug), `refactor` (no behaviour change), `
 - **Before the head is fixed:** every switch of a new or changed public operation (a cache, a mode, a limit, an
   error path, an empty input) has a test that fails when that switch is broken. One deliberate breakage per switch,
   undone from a copy (below), proves it before the reviews start; such gaps once made two fixing rounds of a stage fail.
+  The breakages are kept with the stage, in a kit (`tests/breakages/<stage>-<name>.json`: each breakage's file, the
+  exact text it replaces, its replacement and the tests that must fail), and run with
+  `python -m jav.devtools.breakages run <kit> ...`: it refuses a stale line (no longer in its file exactly once) and a
+  file with uncommitted changes, runs the tests unbroken first and stops unless they pass, then applies each breakage
+  alone and puts the file back from its copy. After a fixing round every kit of the stage runs again; a stale line is
+  brought up to date with the code, never dropped.
 - **Review findings** (after obra/superpowers' receiving-code-review, MIT):
   - Every finding, a passing review's too, is first checked on the code and marked "holds" or "does not hold", with
     its evidence, in the plan's progress section.

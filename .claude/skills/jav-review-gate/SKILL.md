@@ -22,7 +22,9 @@ findings). This skill names the steps and the commands; the rules live in those 
 The verdict is valid for one commit only. Commit everything first; any new commit after a review needs a new review.
 Before a stage's head is fixed, a pitfall of the stage that came back gets its lasting form on the branch
 (`docs/guides/DOCUMENTATION.md` §5, item 6), and every switch of a new or changed public operation has a test that a
-deliberate breakage of that switch fails (`docs/guides/DEVELOPMENT.md` §2, "Before the head is fixed").
+deliberate breakage of that switch fails (`docs/guides/DEVELOPMENT.md` §2, "Before the head is fixed"): the stage's
+kit gets one breakage per new switch, and every kit of the stage runs again, after each fixing round too
+(`python -m jav.devtools.breakages run tests/breakages/<stage>-*.json`; a stale line is brought up to date).
 
 ```sh
 git rev-parse <branch>            # the head SHA the reviewers get
