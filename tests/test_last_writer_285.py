@@ -235,3 +235,11 @@ def test_a_list_version_must_look_like_one(env):
     c = env["client"]
     r = c.put("/api/settings/users", json={"users": [], "expected_version": "not-a-version"})
     assert r.status_code == 422
+
+
+def test_only_a_packages_two_versions_can_be_read_or_stepped(env):
+    """The shared helper takes the column by name: anything but the two versions is refused before any SQL runs."""
+    c = env["client"]
+    wp = _wp(c, env["folder"])
+    with store.connect() as conn, pytest.raises(ValueError, match="not a version of a work package"):
+        work._versioned(conn, wp["id"], "name", None, step=False)

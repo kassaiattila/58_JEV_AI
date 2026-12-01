@@ -71,6 +71,28 @@ describe("handling a batch (058)", () => {
     expect((await screen.findAllByText(/^1 irat, 1 levél/)).length).toBe(2);
   });
 
+  it("an owner picked right after a rename on the batch's page carries the version the rename returned (285)", async () => {
+    // the page's owner picker and menu share it, though the page's reload still brings the older one back
+    vi.spyOn(api, "workpackage").mockResolvedValue(view());
+    vi.spyOn(api, "recipes").mockResolvedValue({ recipes: [] });
+    vi.spyOn(api, "datasetQuery").mockResolvedValue(EMPTY);
+    vi.spyOn(api, "users").mockResolvedValue({ users: ["Teszt Elek"], version: "0123456789abcdef" });
+    const renamed = view();
+    renamed.workpackage = { ...renamed.workpackage, meta_revision: 5 };
+    vi.spyOn(api, "renameWorkpackage").mockResolvedValue(renamed);
+    const owner = vi.spyOn(api, "setOwner").mockResolvedValue(renamed);
+    const user = userEvent.setup();
+    render(<WorkpackageDetail wpId="wp-1" route={{ view: "workpackages", wpId: "wp-1" }} />);
+    await user.click(await screen.findByRole("button", { name: "Köteg kezelése" }));
+    await user.click(screen.getByRole("button", { name: "Átnevezés" }));
+    await user.clear(screen.getByLabelText("Új név"));
+    await user.type(screen.getByLabelText("Új név"), "Új név");
+    await user.click(screen.getByRole("button", { name: "Mentés" }));
+    await user.click(await screen.findByRole("button", { name: /Felelős/ }));
+    await user.click(await screen.findByRole("option", { name: "Teszt Elek" }));
+    await waitFor(() => expect(owner).toHaveBeenCalledWith("wp-1", "Teszt Elek", 5));
+  });
+
   it("hiding and deleting: without a run it can be deleted with a confirmation, with a run only hidden", async () => {
     vi.spyOn(api, "workpackage").mockResolvedValue(view());
     vi.spyOn(api, "recipes").mockResolvedValue({ recipes: [] });

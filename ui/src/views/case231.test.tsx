@@ -2,8 +2,9 @@
 // elements; the quote's elements render the quote package's parts from the quote view their data carries, with the
 // quote package's status lines; asking for the proposal starts the case's step. Synthetic data, a mocked service.
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { api, ApiError, setActor, type CaseView } from "../api";
+import { api, ApiError, setActor, type CaseView, type WorkpackageView } from "../api";
 import type { QuoteView } from "../domains/quotes/api";
 import { setLanguage } from "../i18n";
 import { CasePage, moving, settling } from "./CasePage";
@@ -98,6 +99,32 @@ describe("a process pack's case (231)", () => {
     expect(settling(null, 1000)).toBe(false);
     expect(settling(1000 + 12000, 1000)).toBe(true);
     expect(settling(1000 + 12000, 1000 + 12001)).toBe(false);
+  });
+
+  it("an owner picked right after a rename in the case's header carries the version the rename returned (285)", async () => {
+    const container = (meta: number): WorkpackageView => ({
+      workpackage: { id: PAGE.case.id, name: PAGE.case.name ?? "Case", source_kind: "case", source_ref: null, revision: 0, meta_revision: meta,
+                     status: "open", created_at: "2026-11-02T10:00:00Z", updated_at: "2026-11-02T10:00:00Z", owner: null, items: [],
+                     assignment: null },
+      readiness: { workpackage_id: PAGE.case.id, ready: false, blockers: [], warnings: [], counts: { items: 0 }, budget: {}, assignment_revision: 0,
+                   input_hash: "0123456789abcdef" },
+      next: { code: "none", label: "", stage: "process" }, last_run: null, runs: 0,
+    });
+    vi.spyOn(api, "casePage").mockResolvedValue(PAGE);
+    vi.spyOn(api, "workpackage").mockResolvedValue(container(2));  // its reload still brings the older one back
+    vi.spyOn(api, "users").mockResolvedValue({ users: ["Synthetic Owner"], version: "0123456789abcdef" });
+    vi.spyOn(api, "renameWorkpackage").mockResolvedValue(container(3));
+    const owner = vi.spyOn(api, "setOwner").mockResolvedValue(container(4));
+    const user = userEvent.setup();
+    render(<CasePage caseId={PAGE.case.id} />);
+    await user.click(await screen.findByRole("button", { name: "Manage case" }));
+    await user.click(screen.getByRole("button", { name: "Rename" }));
+    await user.clear(screen.getByLabelText("New name"));
+    await user.type(screen.getByLabelText("New name"), "Renamed case");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await user.click(await screen.findByRole("button", { name: /Assignee/ }));
+    await user.click(await screen.findByRole("option", { name: "Synthetic Owner" }));
+    await waitFor(() => expect(owner).toHaveBeenCalledWith(PAGE.case.id, "Synthetic Owner", 3));
   });
 
   it("asks for the proposal by starting the case's step", async () => {

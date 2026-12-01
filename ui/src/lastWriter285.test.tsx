@@ -302,6 +302,33 @@ describe("saving again after a conflict, and right after an own save", () => {
     expect(folders).toHaveBeenCalledTimes(1);  // not reloaded
   });
 
+  it("a refusal of another kind with the same status is shown as it is, without reloading", async () => {
+    // a batch that got a run meanwhile cannot be deleted: a 409 too, but not a version conflict
+    const refused = vi.spyOn(api, "deleteWorkpackage").mockRejectedValue(new ApiError(409, "not_ready", "a synthetic not-ready refusal"));
+    const changed = vi.fn();
+    render(<WorkpackageActions view={view()} onChanged={changed} />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: hu["Manage batch"] }));
+    await user.click(screen.getByRole("button", { name: hu["Delete permanently\u2026"] }));
+    await user.click(screen.getByRole("button", { name: hu["Delete permanently"] }));
+    expect(refused).toHaveBeenCalledWith("wp-1", 2, 4);
+    expect((await screen.findByRole("alert")).textContent).toBe("a synthetic not-ready refusal");
+    expect(changed).not.toHaveBeenCalled();
+  });
+
+  it("a work folder's page counts a change taken back as no change", async () => {
+    vi.spyOn(api, "folders").mockResolvedValue({ folders: [FOLDER], roots: [], version: VERSION });
+    render(<FoldersPanel item="wf-0000000001" />);
+    await screen.findByRole("region", { name: "Incoming" });
+    const check = () => screen.getByRole("button", { name: hu["Check now"] }) as HTMLButtonElement;
+    const box = () => screen.getByRole("checkbox", { name: hu["Include subfolders"] });
+    expect(check().disabled).toBe(false);
+    fireEvent.click(box());
+    expect(check().disabled).toBe(true);  // unsaved: save first
+    fireEvent.click(box());
+    expect(check().disabled).toBe(false);  // taken back: nothing to save
+  });
+
   it("an owner picked right after another is sent with the version the first change returned", async () => {
     vi.spyOn(api, "users").mockResolvedValue({ users: ["Minta Anna", "Teszt Elek"], version: VERSION });
     const answered = view();
