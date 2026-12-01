@@ -38,6 +38,7 @@ python -m jav.cli backup [--with-docs] [--with-burr] [--copy-to <dir>] | burr-pr
 python -m jav.cli hooks-install | data-guard [--all]        # data guard: enable the git hooks (once per clone) | scan the tracked tree
 python -m jav.cli stage-metrics [--stages A,B] [--slices A=N] [--out F]   # each stage's duration, active time, conflicts and later fixes, from main's merges (free)
 python -m jav.devtools.merge_gate status <branch> | verdict-line <branch> | audit | override --sha S --decision "DECISIONS NNN" --reason R   # the merge gate (DEVELOPMENT §1); the review steps: jav-review-gate skill
+python -m jav.devtools.breakages run|check tests/breakages/<stage>-<name>.json ...   # a stage's deliberate breakages, each alone (DEVELOPMENT §2)
 python -m jav.cli deps-audit [--show]                       # known vulnerabilities in the pinned packages (weekly with the daily backup)
 python -m jav.devtools.capability_catalog                  # deterministic inventory of types and intents
 ```

@@ -48,7 +48,8 @@ def test_the_day_in_force_is_read_after_hatalyos(printed: str, day: date) -> Non
 
 
 def test_a_file_without_a_day_in_force_says_so_and_the_machine_adds_it_once(tmp_path) -> None:
-    path = write_unicode_pdf_pages(tmp_path / "terms.pdf", [["Feltételek", "1. Tárgy", "szöveg"], ["2. Kizárások", "szöveg"]])
+    # 284: enough words for a text layer of its own, so no text recognition (present or not) decides the reading
+    path = write_unicode_pdf_pages(tmp_path / "terms.pdf", [["Feltételek", "1. Tárgy", "szöveg " * 6], ["2. Kizárások", "szöveg " * 6]])
     got = condition_import.read(path, kind="special", title="Feltételek")
     assert got.problems == ["the day it is in force is not printed after 'hatályos' on its first page: give it"]
     with store.use_store(tmp_path / "registry.sqlite"):

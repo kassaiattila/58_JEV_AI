@@ -4,12 +4,15 @@
 // given; a frozen check says so and may be reopened with a reason. The documents' facts list what could not be read, and
 // a register's answer shows the facts it offers. Invented data, a mocked service.
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { api, setActor, type CaseView, type DocumentFactsData, type FieldReviewData, type LookupData } from "../api";
 import type { Catalogue } from "../api/products";
 import { setLanguage } from "../i18n";
 import { elementOf } from "./registry";
 
+// 284 (W6): the elements load lazily, so the first test paid for transforming the module and its imports inside its
+// first wait; under the load of a full check that once took longer than the wait. It is loaded here, beforehand.
+beforeAll(async () => { await import("./FactElements"); }, 60_000);
 beforeEach(async () => { await setLanguage("en"); setActor("Minta Anna"); });
 afterEach(() => { vi.restoreAllMocks(); });
 

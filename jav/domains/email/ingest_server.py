@@ -384,12 +384,26 @@ class _HttpError(Exception):
         self.code, self.message = code, message
 
 
+class IngestKeyError(ValueError):
+    """284 (W6): a configured key the bridge's command line would read as a switch (it begins with a dash)."""
+
+
+def new_key() -> str:
+    """A one-off key of the receiver: 48 hexadecimal digits (192 bits). 284 (W6): never a leading dash, which a
+    command line takes for a switch (the Outlook bridge's `-ApiToken`, the invented bridge's reading of it): the
+    URL-safe alphabet drew one key in 64 so, and that download was refused as unauthorised."""
+    return secrets.token_hex(24)
+
+
 def make_server(port: int = DEFAULT_PORT, *, run_flow: bool = False, inbox_root: Path = INBOX_ROOT, token: str | None = None,
                 on_ingest=None, flow_context: contextvars.Context | None = None) -> ThreadingHTTPServer:
     """`port=0`: a free port (the actual one is in `server_address`). `on_ingest(res, payload)`: after every stored
     message. 066 Á14 (decision of 2026-09-29): the receiver works only with a key; if neither the caller nor the
     environment provides one, it gets a one-off random key (`serve` prints it for the bridge's `-ApiToken` switch)."""
-    key = token or os.environ.get(TOKEN_ENV) or secrets.token_urlsafe(24)
+    key = token or os.environ.get(TOKEN_ENV) or new_key()
+    if key.startswith("-"):  # 284 (W6): refused at start-up, not later as an unauthorised download (never printed)
+        raise IngestKeyError(f"the receiver's key begins with a dash, which the Outlook bridge's command line reads as "
+                             f"a switch: choose one without it ({TOKEN_ENV} or --token)")
     # `timeout`: the socket timeout of every read on the connection, headers included (StreamRequestHandler); a
     # timed-out request line or header closes the connection (076)
     handler = type("Handler", (_Handler,), {"run_flow": run_flow, "flow_context": flow_context,
