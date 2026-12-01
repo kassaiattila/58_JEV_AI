@@ -428,7 +428,7 @@
   {
    "id": "restore-only-the-breakages-text",
    "file": "jav/devtools/breakages.py",
-   "old": "    if now is not None and _sha256(now) == broken_sha256:\n",
+   "old": "    if now is not None and _text_digest(now) == broken_sha256:\n",
    "new": "    if now is not None:\n",
    "tests": [
     "tests/test_breakages_ui_286.py"

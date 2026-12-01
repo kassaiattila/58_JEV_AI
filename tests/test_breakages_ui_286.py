@@ -159,7 +159,7 @@ def test_a_note_with_the_original_is_kept_while_a_breakage_is_applied(repo) -> N
     assert outcome.caught and _code(repo) == CODE and not (repo / NOTE).exists()
     [note] = notes  # none during the unbroken run, one while broken
     assert note["file"] == "code.py" and note["id"] == "limit-edge" and note["original"] == CODE
-    assert note["broken_sha256"] == breakages._sha256(BROKEN)
+    assert note["broken_sha256"] == breakages._text_digest(BROKEN)
 
 
 def test_a_failed_write_back_keeps_the_note(repo, monkeypatch) -> None:

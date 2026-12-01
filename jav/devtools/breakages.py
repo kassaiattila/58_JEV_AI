@@ -232,7 +232,7 @@ def default_runner(root: Path = PROJECT_ROOT) -> Runner:
     return run
 
 
-def _sha256(text: str) -> str:
+def _text_digest(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
@@ -242,7 +242,7 @@ def _note(root: Path, b: Breakage, original: str, broken: str) -> None:
     note.parent.mkdir(parents=True, exist_ok=True)
     draft = note.with_name(note.name + ".tmp")
     draft.write_text(json.dumps({"id": b.id, "kit": b.kit, "file": b.file, "original": original,
-                                 "broken_sha256": _sha256(broken), "pid": os.getpid(),
+                                 "broken_sha256": _text_digest(broken), "pid": os.getpid(),
                                  "started": time.strftime("%Y-%m-%dT%H:%M:%S")}), encoding="utf-8")
     os.replace(draft, note)
 
@@ -269,7 +269,7 @@ def restore_left(root: Path = PROJECT_ROOT) -> str | None:
     if now == original:
         note.unlink()
         return f"{file} was already back after a stopped run; its note is removed"
-    if now is not None and _sha256(now) == broken_sha256:
+    if now is not None and _text_digest(now) == broken_sha256:
         _write(path, original)
         note.unlink()
         return f"{file} put back: a stopped run had left the breakage {left.get('id')} in it"
