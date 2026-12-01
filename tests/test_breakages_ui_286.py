@@ -1,0 +1,271 @@
+"""286 (plan 286, S2): the breakage tool runs the UI's tests, and puts back a breakage a stopped run left.
+
+Plan 285's UI breakages had to be run by hand, because the tool ran pytest only; and when the machine stopped a
+breakage run for memory, the breakage stayed in the source, because the copy that would have put it back lived only in
+the stopped process. Now tests under `ui/` run with the UI's own vitest, read through its JSON report as pytest's codes
+(failing tests catch, a file that cannot load or no test at all is an error). Before each breakage a note with the
+file's original is written and removed once the file is back; the next `run`, `check` or `restore` puts a left
+breakage back from it, but only when the file still holds exactly what the breakage made. Invented files in a temporary
+folder and stand-in runners; one real vitest run where the UI's packages are installed.
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from jav.core import lock
+from jav.devtools import breakages
+from jav.devtools.breakages import NOTE, NOT_RUN, RUN_LOCK, BreakageError
+
+CODE = "def limit(n):\r\n    return n > 3\r\n"
+BROKEN = CODE.replace("n > 3", "n >= 3")
+
+
+def _entry(**over) -> dict:
+    return {"id": "limit-edge", "file": "code.py", "old": "n > 3", "new": "n >= 3", "tests": ["tests/test_code.py"],
+            "why": "the edge is excluded", **over}
+
+
+def _kit(root: Path, entries: list[dict], name: str = "kit.json") -> Path:
+    path = root / name
+    path.write_text(json.dumps({"meta": {"stage": "000"}, "breakages": entries}), encoding="utf-8")
+    return path
+
+
+@pytest.fixture()
+def repo(tmp_path: Path) -> Path:
+    (tmp_path / "code.py").write_bytes(CODE.encode("utf-8"))
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_code.py").write_text("", encoding="utf-8")
+    (tmp_path / "ui" / "src").mkdir(parents=True)
+    (tmp_path / "ui" / "src" / "a.test.tsx").write_text("", encoding="utf-8")
+    return tmp_path
+
+
+def _code(root: Path) -> str:
+    return (root / "code.py").read_bytes().decode("utf-8")
+
+
+def _catching(root: Path):
+    return lambda tests: (1, "1 failed") if ">= 3" in _code(root) else (0, "1 passed")
+
+
+@pytest.mark.parametrize(("test", "ui"), [("ui/src/a.test.tsx", True), ("ui\\src\\a.test.tsx", True),
+                                          ("tests/test_x.py", False), ("uix/a.test.ts", False)])
+def test_a_test_under_ui_is_the_uis(test, ui) -> None:
+    assert breakages.is_ui_test(test) is ui
+
+
+def test_a_breakage_names_ui_or_python_tests_and_ui_tests_by_their_file(repo) -> None:
+    mixed = _kit(repo, [_entry(tests=["tests/test_code.py", "ui/src/a.test.tsx"])])
+    with pytest.raises(BreakageError, match="names UI and Python tests"):
+        breakages.load([mixed], repo)
+    node = _kit(repo, [_entry(tests=["ui/src/a.test.tsx::a case"])], "node.json")
+    with pytest.raises(BreakageError, match="UI test by a node id"):
+        breakages.load([node], repo)
+    assert breakages.load([_kit(repo, [_entry(tests=["ui/src/a.test.tsx"])], "ui.json")], repo)[0].tests == (
+        "ui/src/a.test.tsx",)
+
+
+def _report(tmp_path: Path, data: object) -> Path:
+    path = tmp_path / "vitest.json"
+    path.write_text(data if isinstance(data, str) else json.dumps(data), encoding="utf-8")
+    return path
+
+
+def _results(*files: tuple[str, int, int]) -> dict:
+    """A vitest report: per file its status and how many tests passed and failed."""
+    failed = sum(f for _, _, f in files)
+    return {"numTotalTests": sum(p + f for _, p, f in files), "numFailedTests": failed,
+            "testResults": [{"name": name, "status": "failed" if f else "passed", "message": "",
+                             "assertionResults": [{"status": "passed"}] * p + [{"status": "failed"}] * f}
+                            for name, p, f in files]}
+
+
+def test_a_vitest_report_is_read_as_pytests_codes(tmp_path) -> None:
+    assert breakages.vitest_code(_report(tmp_path, _results(("a", 3, 0))), 0) == 0
+    assert breakages.vitest_code(_report(tmp_path, _results(("a", 2, 1), ("b", 1, 0))), 1) == breakages.FAILED
+    assert breakages.vitest_code(_report(tmp_path, _results(("a", 3, 0))), 1) == NOT_RUN  # green report, red exit
+    assert breakages.vitest_code(tmp_path / "missing.json", 1) == NOT_RUN
+    assert breakages.vitest_code(_report(tmp_path, '{"numTotalTests": 3, "test'), 1) == NOT_RUN
+    nothing = {"numTotalTests": 0, "numFailedTests": 0, "testResults": []}
+    assert breakages.vitest_code(_report(tmp_path, nothing), 0) == NOT_RUN  # no test ran, even with a green exit
+    unloadable = _results(("a", 0, 1))
+    unloadable["testResults"].append({"name": "b", "status": "failed", "message": "Failed to resolve import",
+                                      "assertionResults": []})
+    assert breakages.vitest_code(_report(tmp_path, unloadable), 1) == NOT_RUN  # a file that cannot load: an error
+
+
+def test_ui_tests_run_with_the_uis_own_vitest_in_the_ui_folder(repo, monkeypatch) -> None:
+    run = breakages.vitest_runner(repo)
+    assert run(["ui/src/a.test.tsx"]) == (NOT_RUN, "the UI's vitest is not installed in ui/node_modules (npm ci)")
+    vitest = repo / "ui" / "node_modules" / ".bin" / "vitest.cmd"
+    vitest.parent.mkdir(parents=True)
+    vitest.write_text("", encoding="utf-8")
+    seen = []
+
+    def fake(cmd, **kw):
+        seen.append((cmd, kw["cwd"]))
+        report = next(a.split("=", 1)[1] for a in cmd if a.startswith("--outputFile.json="))
+        Path(report).write_text(json.dumps(_results(("a", 1, 1))), encoding="utf-8")
+        return subprocess.CompletedProcess(cmd, 1, "FAIL src/a.test.tsx\n", "")
+
+    monkeypatch.setattr(breakages.subprocess, "run", fake)
+    assert run(["ui/src/a.test.tsx", "ui\\src\\b.test.ts"]) == (breakages.FAILED, "FAIL src/a.test.tsx\n")
+    [(cmd, cwd)] = seen
+    assert cmd[0] == str(vitest) and cmd[1] == "run" and cwd == repo / "ui"
+    assert cmd[-2:] == ["src/a.test.tsx", "src/b.test.ts"] and "--maxWorkers=2" in cmd
+
+
+def test_each_breakages_tests_go_to_their_own_runner(repo, monkeypatch) -> None:
+    seen: list[tuple[str, list[str]]] = []
+    monkeypatch.setattr(breakages, "pytest_runner", lambda root: lambda tests: seen.append(("pytest", list(tests))) or (0, ""))
+    monkeypatch.setattr(breakages, "vitest_runner", lambda root: lambda tests: seen.append(("vitest", list(tests))) or (0, ""))
+    run = breakages.default_runner(repo)
+    run(["ui/src/a.test.tsx"])
+    run(["tests/test_code.py"])
+    assert seen == [("vitest", ["ui/src/a.test.tsx"]), ("pytest", ["tests/test_code.py"])]
+
+
+def test_a_run_without_a_given_runner_sends_ui_breakages_to_vitest(repo, monkeypatch) -> None:
+    seen: list[str] = []
+
+    def vitest(root):
+        def run(tests):
+            seen.append(_code(root))
+            return (1, "1 failed") if ">= 3" in _code(root) else (0, "1 passed")
+        return run
+
+    monkeypatch.setattr(breakages, "vitest_runner", vitest)
+    monkeypatch.setattr(breakages, "pytest_runner", lambda root: lambda tests: pytest.fail("no Python test here"))
+    kit = _kit(repo, [_entry(tests=["ui/src/a.test.tsx"])])
+    [outcome] = breakages.run(breakages.load([kit], repo), root=repo, check_git=False)
+    assert outcome.caught and seen == [CODE, BROKEN]
+
+
+def test_a_note_with_the_original_is_kept_while_a_breakage_is_applied(repo) -> None:
+    notes = []
+
+    def runner(tests):
+        if (repo / NOTE).exists():
+            notes.append(json.loads((repo / NOTE).read_text(encoding="utf-8")))
+        return (1, "1 failed") if ">= 3" in _code(repo) else (0, "1 passed")
+
+    [outcome] = breakages.run(breakages.load([_kit(repo, [_entry()])], repo), root=repo, runner=runner, check_git=False)
+    assert outcome.caught and _code(repo) == CODE and not (repo / NOTE).exists()
+    [note] = notes  # none during the unbroken run, one while broken
+    assert note["file"] == "code.py" and note["id"] == "limit-edge" and note["original"] == CODE
+    assert note["broken_sha256"] == breakages._sha256(BROKEN)
+
+
+def test_a_failed_write_back_keeps_the_note(repo, monkeypatch) -> None:
+    real = breakages._write
+    writes = []
+
+    def write(path, text):
+        writes.append(text)
+        if len(writes) == 2:  # the write that puts the file back
+            raise OSError("disk full")
+        real(path, text)
+
+    monkeypatch.setattr(breakages, "_write", write)
+    with pytest.raises(OSError, match="disk full"):
+        breakages.run(breakages.load([_kit(repo, [_entry()])], repo), root=repo, runner=_catching(repo), check_git=False)
+    assert json.loads((repo / NOTE).read_text(encoding="utf-8"))["original"] == CODE
+
+
+def _left_by_a_stopped_run(root: Path) -> None:
+    """What a run stopped while a breakage was applied leaves: the note, and the breakage in the file."""
+    [b] = breakages.load([_kit(root, [_entry()], "left.json")], root)
+    breakages._note(root, b, CODE, BROKEN)
+    (root / "code.py").write_bytes(BROKEN.encode("utf-8"))
+
+
+def test_the_next_run_puts_a_left_breakage_back_first(repo, capsys) -> None:
+    _left_by_a_stopped_run(repo)
+    [outcome] = breakages.run(breakages.load([_kit(repo, [_entry()])], repo), root=repo, runner=_catching(repo),
+                              check_git=False)
+    assert outcome.caught and _code(repo) == CODE and not (repo / NOTE).exists()
+    assert capsys.readouterr().out == "note: code.py put back: a stopped run had left the breakage limit-edge in it\n"
+
+
+def test_a_file_changed_after_the_stop_is_not_put_back(repo) -> None:
+    _left_by_a_stopped_run(repo)
+    later = "def limit(n):\r\n    return n >= 4  # someone's later work\r\n"
+    (repo / "code.py").write_bytes(later.encode("utf-8"))
+    with pytest.raises(BreakageError, match="changed after a stopped run"):
+        breakages.restore_left(repo)
+    assert _code(repo) == later and (repo / NOTE).exists()  # nothing lost either way
+
+
+def test_a_file_already_back_only_loses_its_note(repo) -> None:
+    _left_by_a_stopped_run(repo)
+    (repo / "code.py").write_bytes(CODE.encode("utf-8"))
+    assert breakages.restore_left(repo) == "code.py was already back after a stopped run; its note is removed"
+    assert not (repo / NOTE).exists() and breakages.restore_left(repo) is None
+
+
+@pytest.mark.parametrize("note", ['{"file": "code.py", "orig', '{"file": "code.py"}',
+                                  '{"file": "code.py", "original": 3, "broken_sha256": "x"}'])
+def test_an_unreadable_note_is_refused(repo, note) -> None:
+    (repo / NOTE).parent.mkdir(parents=True)
+    (repo / NOTE).write_text(note, encoding="utf-8")
+    with pytest.raises(BreakageError, match="cannot be read"):
+        breakages.restore_left(repo)
+
+
+def test_a_note_naming_a_file_outside_the_folder_is_refused(repo) -> None:
+    (repo / NOTE).parent.mkdir(parents=True)
+    (repo / NOTE).write_text(json.dumps({"file": "../elsewhere.py", "original": "", "broken_sha256": "x"}),
+                             encoding="utf-8")
+    with pytest.raises(BreakageError, match="outside the repository"):
+        breakages.restore_left(repo)
+
+
+def test_one_breakage_run_at_a_time_in_a_folder(repo) -> None:
+    held = lock.hold(repo / RUN_LOCK)
+    try:
+        with pytest.raises(BreakageError, match="another breakage run"):
+            breakages.run(breakages.load([_kit(repo, [_entry()])], repo), root=repo, runner=_catching(repo),
+                          check_git=False)
+        assert breakages.main(["restore"], root=repo) == 2
+    finally:
+        lock.release(held)
+    assert _code(repo) == CODE
+
+
+def test_the_restore_command_puts_back_or_says_why_not(repo, capsys) -> None:
+    assert breakages.main(["restore"], root=repo) == 0
+    assert capsys.readouterr().out == "no breakage left by a stopped run\n"
+    _left_by_a_stopped_run(repo)
+    assert breakages.main(["restore"], root=repo) == 0 and _code(repo) == CODE
+    assert "put back" in capsys.readouterr().out
+    _left_by_a_stopped_run(repo)
+    (repo / "code.py").write_bytes(b"other\r\n")
+    assert breakages.main(["restore"], root=repo) == 2
+    assert capsys.readouterr().out.startswith("refused: code.py changed after a stopped run")
+
+
+def test_the_check_puts_a_left_breakage_back_before_it_counts_lines(repo, capsys, monkeypatch) -> None:
+    monkeypatch.setattr(breakages, "uncommitted", lambda files, root: [])  # the folder is no repository
+    _left_by_a_stopped_run(repo)
+    _kit(repo, [_entry()])
+    assert breakages.main(["check", "kit.json"], root=repo) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        "note: code.py put back: a stopped run had left the breakage limit-edge in it",
+        "1 breakage(s), every line in place"]
+
+
+@pytest.mark.slow
+def test_a_real_vitest_run_passes_a_green_file_and_names_a_missing_one() -> None:
+    root = Path(__file__).resolve().parent.parent
+    if breakages._local_vitest(root / "ui") is None:
+        pytest.skip("the UI's packages are not installed")
+    run = breakages.vitest_runner(root)
+    code, output = run(["ui/src/lastWriterRequests285.test.ts"])
+    assert code == 0, output[-500:]
+    assert run(["ui/src/noSuchFile286.test.ts"])[0] == NOT_RUN

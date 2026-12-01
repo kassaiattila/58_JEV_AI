@@ -1,0 +1,139 @@
+{
+ "meta": {
+  "stage": "285",
+  "branch": "last-writer-285",
+  "note": "Plan 285's UI breakages of the last-writer stage, run by hand then; kept as a kit once the tool ran UI tests (plan 286)."
+ },
+ "breakages": [
+  {
+   "id": "package-conflict-reloads",
+   "file": "ui/src/views/WorkpackageActions.tsx",
+   "old": "if (e instanceof ApiError && e.status === 409 && e.code === \"revision_conflict\") {",
+   "new": "if (false) {",
+   "tests": [
+    "ui/src/lastWriter285.test.tsx",
+    "ui/src/lastWriterRequests285.test.ts",
+    "ui/src/layout.test.tsx",
+    "ui/src/views/case231e.test.tsx"
+   ],
+   "why": "a conflict on a package's own settings reloads it with the existing message"
+  },
+  {
+   "id": "rename-sends-its-version",
+   "file": "ui/src/views/WorkpackageActions.tsx",
+   "old": "api.renameWorkpackage(wp.id, name.trim(), meta)",
+   "new": "api.renameWorkpackage(wp.id, name.trim())",
+   "tests": [
+    "ui/src/lastWriter285.test.tsx",
+    "ui/src/lastWriterRequests285.test.ts",
+    "ui/src/layout.test.tsx",
+    "ui/src/views/case231e.test.tsx"
+   ],
+   "why": "a rename names the settings version it read"
+  },
+  {
+   "id": "answer-version-learnt",
+   "file": "ui/src/views/WorkpackageActions.tsx",
+   "old": "      learn(await fn());\n",
+   "new": "      await fn();\n",
+   "tests": [
+    "ui/src/lastWriter285.test.tsx",
+    "ui/src/lastWriterRequests285.test.ts",
+    "ui/src/layout.test.tsx",
+    "ui/src/views/case231e.test.tsx"
+   ],
+   "why": "a saved answer's version is the next save's"
+  },
+  {
+   "id": "newer-own-version-wins",
+   "file": "ui/src/views/WorkpackageActions.tsx",
+   "old": "const newest = own !== undefined && (read === undefined || own > read) ? own : read;",
+   "new": "const newest = read;",
+   "tests": [
+    "ui/src/lastWriter285.test.tsx",
+    "ui/src/lastWriterRequests285.test.ts",
+    "ui/src/layout.test.tsx",
+    "ui/src/views/case231e.test.tsx"
+   ],
+   "why": "a version learnt from a save outranks an older read"
+  },
+  {
+   "id": "owner-version-learnt",
+   "file": "ui/src/views/WorkpackageDetail.tsx",
+   "old": "learn(await api.setOwner(view.workpackage.id, v || null, meta));",
+   "new": "await api.setOwner(view.workpackage.id, v || null, meta);",
+   "tests": [
+    "ui/src/lastWriter285.test.tsx",
+    "ui/src/lastWriterRequests285.test.ts",
+    "ui/src/layout.test.tsx",
+    "ui/src/views/case231e.test.tsx"
+   ],
+   "why": "the owner picker learns its answer's version"
+  },
+  {
+   "id": "users-save-names-version",
+   "file": "ui/src/views/settings/UsersPanel.tsx",
+   "old": "data.replace(await api.saveUsers(next, data.data?.version));",
+   "new": "data.replace(await api.saveUsers(next));",
+   "tests": [
+    "ui/src/lastWriter285.test.tsx",
+    "ui/src/lastWriterRequests285.test.ts",
+    "ui/src/layout.test.tsx",
+    "ui/src/views/case231e.test.tsx"
+   ],
+   "why": "the user list is saved against the version read"
+  },
+  {
+   "id": "folders-draft-keeps-edits",
+   "file": "ui/src/views/settings/FoldersPanel.tsx",
+   "old": "  const set = (patch: Partial<WatchedFolder>) => setDraft({ ...draft, ...patch });",
+   "new": "  const set = (patch: Partial<WatchedFolder>) => setDraft(patch);",
+   "tests": [
+    "ui/src/lastWriter285.test.tsx",
+    "ui/src/lastWriterRequests285.test.ts",
+    "ui/src/layout.test.tsx",
+    "ui/src/views/case231e.test.tsx"
+   ],
+   "why": "a folder draft keeps the earlier edits"
+  },
+  {
+   "id": "scope-request-names-version",
+   "file": "ui/src/api/work.ts",
+   "old": "{ ...scope, expected_meta_revision }",
+   "new": "scope",
+   "tests": [
+    "ui/src/lastWriter285.test.tsx",
+    "ui/src/lastWriterRequests285.test.ts",
+    "ui/src/layout.test.tsx",
+    "ui/src/views/case231e.test.tsx"
+   ],
+   "why": "the scope request carries the settings version"
+  },
+  {
+   "id": "users-request-names-version",
+   "file": "ui/src/api/system.ts",
+   "old": "{ users, expected_version }",
+   "new": "{ users }",
+   "tests": [
+    "ui/src/lastWriter285.test.tsx",
+    "ui/src/lastWriterRequests285.test.ts",
+    "ui/src/layout.test.tsx",
+    "ui/src/views/case231e.test.tsx"
+   ],
+   "why": "the user list request carries the list's version"
+  },
+  {
+   "id": "case-page-reloads-container",
+   "file": "ui/src/views/CasePage.tsx",
+   "old": "  const changed = () => { page.reload(); container.reload(); setSettleUntil",
+   "new": "  const changed = () => { page.reload(); setSettleUntil",
+   "tests": [
+    "ui/src/lastWriter285.test.tsx",
+    "ui/src/lastWriterRequests285.test.ts",
+    "ui/src/layout.test.tsx",
+    "ui/src/views/case231e.test.tsx"
+   ],
+   "why": "a change on the case page reloads its package too"
+  }
+ ]
+}

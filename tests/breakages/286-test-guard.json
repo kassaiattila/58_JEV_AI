@@ -264,6 +264,226 @@
     "tests/test_test_parts_286.py"
    ],
    "why": "the command passes the part on"
+  },
+  {
+   "id": "ui-test-path-either-slash",
+   "file": "jav/devtools/breakages.py",
+   "old": "    return test.replace(\"\\\\\", \"/\").startswith(UI_PREFIX)\n",
+   "new": "    return test.startswith(UI_PREFIX)\n",
+   "tests": [
+    "tests/test_breakages_ui_286.py"
+   ],
+   "why": "a UI test path counts with either slash"
+  },
+  {
+   "id": "one-kind-of-tests-per-breakage",
+   "file": "jav/devtools/breakages.py",
+   "old": "            if len({is_ui_test(t) for t in tests}) > 1:\n",
+   "new": "            if len({is_ui_test(t) for t in tests}) > 2:\n",
+   "tests": [
+    "tests/test_breakages_ui_286.py"
+   ],
+   "why": "a breakage names UI or Python tests"
+  },
+  {
+   "id": "ui-tests-by-file",
+   "file": "jav/devtools/breakages.py",
+   "old": "            if any(is_ui_test(t) and \"::\" in t for t in tests):\n",
+   "new": "            if any(is_ui_test(t) and \"::::\" in t for t in tests):\n",
+   "tests": [
+    "tests/test_breakages_ui_286.py"
+   ],
+   "why": "a UI test is named by its file"
+  },
+  {
+   "id": "unloadable-ui-file-an-error",
+   "file": "jav/devtools/breakages.py",
+   "old": "r.get(\"status\") == \"failed\" and not r.get(\"assertionResults\")",
+   "new": "r.get(\"status\") == \"failed\" and r.get(\"assertionResults\") is None",
+   "tests": [
+    "tests/test_breakages_ui_286.py"
+   ],
+   "why": "a UI test file that cannot load is an error"
+  },
+  {
+   "id": "no-ui-test-an-error",
+   "file": "jav/devtools/breakages.py",
+   "old": "    if not isinstance(results, list) or not data.get(\"numTotalTests\"):\n",
+   "new": "    if not isinstance(results, list):\n",
+   "tests": [
+    "tests/test_breakages_ui_286.py"
+   ],
+   "why": "no UI test at all is an error"
+  },
+  {
+   "id": "failing-ui-tests-catch",
+   "file": "jav/devtools/breakages.py",
+   "old": "        return FAILED\n    return 0 if returncode",
+   "new": "        return NOT_RUN\n    return 0 if returncode",
+   "tests": [
+    "tests/test_breakages_ui_286.py"
+   ],
+   "why": "failing UI tests catch"
+  },
+  {
+   "id": "green-report-red-exit-an-error",
+   "file": "jav/devtools/breakages.py",
+   "old": "    return 0 if returncode == 0 else NOT_RUN\n",
+   "new": "    return 0\n",
+   "tests": [
+    "tests/test_breakages_ui_286.py"
+   ],
+   "why": "a green report with a red exit is an error"
+  },
+  {
+   "id": "ui-paths-relative-to-ui",
+   "file": "jav/devtools/breakages.py",
+   "old": "[len(UI_PREFIX):] for t in tests",
+   "new": "[0:] for t in tests",
+   "tests": [
+    "tests/test_breakages_ui_286.py"
+   ],
+   "why": "vitest gets the paths from ui/"
+  },
+  {
+   "id": "vitest-runs-in-ui",
+   "file": "jav/devtools/breakages.py",
+   "old": "cwd=ui, capture_output=True",
+   "new": "cwd=root, capture_output=True",
+   "tests": [
+    "tests/test_breakages_ui_286.py"
+   ],
+   "why": "vitest runs in the UI folder"
+  },
+  {
+   "id": "missing-vitest-said",
+   "file": "jav/devtools/breakages.py",
+   "old": "        if vitest is None:\n            return NOT_RUN,",
+   "new": "        if vitest is None:\n            return 0,",
+   "tests": [
+    "tests/test_breakages_ui_286.py"
+   ],
+   "why": "a missing vitest is not a pass"
+  },
+  {
+   "id": "tests-to-their-runner",
+   "file": "jav/devtools/breakages.py",
+   "old": "        return (ui if is_ui_test(tests[0]) else python)(tests)\n",
+   "new": "        return python(tests)\n",
+   "tests": [
+    "tests/test_breakages_ui_286.py"
+   ],
+   "why": "each breakage's tests go to their own runner"
+  },
+  {
+   "id": "run-uses-the-dispatching-runner",
+   "file": "jav/devtools/breakages.py",
+   "old": "run_tests=runner or default_runner(root)",
+   "new": "run_tests=runner or pytest_runner(root)",
+   "tests": [
+    "tests/test_breakages_ui_286.py"
+   ],
+   "why": "a run sends UI breakages to vitest"
+  },
+  {
+   "id": "note-before-the-breakage",
+   "file": "jav/devtools/breakages.py",
+   "old": "        _note(root, b, original, broken)  # 286: before the file is touched, so a stopped run can be undone\n",
+   "new": "        pass\n",
+   "tests": [
+    "tests/test_breakages_ui_286.py"
+   ],
+   "why": "the note is written before the file is broken"
+  },
+  {
+   "id": "note-removed-once-back",
+   "file": "jav/devtools/breakages.py",
+   "old": "            (root / NOTE).unlink(missing_ok=True)  # only once the file is back: a failed write keeps the note\n",
+   "new": "            pass\n",
+   "tests": [
+    "tests/test_breakages_ui_286.py"
+   ],
+   "why": "the note goes once the file is back"
+  },
+  {
+   "id": "left-breakage-put-back-first",
+   "file": "jav/devtools/breakages.py",
+   "old": "            if done := restore_left(root):\n                print(f\"note: {done}\")\n            return _run(",
+   "new": "            return _run(",
+   "tests": [
+    "tests/test_breakages_ui_286.py"
+   ],
+   "why": "the next run puts a left breakage back first"
+  },
+  {
+   "id": "one-run-at-a-time",
+   "file": "jav/devtools/breakages.py",
+   "old": "        with lock.single_instance(root / RUN_LOCK):\n            if done := restore_left(root):",
+   "new": "        with lock.single_instance(root / \"elsewhere.lock\"):\n            if done := restore_left(root):",
+   "tests": [
+    "tests/test_breakages_ui_286.py"
+   ],
+   "why": "one breakage run at a time in a folder"
+  },
+  {
+   "id": "restore-only-the-breakages-text",
+   "file": "jav/devtools/breakages.py",
+   "old": "    if now is not None and _sha256(now) == broken_sha256:\n",
+   "new": "    if now is not None:\n",
+   "tests": [
+    "tests/test_breakages_ui_286.py"
+   ],
+   "why": "a file changed after the stop is not put back"
+  },
+  {
+   "id": "file-already-back",
+   "file": "jav/devtools/breakages.py",
+   "old": "    if now == original:\n",
+   "new": "    if now is None:\n",
+   "tests": [
+    "tests/test_breakages_ui_286.py"
+   ],
+   "why": "a file already back only loses its note"
+  },
+  {
+   "id": "note-file-inside-the-folder",
+   "file": "jav/devtools/breakages.py",
+   "old": "    if not path.resolve().is_relative_to(root.resolve()):\n",
+   "new": "    if False and not path.resolve().is_relative_to(root.resolve()):\n",
+   "tests": [
+    "tests/test_breakages_ui_286.py"
+   ],
+   "why": "a note naming a file outside is refused"
+  },
+  {
+   "id": "note-original-is-text",
+   "file": "jav/devtools/breakages.py",
+   "old": "        if not isinstance(original, str):\n",
+   "new": "        if not isinstance(original, (str, int)):\n",
+   "tests": [
+    "tests/test_breakages_ui_286.py"
+   ],
+   "why": "an unreadable note is refused"
+  },
+  {
+   "id": "restore-command-restores",
+   "file": "jav/devtools/breakages.py",
+   "old": "                done = restore_left(root)\n",
+   "new": "                done = None\n",
+   "tests": [
+    "tests/test_breakages_ui_286.py"
+   ],
+   "why": "the restore command puts a left breakage back"
+  },
+  {
+   "id": "check-restores-first",
+   "file": "jav/devtools/breakages.py",
+   "old": "                    if done := restore_left(root):\n                        print(f\"note: {done}\")\n",
+   "new": "                    pass\n",
+   "tests": [
+    "tests/test_breakages_ui_286.py"
+   ],
+   "why": "the check puts a left breakage back first"
   }
  ]
 }

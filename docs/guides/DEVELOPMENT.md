@@ -56,8 +56,14 @@ Types: `feat` (new capability), `fix` (bug), `refactor` (no behaviour change), `
   `python -m jav.devtools.breakages run <kit> ...`: it refuses a stale line (no longer in its file exactly once) and a
   file with uncommitted changes, runs each breakage's tests unbroken first, as they will run under it, and stops unless
   they pass, then applies each breakage alone and puts the file back from its copy. Only failing tests catch a
-  breakage; tests that cannot run under it are an error of the breakage. After a fixing round every kit of the stage
-  runs again; a stale line is brought up to date with the code, never dropped.
+  breakage; tests that cannot run under it are an error of the breakage. Tests under `ui/` run with the UI's own
+  vitest (its JSON report read the same way: failing tests catch, a file that cannot load or no test at all is an
+  error); a breakage names UI tests or Python tests, never both. Before each breakage the tool writes a note with the
+  file's original (`runs/breakages/in-progress.json`) and removes it once the file is back, so a run the machine stops
+  midway leaves the note: the next `run` or `check`, or `python -m jav.devtools.breakages restore`, puts the file back
+  from it, but only when the file still holds exactly what the breakage made of it (otherwise it refuses and says
+  where the original is). One breakage run at a time in a folder. After a fixing round every kit of the stage runs
+  again; a stale line is brought up to date with the code, never dropped.
 - **Review findings** (after obra/superpowers' receiving-code-review, MIT):
   - Every finding, a passing review's too, is first checked on the code and marked "holds" or "does not hold", with
     its evidence, in the plan's progress section.
