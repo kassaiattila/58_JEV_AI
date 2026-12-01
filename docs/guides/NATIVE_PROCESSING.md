@@ -34,9 +34,9 @@ pages are read; a whole scan with a page over them still fails its reading. The 
 within a pixel limit of 20 megapixels for each page (`readers/limits.py`), as detection's recognition bounds each
 page; the pages together are bounded by the reading's raster bytes, its twelve pages and its deadline, and a page
 the local OCR does not reach before the deadline stays unread with its reason (a taken-over Azure recognition
-renders no page). The reading's
-own bounds over the recognised words (the evidence's size, the element count)
-still fail a reading as a whole, as they would for a text PDF that dense. Such a reading
+renders no page). A recognised page whose words go over the reading's own bounds
+(its word count, its element count) stays wholly unread with its reason, none of its
+lines kept, as a page over the raster limits does. Such a reading
 is `partial` too, for the reason below. A reading with the local OCR names the
 engine in its identity, so one made without the engine is read again once the
 engine is there.

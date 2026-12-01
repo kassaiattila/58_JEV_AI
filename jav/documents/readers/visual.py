@@ -150,9 +150,9 @@ def read_pdf(data: bytes, reading: Reading, *, recognise: bool, pages: tuple[int
     the reading (a scan has nothing else to read). 282 (V4): `pages` (a text PDF's scanned pages, `jav/documents/pdf.py`'s
     rule) rasterises those visual pages only, so a page with words and a picture such as a logo stays an unread visual
     element, as without recognition; a named page over the raster limits stays unread with its reason, the text layer
-    and the other pages are read, and a named page the document does not have is an issue of the reading. The
-    reading's own bounds over its recognised words (the evidence's size, the element count) still fail the reading as
-    a whole, as they would for a text PDF that dense."""
+    and the other pages are read, and a named page the document does not have is an issue of the reading. 284 (W6): a
+    recognised page whose words go over the reading's word or element bound stays wholly unread with its reason
+    (`visual_ocr.finish`), as a page over the raster limits does."""
     pages_words, sizes, visual_pages = [], [], []
     source_sha = hashlib.sha256(data).hexdigest()
     try:

@@ -107,6 +107,9 @@ def finish(response: dict, source_sha: str, engine: LocalOCR | None, limits: Rea
         if engine is None:
             reading.issue("needs_ocr", missing or "Local recognition is unavailable", element_id)
             continue
+        # 284 (W6): a page that fails part way (its words over the reading's word or element bound) stays wholly unread
+        # with its reason; the lines added before the bound and the page's recognised layer are taken back
+        kept = list(reading.elements), dict(reading.source_layers)
         try:
             remaining = limits.wall_seconds - (time.monotonic() - started)
             limited(remaining <= 0, "Recognition exceeded the source reading deadline")
@@ -154,9 +157,11 @@ def finish(response: dict, source_sha: str, engine: LocalOCR | None, limits: Rea
                                 for e in reading.elements]
             receipt["status"] = "read"
         except ReadFailure as exc:
+            reading.elements, reading.source_layers = kept
             reading.issue(exc.code, str(exc), element_id)
             receipt["status"] = exc.status
         except (ValueError, OSError, UnicodeError) as exc:
+            reading.elements, reading.source_layers = kept
             reading.issue("corrupt", f"Local OCR result rejected ({type(exc).__name__})", element_id)
             receipt["status"] = "corrupt"
         receipts.append(receipt)
