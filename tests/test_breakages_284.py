@@ -119,9 +119,19 @@ def test_a_stale_line_is_an_error_and_nothing_runs(repo, old, times) -> None:
 def test_a_missing_file_and_a_breakage_left_in_place_are_named(repo) -> None:
     (repo / "code.py").write_bytes(CODE.replace("n > 3", "n >= 3").encode("utf-8"))  # an interrupted run's leftover
     found = breakages.load([_kit(repo, [_entry(), _entry(id="gone", file="missing.py")])], repo)
-    assert breakages.stale(found, repo) == [
+    assert breakages.stale(found, repo, dirty=["code.py"]) == [
         "limit-edge: its breakage seems left in code.py (its replacement is there, its line is not): an interrupted "
         "run? undo it from `git diff -- code.py`", "gone: the file is missing"]
+
+
+def test_a_line_only_counted_where_its_replacement_proves_nothing(repo) -> None:
+    """In a file without uncommitted changes the replacement can be there anyway; so can a replacement that is part
+    of its own line (a breakage that removes something), whatever the file's state: such a stale line is counted."""
+    (repo / "code.py").write_bytes((CODE + "# n >= 3 is said here too\r\n").encode("utf-8"))
+    [edge] = breakages.load([_kit(repo, [_entry(old="n > 9", new="n >= 3")])], repo)
+    assert breakages.stale([edge], repo) == ["limit-edge: its line is in code.py 0 times"]
+    [removal] = breakages.load([_kit(repo, [_entry(old="return n > 9\r\n", new="return n")], "r.json")], repo)
+    assert breakages.stale([removal], repo, dirty=["code.py"]) == ["limit-edge: its line is in code.py 0 times"]
 
 
 def test_the_file_is_put_back_when_the_runner_fails(repo) -> None:
@@ -167,11 +177,28 @@ def test_git_failing_is_named(tmp_path) -> None:
     (json.dumps({"breakages": [_entry(tests=[])]}), "names no tests"),
     (json.dumps({"breakages": [_entry(new="n > 3")]}), "a different 'new'"),
     (json.dumps({"breakages": [_entry(file="../outside.py")]}), "outside the repository"),
-], ids=["json", "empty", "not-object", "fields", "no-tests", "same", "outside"])
+    (json.dumps({"breakages": [_entry(tests=["../outside/test_x.py::test_y"])]}), "outside the repository"),
+    (json.dumps([]), "non-empty 'breakages' list"),
+], ids=["json", "empty", "not-object", "fields", "no-tests", "same", "outside", "test-outside", "array"])
 def test_a_malformed_kit_is_refused(repo, content, message) -> None:
     (repo / "kit.json").write_text(content, encoding="utf-8")
     with pytest.raises(breakages.BreakageError, match=message):
         breakages.load([repo / "kit.json"], repo)
+
+
+def test_a_missing_kit_is_refused(repo) -> None:
+    with pytest.raises(breakages.BreakageError, match="not a readable kit"):
+        breakages.load([repo / "no-such-kit.json"], repo)
+
+
+def test_the_check_names_a_breakage_an_interrupted_run_left(repo, capsys) -> None:
+    _git(repo, "init", "-q")
+    _git(repo, "add", "code.py", "tests")
+    _git(repo, "commit", "-q", "-m", "invented")  # a repository of its own, without hooks
+    _kit(repo, [_entry()])
+    (repo / "code.py").write_bytes(CODE.replace("n > 3", "n >= 3").encode("utf-8"))
+    assert breakages.main(["check", "kit.json"], root=repo) == 2
+    assert "its breakage seems left in code.py" in capsys.readouterr().out
 
 
 def test_one_id_in_two_kits_is_refused(repo) -> None:

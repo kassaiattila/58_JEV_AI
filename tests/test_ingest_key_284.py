@@ -44,6 +44,16 @@ def test_a_configured_key_beginning_with_a_dash_is_refused_at_start_up(monkeypat
     server.server_close()
 
 
+def test_the_receiver_command_refuses_such_a_key_with_a_message(monkeypatch, capsys) -> None:
+    from jav.cli import main
+
+    monkeypatch.setenv(ingest_server.TOKEN_ENV, "-configured-by-hand")
+    assert main(["email-ingest-server", "--port", "0"]) == 2
+    out = capsys.readouterr().out
+    assert "refused: the receiver's key begins with a dash" in out and "configured-by-hand" not in out
+    assert "Traceback" not in out
+
+
 def test_a_download_goes_through_whatever_the_url_safe_alphabet_would_draw(env, monkeypatch) -> None:  # noqa: F811
     """The download no longer draws its key from the URL-safe alphabet: one that began with a dash is not used."""
     monkeypatch.setattr("secrets.token_urlsafe", lambda n=None: "-" + "d" * 31)

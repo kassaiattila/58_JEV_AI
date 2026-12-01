@@ -1,0 +1,49 @@
+{
+ "meta": {
+  "stage": "284",
+  "branch": "leftovers-284",
+  "note": "The deliberate breakages of plan 284's stage E (the leftovers), one per switch it adds."
+ },
+ "breakages": [
+  {
+   "id": "breakage-test-path-outside",
+   "file": "jav/devtools/breakages.py",
+   "old": "for named in (entry[\"file\"], *(t.split(\"::\", 1)[0] for t in tests)):",
+   "new": "for named in (entry[\"file\"],):",
+   "tests": [
+    "tests/test_breakages_284.py"
+   ],
+   "why": "a test path outside the repository is refused"
+  },
+  {
+   "id": "breakage-kit-not-an-object",
+   "file": "jav/devtools/breakages.py",
+   "old": "entries = data.get(\"breakages\") if isinstance(data, dict) else None",
+   "new": "entries = data.get(\"breakages\")",
+   "tests": [
+    "tests/test_breakages_284.py"
+   ],
+   "why": "a kit that is no object is refused, not a traceback"
+  },
+  {
+   "id": "breakage-leftover-only-where-provable",
+   "file": "jav/devtools/breakages.py",
+   "old": "if count == 0 and b.file in dirty and b.new and b.new not in b.old and b.new in text:",
+   "new": "if count == 0 and b.new and b.new in text:",
+   "tests": [
+    "tests/test_breakages_284.py"
+   ],
+   "why": "a leftover is named only in a dirty file and for a replacement that is not part of its line"
+  },
+  {
+   "id": "receiver-command-refusal",
+   "file": "jav/domains/email/email_cli.py",
+   "old": "    except IngestKeyError as exc:",
+   "new": "    except ZeroDivisionError as exc:",
+   "tests": [
+    "tests/test_ingest_key_284.py"
+   ],
+   "why": "the receiver command refuses a dashed key with a message"
+  }
+ ]
+}
