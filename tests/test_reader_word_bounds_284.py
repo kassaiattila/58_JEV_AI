@@ -67,6 +67,37 @@ def test_a_page_over_a_bound_stays_wholly_unread_and_the_text_layer_is_read(tmp_
     assert any(e.text and e.text.startswith("Synthetic Supplier Ltd") for e in result.elements)  # the text layer
 
 
+class _PerPage:
+    """A stand-in engine that reads, page after page, the given number of lines (each page's own words)."""
+    fingerprint = "d" * 64
+
+    def __init__(self, counts: list[int]):
+        self.counts, self.page = list(counts), 0
+
+    def recognise(self, png, limits, *, timeout):
+        self.page += 1
+        n = self.counts.pop(0)
+        return HEAD + "".join(f"5\t1\t1\t1\t{i + 1}\t1\t40\t{20 + 40 * i}\t200\t10\t95\tP{self.page}L{i}\n"
+                              for i in range(n))
+
+
+@pytest.mark.parametrize("counts", [[38, 5], [5, 38]], ids=["over-then-within", "within-then-over"])
+def test_only_the_page_over_the_bound_is_unread_the_other_keeps_its_lines(tmp_path, monkeypatch, counts) -> None:
+    """The bound counts the whole reading: a page taken back leaves room for the next, and a page read before keeps
+    its lines when a later one is taken back."""
+    monkeypatch.setattr(visual_ocr.LocalOCR, "discover", lambda: _PerPage(counts))
+    two = write_mixed_pdf(tmp_path / "two.pdf", [("text", COVER), ("scan", SCANNED), ("scan", ["OTHER PAGE", "MORE"])])
+    delivery = pipeline.read_files([two], ocr_pages=(2, 3), limits=TIGHT)
+    result = delivery.bundle.results[0]
+    within = 1 + counts.index(5)  # the page (1st or 2nd recognised) that stays within the bound
+    lines = [e.text for e in result.elements if e.text and e.text.startswith(("P1L", "P2L"))]
+    assert lines == [f"P{within}L{i}" for i in range(5)] and len(native_results.recognised_layers(delivery)) == 1
+    over = [e for e in result.elements if getattr(e.locator, "page", None) == 1 + counts.index(38) + 1
+            and e.availability == "unreadable"]
+    assert len(over) == 1 and any(i.element_id == over[0].element_id and i.message == "Element count limit exceeded"
+                                  for i in result.issues)
+
+
 def test_the_recognised_layers_are_named_in_order() -> None:
     """A dozen recognised layers and two of the text layer's: set order would almost never be sorted order."""
     ids = [f"{n:02d}" + "f" * 22 for n in (7, 3, 11, 0, 9, 5, 1, 10, 4, 8, 2, 6)]

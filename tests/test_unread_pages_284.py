@@ -97,6 +97,17 @@ def test_short_pages_nothing_recognised_are_unread_with_the_cause(tmp_path, monk
     assert pages.unread == frozenset({1, 2}) and pages.unread_reason == "NoOcrEngine"
 
 
+def test_a_page_with_text_of_its_own_in_a_document_nothing_recognised_is_read(tmp_path, monkeypatch,
+                                                                              flow_store):  # noqa: F811
+    """The whole document fails the text layer's test (another page's symbols pull its share of letters down), but a
+    page that passes it on its own was read: only the other page is unread."""
+    monkeypatch.setattr(ocr, "native_exe", lambda: None)
+    ocr.engine.cache_clear()
+    symbols = ["* " * 26] * 14
+    pages = page_text.read_pages(write_mixed_pdf(tmp_path / "mixed.pdf", [("text", COVER), ("text", symbols)]))
+    assert pages.source is None and pages.unread == frozenset({2}) and pages.unread_reason == "NoOcrEngine"
+
+
 def test_a_marked_page_of_a_document_nothing_recognised_is_not_unread(tmp_path, monkeypatch, flow_store):  # noqa: F811
     monkeypatch.setattr(ocr, "native_exe", lambda: None)
     ocr.engine.cache_clear()

@@ -6,8 +6,10 @@ Those breakages used to live in throw-away scripts: after a fixing round the ear
 again by hand, their lines went stale as the code changed, and once a test that failed without any breakage made a
 whole set look caught. A kit now keeps a stage's breakages in the repository (`tests/breakages/<stage>-<name>.json`),
 and this tool runs them: it first checks that every breakage's line is still in its file exactly once (a stale line is
-an error, never skipped), then runs the kits' tests without any breakage and stops unless they pass, and only then
-applies each breakage alone, runs its tests and puts the file back from its copy, whatever happens.
+an error, never skipped), then runs each breakage's tests without any breakage, as they will run under it, and stops
+unless they pass, and only then applies each breakage alone, runs its tests and puts the file back from its copy,
+whatever happens. Only failing tests (pytest's exit code 1) catch a breakage; a collection or usage error under it
+(another code) is an error of the breakage, reported with the end of pytest's output, never counted as caught.
 
 A kit is JSON: `{"meta": {"stage": "284", "note": "..."}, "breakages": [{"id": ..., "file": ..., "old": ...,
 "new": ..., "tests": [...], "why": ...}]}`. `old` is the exact text the breakage replaces (it must occur once in
@@ -30,7 +32,8 @@ from pathlib import Path
 
 from jav.core.config import PROJECT_ROOT
 
-Runner = Callable[[Sequence[str]], int]  # the tests to run -> pytest's exit code (0: they pass)
+Runner = Callable[[Sequence[str]], tuple[int, str]]  # the tests to run -> pytest's exit code (0: pass) and output
+FAILED = 1  # pytest's exit code when tests ran and some failed: the only code that catches a breakage
 
 
 class BreakageError(ValueError):
@@ -51,7 +54,12 @@ class Breakage:
 @dataclass(frozen=True)
 class Outcome:
     breakage: Breakage
-    caught: bool
+    status: str  # "caught" (its tests failed), "missed" (they passed) or "error" (pytest could not run them)
+    detail: str = ""  # the end of pytest's output, for an error
+
+    @property
+    def caught(self) -> bool:
+        return self.status == "caught"
 
 
 def load(paths: Sequence[Path], root: Path = PROJECT_ROOT) -> list[Breakage]:
@@ -99,12 +107,17 @@ def _write(path: Path, text: str) -> None:
 
 
 def stale(breakages: Sequence[Breakage], root: Path = PROJECT_ROOT) -> list[str]:
-    """The breakages whose line is not in their file exactly once, each with how often it is there."""
+    """The breakages whose line is not in their file exactly once, each with how often it is there; a line gone with
+    the breakage's own text in its place is named as a breakage an interrupted run may have left."""
     out = []
     for b in breakages:
         path = root / b.file
-        count = _read(path).count(b.old) if path.is_file() else -1
-        if count != 1:
+        text = _read(path) if path.is_file() else None
+        count = -1 if text is None else text.count(b.old)
+        if count == 0 and b.new and b.new in text:
+            out.append(f"{b.id}: its breakage seems left in {b.file} (its replacement is there, its line is not): "
+                       f"an interrupted run? undo it from `git diff -- {b.file}`")
+        elif count != 1:
             out.append(f"{b.id}: {'the file is missing' if count < 0 else f'its line is in {b.file} {count} times'}")
     return out
 
@@ -119,10 +132,15 @@ def uncommitted(files: Sequence[str], root: Path = PROJECT_ROOT) -> list[str]:
 
 
 def pytest_runner(root: Path = PROJECT_ROOT) -> Runner:
-    def run(tests: Sequence[str]) -> int:
-        return subprocess.run([sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", *tests], cwd=root,
-                              capture_output=True, check=False).returncode
+    def run(tests: Sequence[str]) -> tuple[int, str]:
+        done = subprocess.run([sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", *tests], cwd=root,
+                              capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
+        return done.returncode, done.stdout + done.stderr
     return run
+
+
+def _tail(output: str, lines: int = 12) -> str:
+    return "\n".join(output.strip().splitlines()[-lines:])
 
 
 def run(breakages: Sequence[Breakage], *, root: Path = PROJECT_ROOT, runner: Runner | None = None,
@@ -131,28 +149,33 @@ def run(breakages: Sequence[Breakage], *, root: Path = PROJECT_ROOT, runner: Run
     `BreakageError` before anything is broken: a stale line, a file with uncommitted changes, or tests that fail
     without any breakage (then every breakage would look caught)."""
     run_tests = runner or pytest_runner(root)
+    files = sorted({b.file for b in breakages})
+    if check_git and (dirty := uncommitted(files, root)):  # first: a breakage an interrupted run left shows here
+        raise BreakageError(f"files with uncommitted changes: {', '.join(dirty)} (commit them first; if a run was "
+                            "interrupted, a breakage may be left in place: look at `git diff` and undo it)")
     if problems := stale(breakages, root):
         raise BreakageError("stale breakages (bring them up to date with the code): " + "; ".join(problems))
-    files = sorted({b.file for b in breakages})
-    if check_git and (dirty := uncommitted(files, root)):
-        raise BreakageError(f"files with uncommitted changes (commit first): {', '.join(dirty)}")
-    every_test = list(dict.fromkeys(t for b in breakages for t in b.tests))
-    if run_tests(every_test) != 0:
-        raise BreakageError("the kits' tests fail without any breakage; nothing was broken")
+    for tests in dict.fromkeys(b.tests for b in breakages):  # each set as it will run under its breakages
+        code, output = run_tests(list(tests))
+        if code != 0:
+            raise BreakageError(f"these tests fail without any breakage, so nothing was broken: {' '.join(tests)}\n"
+                                f"{_tail(output)}")
     outcomes = []
     for b in breakages:
         path = root / b.file
         original = _read(path)
         try:
             _write(path, original.replace(b.old, b.new, 1))
-            caught = run_tests(list(b.tests)) != 0
+            code, output = run_tests(list(b.tests))
         finally:
             _write(path, original)
-        outcomes.append(Outcome(b, caught))
+        status = "caught" if code == FAILED else "missed" if code == 0 else "error"
+        outcomes.append(Outcome(b, status, _tail(output) if status == "error" else ""))
     return outcomes
 
 
-def main(argv: Sequence[str] | None = None) -> int:
+def main(argv: Sequence[str] | None = None, *, root: Path = PROJECT_ROOT, runner: Runner | None = None) -> int:
+    """0: every breakage caught (or, for `check`, every line in place); 1: one missed or in error; 2: refused."""
     parser = argparse.ArgumentParser(prog="python -m jav.devtools.breakages", description="Run a stage's deliberate breakages (284, W7).")
     sub = parser.add_subparsers(dest="command", required=True)
     for name, text in (("run", "apply each breakage alone and run its tests"),
@@ -161,22 +184,25 @@ def main(argv: Sequence[str] | None = None) -> int:
         p.add_argument("kits", nargs="+", type=Path)
     args = parser.parse_args(argv)
     try:
-        breakages = load(args.kits)
+        breakages = load([k if k.is_absolute() else root / k for k in args.kits], root)
         if args.command == "check":
-            if problems := stale(breakages):
+            if problems := stale(breakages, root):
                 print("stale:\n  " + "\n  ".join(problems))
                 return 2
             print(f"{len(breakages)} breakage(s), every line in place")
             return 0
-        outcomes = run(breakages)
+        outcomes = run(breakages, root=root, runner=runner)
     except BreakageError as exc:
         print(f"refused: {exc}")
         return 2
     for o in outcomes:
-        print(f"{'caught' if o.caught else 'MISSED'}  {o.breakage.id}  ({o.breakage.file})")
-    missed = [o for o in outcomes if not o.caught]
-    print(f"{len(outcomes) - len(missed)} of {len(outcomes)} caught" + (": a missed breakage needs a test" if missed else ""))
-    return 1 if missed else 0
+        print(f"{ {'caught': 'caught', 'missed': 'MISSED', 'error': 'ERROR '}[o.status]}  {o.breakage.id}  ({o.breakage.file})")
+        if o.detail:
+            print("    " + o.detail.replace("\n", "\n    "))
+    caught = sum(o.caught for o in outcomes)
+    note = ": a missed breakage needs a test, one in error a breakage that runs" if caught < len(outcomes) else ""
+    print(f"{caught} of {len(outcomes)} caught{note}")
+    return 0 if caught == len(outcomes) else 1
 
 
 if __name__ == "__main__":

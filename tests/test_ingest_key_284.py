@@ -29,6 +29,21 @@ def test_a_key_with_a_leading_dash_was_read_as_a_switch() -> None:
     assert mailbox_examples._args(argv)["ApiToken"] is True
 
 
+def test_a_configured_key_beginning_with_a_dash_is_refused_at_start_up(monkeypatch) -> None:
+    """A person's key (the environment's or `--token`) goes to the bridge's command line too; it is never printed."""
+    import pytest
+
+    monkeypatch.setenv(ingest_server.TOKEN_ENV, "-configured-by-hand")
+    with pytest.raises(ingest_server.IngestKeyError, match="begins with a dash") as refused:
+        ingest_server.make_server(0)
+    assert "configured-by-hand" not in str(refused.value)
+    monkeypatch.delenv(ingest_server.TOKEN_ENV)
+    with pytest.raises(ingest_server.IngestKeyError):
+        ingest_server.make_server(0, token="-given")
+    server = ingest_server.make_server(0, token="given-without-a-dash")
+    server.server_close()
+
+
 def test_a_download_goes_through_whatever_the_url_safe_alphabet_would_draw(env, monkeypatch) -> None:  # noqa: F811
     """The download no longer draws its key from the URL-safe alphabet: one that began with a dash is not used."""
     monkeypatch.setattr("secrets.token_urlsafe", lambda n=None: "-" + "d" * 31)

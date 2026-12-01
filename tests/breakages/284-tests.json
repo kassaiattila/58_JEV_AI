@@ -84,6 +84,76 @@
     "tests/test_reader_word_bounds_284.py"
    ],
    "why": "the recognised layers are named in order"
+  },
+  {
+   "id": "unread-failed-recognition-page-read",
+   "file": "jav/documents/page_text.py",
+   "old": "unread = frozenset(n for n, text in texts.items() if not pdf.text_layer_ok(text)) - set(skipped)",
+   "new": "unread = frozenset(texts) - set(skipped)",
+   "tests": [
+    "tests/test_unread_pages_284.py"
+   ],
+   "why": "a page with text of its own in a document nothing recognised is read"
+  },
+  {
+   "id": "receiver-configured-key-dash",
+   "file": "jav/domains/email/ingest_server.py",
+   "old": "    if key.startswith(\"-\"):",
+   "new": "    if False:",
+   "tests": [
+    "tests/test_ingest_key_284.py"
+   ],
+   "why": "a configured key beginning with a dash is refused at start-up"
+  },
+  {
+   "id": "recognised-page-snapshot-per-page",
+   "file": "jav/documents/readers/visual_ocr.py",
+   "old": "        kept = list(reading.elements), dict(reading.source_layers)\n",
+   "new": "        kept = kept if \"kept\" in locals() else (list(reading.elements), dict(reading.source_layers))\n",
+   "tests": [
+    "tests/test_reader_word_bounds_284.py"
+   ],
+   "why": "each page is taken back on its own, the others keep their lines"
+  },
+  {
+   "id": "breakage-only-failing-tests-catch",
+   "file": "jav/devtools/breakages.py",
+   "old": "status = \"caught\" if code == FAILED else",
+   "new": "status = \"caught\" if code != 0 else",
+   "tests": [
+    "tests/test_breakages_284.py"
+   ],
+   "why": "a collection or usage error under a breakage is its error, never a catch"
+  },
+  {
+   "id": "breakage-each-set-unbroken",
+   "file": "jav/devtools/breakages.py",
+   "old": "for tests in dict.fromkeys(b.tests for b in breakages):",
+   "new": "for tests in [tuple(t for b in breakages for t in b.tests)]:",
+   "tests": [
+    "tests/test_breakages_284.py"
+   ],
+   "why": "each test set runs unbroken as it will run under its breakages"
+  },
+  {
+   "id": "breakage-uncommitted-first",
+   "file": "jav/devtools/breakages.py",
+   "old": "if check_git and (dirty := uncommitted(files, root)):",
+   "new": "if check_git and not stale(breakages, root) and (dirty := uncommitted(files, root)):",
+   "tests": [
+    "tests/test_breakages_284.py"
+   ],
+   "why": "a file with uncommitted changes is refused before its lines are looked at"
+  },
+  {
+   "id": "breakage-left-in-place",
+   "file": "jav/devtools/breakages.py",
+   "old": "if count == 0 and b.new and b.new in text:",
+   "new": "if False:",
+   "tests": [
+    "tests/test_breakages_284.py"
+   ],
+   "why": "a breakage an interrupted run left is named as such"
   }
  ]
 }

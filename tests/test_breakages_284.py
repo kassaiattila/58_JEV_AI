@@ -2,10 +2,12 @@
 
 The breakages that prove a test fails when a switch is broken lived in throw-away scripts: after a fixing round the
 earlier ones had to be run again by hand, their lines went stale with the code, and once a test failing without any
-breakage made a whole set look caught. The tool checks every line is still in its file once (a stale one is an error),
-refuses a file with uncommitted changes, runs the tests unbroken first and stops unless they pass, then applies each
-breakage alone and puts the file back from its copy, whatever happens. Invented files in a temporary repository;
-a stand-in runner where no real test is needed.
+breakage made a whole set look caught. The tool refuses a file with uncommitted changes (where a breakage an
+interrupted run left shows), checks every line is still in its file once (a stale one is an error), runs each
+breakage's tests unbroken first, as they will run under it, and stops unless they pass, then applies each breakage
+alone and puts the file back from its copy, whatever happens. Only failing tests catch a breakage; tests that cannot
+run under it are an error of the breakage. Invented files in a temporary folder; a stand-in runner where no real test
+is needed, and one real pytest run.
 """
 
 from __future__ import annotations
@@ -37,15 +39,19 @@ def repo(tmp_path: Path) -> Path:
     (tmp_path / "code.py").write_bytes(CODE.encode("utf-8"))
     (tmp_path / "tests").mkdir()
     (tmp_path / "tests" / "test_code.py").write_text("", encoding="utf-8")
+    (tmp_path / "tests" / "test_other.py").write_text("", encoding="utf-8")
     return tmp_path
 
 
+def _code(root: Path) -> str:
+    return (root / "code.py").read_bytes().decode("utf-8")
+
+
 def _catching(root: Path, seen: list[str]):
-    """A stand-in runner: the tests fail exactly when the edge is included."""
+    """A stand-in runner: the tests fail (pytest's 1) exactly when the edge is included."""
     def run(tests):
-        text = (root / "code.py").read_bytes().decode("utf-8")
-        seen.append(text)
-        return 1 if ">= 3" in text else 0
+        seen.append(_code(root))
+        return (1, "1 failed") if ">= 3" in _code(root) else (0, "1 passed")
     return run
 
 
@@ -53,36 +59,69 @@ def test_a_caught_breakage_is_reported_and_the_file_is_put_back_byte_for_byte(re
     seen: list[str] = []
     found = breakages.load([_kit(repo, [_entry()])], repo)
     [outcome] = breakages.run(found, root=repo, runner=_catching(repo, seen), check_git=False)
-    assert outcome.caught and seen == [CODE, CODE.replace("n > 3", "n >= 3")]  # unbroken first, then broken
+    assert (outcome.status, outcome.caught) == ("caught", True)
+    assert seen == [CODE, CODE.replace("n > 3", "n >= 3")]  # unbroken first, then broken
     assert (repo / "code.py").read_bytes() == CODE.encode("utf-8")
 
 
 def test_a_missed_breakage_is_reported(repo) -> None:
     found = breakages.load([_kit(repo, [_entry(new="n > 4")])], repo)
     [outcome] = breakages.run(found, root=repo, runner=_catching(repo, []), check_git=False)
-    assert not outcome.caught and (repo / "code.py").read_bytes() == CODE.encode("utf-8")
+    assert outcome.status == "missed" and (repo / "code.py").read_bytes() == CODE.encode("utf-8")
+
+
+def test_tests_that_cannot_run_under_a_breakage_are_its_error_not_a_catch(repo) -> None:
+    """A collection or usage error (pytest's 2 to 5) is no failing test: the breakage itself is wrong."""
+    def collection_error(tests):
+        return (2, "ERROR collecting tests/test_code.py\nSyntaxError") if ">= 3" in _code(repo) else (0, "passed")
+
+    [outcome] = breakages.run(breakages.load([_kit(repo, [_entry()])], repo), root=repo, runner=collection_error,
+                              check_git=False)
+    assert (outcome.status, outcome.caught) == ("error", False) and "SyntaxError" in outcome.detail
 
 
 def test_tests_failing_without_any_breakage_stop_the_run_before_anything_is_broken(repo) -> None:
     seen: list[str] = []
 
     def red(tests):
-        seen.append((repo / "code.py").read_bytes().decode("utf-8"))
-        return 1
+        seen.append(_code(repo))
+        return 1, "FAILED tests/test_code.py::test_edge"
 
-    with pytest.raises(breakages.BreakageError, match="fail without any breakage"):
+    with pytest.raises(breakages.BreakageError, match="fail without any breakage") as refused:
         breakages.run(breakages.load([_kit(repo, [_entry()])], repo), root=repo, runner=red, check_git=False)
-    assert seen == [CODE]
+    assert "tests/test_code.py" in str(refused.value) and "test_edge" in str(refused.value) and seen == [CODE]
+
+
+def test_each_test_set_runs_unbroken_as_it_will_run_under_its_breakages(repo) -> None:
+    """A set that fails on its own is refused, though it might pass run together with the others."""
+    asked: list[tuple[str, ...]] = []
+
+    def alone_red(tests):
+        asked.append(tuple(tests))
+        return (1, "isolation") if tests == ["tests/test_other.py"] else (0, "passed")
+
+    kit = _kit(repo, [_entry(), _entry(id="limit-other", new="n > 2", tests=["tests/test_other.py"])])
+    with pytest.raises(breakages.BreakageError, match="tests/test_other.py"):
+        breakages.run(breakages.load([kit], repo), root=repo, runner=alone_red, check_git=False)
+    assert asked == [("tests/test_code.py",), ("tests/test_other.py",)] and _code(repo) == CODE
 
 
 @pytest.mark.parametrize("old,times", [("n > 9", 0), ("n", 3)], ids=["gone", "ambiguous"])
 def test_a_stale_line_is_an_error_and_nothing_runs(repo, old, times) -> None:
     ran: list[object] = []
-    found = breakages.load([_kit(repo, [_entry(old=old)])], repo)
+    found = breakages.load([_kit(repo, [_entry(old=old, new="n > 8")])], repo)
     assert breakages.stale(found, repo) == [f"limit-edge: its line is in code.py {times} times"]
     with pytest.raises(breakages.BreakageError, match="stale"):
-        breakages.run(found, root=repo, runner=lambda t: ran.append(t) or 0, check_git=False)
+        breakages.run(found, root=repo, runner=lambda t: ran.append(t) or (0, ""), check_git=False)
     assert ran == []
+
+
+def test_a_missing_file_and_a_breakage_left_in_place_are_named(repo) -> None:
+    (repo / "code.py").write_bytes(CODE.replace("n > 3", "n >= 3").encode("utf-8"))  # an interrupted run's leftover
+    found = breakages.load([_kit(repo, [_entry(), _entry(id="gone", file="missing.py")])], repo)
+    assert breakages.stale(found, repo) == [
+        "limit-edge: its breakage seems left in code.py (its replacement is there, its line is not): an interrupted "
+        "run? undo it from `git diff -- code.py`", "gone: the file is missing"]
 
 
 def test_the_file_is_put_back_when_the_runner_fails(repo) -> None:
@@ -92,42 +131,86 @@ def test_the_file_is_put_back_when_the_runner_fails(repo) -> None:
         calls.append(tests)
         if len(calls) == 2:
             raise KeyboardInterrupt
-        return 0
+        return 0, ""
 
     with pytest.raises(KeyboardInterrupt):
         breakages.run(breakages.load([_kit(repo, [_entry()])], repo), root=repo, runner=broken_runner, check_git=False)
     assert (repo / "code.py").read_bytes() == CODE.encode("utf-8")
 
 
-def test_a_file_with_uncommitted_changes_is_refused(repo) -> None:
-    git = lambda *a: subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid",  # noqa: E731
-                                     "-c", "core.hooksPath=", *a], cwd=repo, capture_output=True, check=True)
-    git("init", "-q")
-    git("add", "code.py", "tests")
-    git("commit", "-q", "-m", "invented")  # a repository of its own, without hooks
-    found = breakages.load([_kit(repo, [_entry()])], repo)
+def _git(repo: Path, *args: str) -> None:
+    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "core.hooksPath=", *args],
+                   cwd=repo, capture_output=True, check=True)
+
+
+def test_a_file_with_uncommitted_changes_is_refused_before_its_lines_are_looked_at(repo) -> None:
+    """A breakage an interrupted run left is an uncommitted change: the refusal says so, before calling it stale."""
+    _git(repo, "init", "-q")
+    _git(repo, "add", "code.py", "tests")
+    _git(repo, "commit", "-q", "-m", "invented")  # a repository of its own, without hooks
     assert breakages.uncommitted(["code.py"], repo) == []
-    (repo / "code.py").write_text("changed", encoding="utf-8")
-    with pytest.raises(breakages.BreakageError, match="uncommitted changes"):
-        breakages.run(breakages.load([_kit(repo, [_entry(old="changed", new="x")])], repo), root=repo,
-                      runner=lambda t: 0)
-    assert found and (repo / "code.py").read_text(encoding="utf-8") == "changed"
+    (repo / "code.py").write_bytes(CODE.replace("n > 3", "n >= 3").encode("utf-8"))
+    with pytest.raises(breakages.BreakageError, match="uncommitted changes: code.py .*interrupted"):
+        breakages.run(breakages.load([_kit(repo, [_entry()])], repo), root=repo, runner=lambda t: (0, ""))
 
 
-@pytest.mark.parametrize("entry,message", [
-    ({"id": "x"}, "lacks file, old, new, tests"),
-    (_entry(tests=[]), "names no tests"),
-    (_entry(new="n > 3"), "a different 'new'"),
-    (_entry(file="../outside.py"), "outside the repository"),
-], ids=["fields", "no-tests", "same", "outside"])
-def test_a_malformed_kit_is_refused(repo, entry, message) -> None:
+def test_git_failing_is_named(tmp_path) -> None:
+    with pytest.raises(breakages.BreakageError, match="git status failed"):
+        breakages.uncommitted(["code.py"], tmp_path)  # no repository here
+
+
+@pytest.mark.parametrize("content,message", [
+    ("{not json", "not a readable kit"),
+    (json.dumps({"breakages": []}), "non-empty 'breakages' list"),
+    (json.dumps({"breakages": ["text"]}), "breakage 1 is not an object"),
+    (json.dumps({"breakages": [{"id": "x"}]}), "lacks file, old, new, tests"),
+    (json.dumps({"breakages": [_entry(tests=[])]}), "names no tests"),
+    (json.dumps({"breakages": [_entry(new="n > 3")]}), "a different 'new'"),
+    (json.dumps({"breakages": [_entry(file="../outside.py")]}), "outside the repository"),
+], ids=["json", "empty", "not-object", "fields", "no-tests", "same", "outside"])
+def test_a_malformed_kit_is_refused(repo, content, message) -> None:
+    (repo / "kit.json").write_text(content, encoding="utf-8")
     with pytest.raises(breakages.BreakageError, match=message):
-        breakages.load([_kit(repo, [entry])], repo)
+        breakages.load([repo / "kit.json"], repo)
 
 
 def test_one_id_in_two_kits_is_refused(repo) -> None:
     with pytest.raises(breakages.BreakageError, match="used twice"):
         breakages.load([_kit(repo, [_entry()], "a.json"), _kit(repo, [_entry()], "b.json")], repo)
+
+
+def test_the_command_line_checks_runs_and_answers_with_its_exit_codes(repo, capsys, monkeypatch) -> None:
+    kit = _kit(repo, [_entry()])
+    assert breakages.main(["check", "kit.json"], root=repo) == 0
+    assert capsys.readouterr().out.strip() == "1 breakage(s), every line in place"
+    assert breakages.main(["check", str(_kit(repo, [_entry(old="n > 9", new="n > 8")], "stale.json"))], root=repo) == 2
+    assert "stale:" in capsys.readouterr().out
+    monkeypatch.setattr(breakages, "uncommitted", lambda files, root: [])  # the folder is no repository
+    assert breakages.main(["run", str(kit)], root=repo, runner=_catching(repo, [])) == 0
+    assert capsys.readouterr().out.splitlines() == ["caught  limit-edge  (code.py)", "1 of 1 caught"]
+    missed = _kit(repo, [_entry(new="n > 4")], "missed.json")
+    assert breakages.main(["run", str(missed)], root=repo, runner=_catching(repo, [])) == 1
+    assert capsys.readouterr().out.splitlines()[0] == "MISSED  limit-edge  (code.py)"
+    error = lambda tests: (4, "usage error") if ">= 3" in _code(repo) else (0, "")  # noqa: E731
+    assert breakages.main(["run", str(kit)], root=repo, runner=error) == 1
+    out = capsys.readouterr().out.splitlines()
+    assert out[0] == "ERROR   limit-edge  (code.py)" and out[1] == "    usage error"
+    assert breakages.main(["run", str(kit)], root=repo, runner=lambda tests: (1, "red")) == 2
+    assert capsys.readouterr().out.startswith("refused: these tests fail without any breakage")
+
+
+def test_a_real_pytest_run_catches_a_failing_test_and_names_a_collection_error(repo) -> None:
+    (repo / "limitmod.py").write_text("def limit(n):\n    return n > 3\n", encoding="utf-8")
+    (repo / "tests" / "test_limitmod.py").write_text(
+        "import sys, pathlib\nsys.path.insert(0, str(pathlib.Path(__file__).parent.parent))\nfrom limitmod import limit\n\n"
+        "def test_the_edge_is_excluded():\n    assert not limit(3)\n", encoding="utf-8")
+    kit = _kit(repo, [
+        {"id": "edge", "file": "limitmod.py", "old": "n > 3", "new": "n >= 3", "tests": ["tests/test_limitmod.py"]},
+        {"id": "syntax", "file": "limitmod.py", "old": "return n > 3", "new": "return n >", "tests": ["tests/test_limitmod.py"]},
+    ])
+    edge, syntax = breakages.run(breakages.load([kit], repo), root=repo, check_git=False)
+    assert edge.status == "caught" and syntax.status == "error" and "SyntaxError" in syntax.detail
+    assert (repo / "limitmod.py").read_text(encoding="utf-8") == "def limit(n):\n    return n > 3\n"
 
 
 def test_the_repositorys_kits_are_well_formed() -> None:
