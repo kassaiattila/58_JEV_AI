@@ -125,6 +125,330 @@
     "tests/test_shared_helpers_194.py"
    ],
    "why": "the text digest reads UTF-8 bytes"
+  },
+  {
+   "id": "further-problem-is-a-warning",
+   "file": "jav/runtime/backup.py",
+   "old": "core_ok = all(x[\"integrity\"] == \"ok\" for x in files if x.get(\"part\") != FURTHER)",
+   "new": "core_ok = all(x[\"integrity\"] == \"ok\" for x in files)",
+   "tests": [
+    "tests/test_backup_extra_286.py",
+    "tests/test_backup_extra_docs_285.py"
+   ],
+   "why": "a further folder's problem does not fail the backup"
+  },
+  {
+   "id": "warnings-listed",
+   "file": "jav/runtime/backup.py",
+   "old": "for x in files if x.get(\"part\") == FURTHER and x[\"integrity\"] != \"ok\"]",
+   "new": "for x in files if False]",
+   "tests": [
+    "tests/test_backup_extra_286.py",
+    "tests/test_backup_extra_docs_285.py"
+   ],
+   "why": "a left-out folder is named in the warnings"
+  },
+  {
+   "id": "error-leaves-the-warnings-out",
+   "file": "jav/runtime/backup.py",
+   "old": "if x[\"integrity\"] != \"ok\" and x.get(\"part\") != FURTHER)",
+   "new": "if x[\"integrity\"] != \"ok\")",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "a failed backup's error line names only its failed parts"
+  },
+  {
+   "id": "last-good-copy-protected",
+   "file": "jav/runtime/backup.py",
+   "old": "manifest[\"removed\"] = _prune(root, keep, kind, protect={d for d in keep_for.values() if d})",
+   "new": "manifest[\"removed\"] = _prune(root, keep, kind, protect=set())",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "the last good copy of a left-out folder stays"
+  },
+  {
+   "id": "last-good-copy-named",
+   "file": "jav/runtime/backup.py",
+   "old": "            w[\"last_good\"] = keep_for[w[\"folder\"]]\n",
+   "new": "            w[\"last_good\"] = None\n",
+   "tests": [
+    "tests/test_backup_extra_286.py",
+    "tests/test_backup_extra_docs_285.py"
+   ],
+   "why": "the warning names where the last good copy is"
+  },
+  {
+   "id": "failed-capped-after-a-failure",
+   "file": "jav/runtime/backup.py",
+   "old": "        manifest[\"removed\"] = _prune_failed(root, kind)\n",
+   "new": "        manifest[\"removed\"] = []\n",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "failed backups are capped after a failed backup too"
+  },
+  {
+   "id": "three-failed-stay",
+   "file": "jav/runtime/backup.py",
+   "old": "FAILED_KEEP = 3  #",
+   "new": "FAILED_KEEP = 4  #",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "the newest three failed backups stay"
+  },
+  {
+   "id": "prune-caps-the-failed",
+   "file": "jav/runtime/backup.py",
+   "old": "    removed += _prune_failed(root, kind)\n",
+   "new": "",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "a good backup's pruning caps the failed ones"
+  },
+  {
+   "id": "prune-skips-the-protected",
+   "file": "jav/runtime/backup.py",
+   "old": "        if old.name in protect:\n            continue\n",
+   "new": "",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "a protected backup is not pruned"
+  },
+  {
+   "id": "copy-protects-the-last-good",
+   "file": "jav/runtime/backup.py",
+   "old": "            protect = {d for d in (_last_good(target_root, f, exclude=target.name) for f in left_out) if d}\n",
+   "new": "            protect = set()\n",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "the second location keeps the last good copy too"
+  },
+  {
+   "id": "copy-caps-the-failed",
+   "file": "jav/runtime/backup.py",
+   "old": "            removed = _prune_failed(target_root, kind)\n",
+   "new": "            removed = []\n",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "the second location caps its failed copies"
+  },
+  {
+   "id": "copy-told-what-was-left-out",
+   "file": "jav/runtime/backup.py",
+   "old": "left_out=[w[\"folder\"] for w in manifest[\"warnings\"]])",
+   "new": "left_out=[])",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "the copy learns which folders were left out"
+  },
+  {
+   "id": "last-good-needs-a-good-entry",
+   "file": "jav/runtime/backup.py",
+   "old": "                                             and e.get(\"integrity\") == \"ok\" for e in entries):",
+   "new": "                                             for e in entries):",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "only a good entry is a good copy"
+  },
+  {
+   "id": "last-good-not-the-new-backup",
+   "file": "jav/runtime/backup.py",
+   "old": "and p.name != exclude),",
+   "new": "),",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "the new backup is not its own last good copy"
+  },
+  {
+   "id": "last-good-newest-first",
+   "file": "jav/runtime/backup.py",
+   "old": "key=_order, reverse=True):",
+   "new": "key=_order):",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "the newest good copy is the one kept"
+  },
+  {
+   "id": "missing-apart-from-a-file",
+   "file": "jav/runtime/backup.py",
+   "old": "    if not folder.exists():\n        return \"missing\"",
+   "new": "    if not folder.is_dir():\n        return \"missing\"",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "a file named as a folder is said as one"
+  },
+  {
+   "id": "folder-holding-the-backups",
+   "file": "jav/runtime/backup.py",
+   "old": "    if inside:\n        return \"holds_backups\"",
+   "new": "    if False:\n        return \"holds_backups\"",
+   "tests": [
+    "tests/test_backup_extra_286.py",
+    "tests/test_backup_extra_docs_285.py"
+   ],
+   "why": "a folder holding the backups is left out"
+  },
+  {
+   "id": "linked-said-as-linked",
+   "file": "jav/runtime/backup.py",
+   "old": "(\"linked\" if isinstance(exc, LinkedFolderError) else \"unreadable\")",
+   "new": "(\"unreadable\")",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "a linked sub-folder is said as one"
+  },
+  {
+   "id": "check-counts-the-files",
+   "file": "jav/runtime/backup.py",
+   "old": "                files = len(_walk(folder))\n",
+   "new": "                files = 0\n",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "the check walks the folder"
+  },
+  {
+   "id": "fresh-read-of-the-settings",
+   "file": "jav/runtime/backup.py",
+   "old": "    if fresh:\n        value = _local_setting(EXTRA_DOCS_ENV, value)\n",
+   "new": "",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "the check reads the local settings as they are now"
+  },
+  {
+   "id": "settings-file-silent-keeps-the-env",
+   "file": "jav/runtime/backup.py",
+   "old": "    return found if found is not None else default\n",
+   "new": "    return found or \"\"\n",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "a file that does not name the folders leaves the process's value"
+  },
+  {
+   "id": "folders-without-quotes",
+   "file": "jav/runtime/backup.py",
+   "old": ".strip().strip('\"').strip(\"'\").strip()",
+   "new": ".strip()",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "a quoted folder is read without its quotes"
+  },
+  {
+   "id": "check-uses-the-fresh-read",
+   "file": "jav/runtime/backup.py",
+   "old": "configured_extra_docs(fresh=True) if folders is None",
+   "new": "configured_extra_docs() if folders is None",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "the check reads the settings file, not the process's value"
+  },
+  {
+   "id": "number-above-the-second",
+   "file": "jav/runtime/backup.py",
+   "old": "dest = root / (f\"{stamp}-{max(taken) + 1}\" if taken else stamp)",
+   "new": "dest = root / (f\"{stamp}-{len(taken) + 1}\" if taken else stamp)",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "a new backup never takes a freed number"
+  },
+  {
+   "id": "order-by-number",
+   "file": "jav/runtime/backup.py",
+   "old": "    return name[:15], int(name[16:]) if len(name) > 15 else 1\n",
+   "new": "    return name, 0\n",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "backups of one second are ordered by their number"
+  },
+  {
+   "id": "exit-3-for-a-warning",
+   "file": "jav/cli/maintenance_cli.py",
+   "old": "    return 3 if m.get(\"warnings\") else 0\n",
+   "new": "    return 0\n",
+   "tests": [
+    "tests/test_backup_extra_docs_285.py"
+   ],
+   "why": "a left-out folder exits with 3"
+  },
+  {
+   "id": "copy-failure-outranks-a-warning",
+   "file": "jav/cli/maintenance_cli.py",
+   "old": "        return 2\n    return 3 if",
+   "new": "        return 3\n    return 3 if",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "a failed copy outranks a warning in the exit code"
+  },
+  {
+   "id": "warning-printed",
+   "file": "jav/cli/maintenance_cli.py",
+   "old": "        print(f\"warning: {w['folder']} was left out: {w['detail']}{kept}\")\n",
+   "new": "        pass\n",
+   "tests": [
+    "tests/test_backup_extra_docs_285.py"
+   ],
+   "why": "the command says a left-out folder"
+  },
+  {
+   "id": "check-exits-1-on-a-problem",
+   "file": "jav/cli/maintenance_cli.py",
+   "old": "        print(backup.EXTRA_DOCS_FIX)\n        return 1\n",
+   "new": "        print(backup.EXTRA_DOCS_FIX)\n        return 0\n",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "the check exits with 1 on a problem"
+  },
+  {
+   "id": "check-option-dispatched",
+   "file": "jav/cli/maintenance_cli.py",
+   "old": "    if args.check:\n        return _check_further_folders()\n",
+   "new": "",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "--check checks instead of backing up"
+  },
+  {
+   "id": "service-shows-the-check",
+   "file": "jav/service/api_system.py",
+   "old": ",\n                                    \"extra_docs\": backup.check_extra_docs()})",
+   "new": "})",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "the service shows the check beside the status"
+  },
+  {
+   "id": "start-up-check-names-the-problem",
+   "file": "jav/devtools/preflight.py",
+   "old": "    bad = [c for c in checks if not c[\"ok\"]]\n    if not bad:",
+   "new": "    bad = []\n    if not bad:",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "the start-up check names a folder the backup would leave out"
   }
  ]
 }

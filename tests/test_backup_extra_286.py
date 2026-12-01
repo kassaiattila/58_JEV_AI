@@ -123,9 +123,11 @@ def test_after_a_failed_backup_the_good_ones_stay_and_the_failed_ones_are_capped
     for i in range(3):
         _failed_backup(local, f"20200101-00000{i}")
     monkeypatch.setattr(backup, "_integrity", lambda conn: "*** in database main ***")
-    m = backup.backup(out_root=local, keep=1)
+    m = backup.backup(out_root=local, keep=1, with_docs=True, docs_root=db / "project", extra_docs=[db / "gone"])
     assert not m["ok"] and m["removed"] == ["20200101-000000"]  # the new failed one is the newest of four
     assert Path(good["dir"]).is_dir() and Path(m["dir"]).is_dir()
+    assert "s.sqlite: *** in database main ***" in m["error"] and "extra-docs" not in m["error"]  # a warning stays one
+    assert m["warnings"][0]["code"] == "missing"
 
 
 def test_the_second_location_caps_its_failed_copies_too(db, monkeypatch) -> None:
