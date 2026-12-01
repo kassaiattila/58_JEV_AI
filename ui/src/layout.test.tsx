@@ -83,12 +83,12 @@ describe("handling a batch (058)", () => {
     const owner = vi.spyOn(api, "setOwner").mockResolvedValue(renamed);
     const user = userEvent.setup();
     render(<WorkpackageDetail wpId="wp-1" route={{ view: "workpackages", wpId: "wp-1" }} />);
-    await user.click(await screen.findByRole("button", { name: "Köteg kezelése" }));
-    await user.click(screen.getByRole("button", { name: "Átnevezés" }));
-    await user.clear(screen.getByLabelText("Új név"));
-    await user.type(screen.getByLabelText("Új név"), "Új név");
-    await user.click(screen.getByRole("button", { name: "Mentés" }));
-    await user.click(await screen.findByRole("button", { name: /Felelős/ }));
+    await user.click(await screen.findByRole("button", { name: "K\u00f6teg kezel\u00e9se" }));
+    await user.click(screen.getByRole("button", { name: "\u00c1tnevez\u00e9s" }));
+    await user.clear(screen.getByLabelText("\u00daj n\u00e9v"));
+    await user.type(screen.getByLabelText("\u00daj n\u00e9v"), "\u00daj n\u00e9v");
+    await user.click(screen.getByRole("button", { name: "Ment\u00e9s" }));
+    await user.click(await screen.findByRole("button", { name: /Felel\u0151s/ }));
     await user.click(await screen.findByRole("option", { name: "Teszt Elek" }));
     await waitFor(() => expect(owner).toHaveBeenCalledWith("wp-1", "Teszt Elek", 5));
   });
