@@ -211,13 +211,12 @@ def coverage(state: str, runs: Path | None = None) -> str:
     parts may stand for one whole run. The newest evidence wins: a part's later run replaces its earlier one, a red
     whole run withdraws every split recorded before it, and a red part withdraws an earlier green whole run and the
     other splits recorded before it (their parts may hold its tests), keeping only the other parts of its own split."""
-    records = []
+    records, unreadable = [], 0
     for path in sorted((runs or RUNS).glob(f"*/{RECORD}")):
-        try:
-            record = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue  # a record cut short (a stopped run): it proves nothing
-        if isinstance(record, dict) and record.get("state") == state:
+        record = _read_record(path)
+        if record is None:  # it could be a newer red run of this state: said, and no whole-suite claim beside it
+            unreadable += 1
+        elif record.get("state") == state:
             records.append(record)
     # by when each run finished, in seconds since the epoch: the folders are named in local time, which goes back an
     # hour once a year (a record without the time sorts first, in its folder's order)
@@ -227,7 +226,10 @@ def coverage(state: str, runs: Path | None = None) -> str:
         text, green = _coverage_of(kind, [r for r in records if r.get(kind) is not None])
         said.append(f"{label} {text}")
         complete = complete and green
-    return f"this code state ({state}): " + "; ".join(said) + ("; the whole suite is green" if complete else "")
+    if unreadable:
+        said.append(f"{unreadable} record(s) could not be read")
+    return f"this code state ({state}): " + "; ".join(said) + (
+        "; the whole suite is green" if complete and not unreadable else "")
 
 
 def _split(which: object) -> bool:
@@ -269,12 +271,19 @@ def _coverage_of(kind: str, records: list[dict[str, object]]) -> tuple[str, bool
     return (f"parts {', '.join(map(str, green))} of {latest[1]} green" if green else f"no part of {latest[1]} green"), False
 
 
-def _state_of(folder: Path) -> str | None:
+def _read_record(path: Path) -> dict[str, object] | None:
+    """286: a run's record, or None when it is missing or cannot be read (a read error, or not a JSON object)."""
     try:
-        record = json.loads((folder / RECORD).read_text(encoding="utf-8"))
+        record = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return None  # no record (an older run, a stopped one): it belongs to no state
-    return record.get("state") if isinstance(record, dict) else None
+        return None
+    return record if isinstance(record, dict) else None
+
+
+def _state_of(folder: Path) -> str | None:
+    record = _read_record(folder / RECORD)  # none (an older run, a stopped one): it belongs to no state
+    state = record.get("state") if record is not None else None
+    return state if isinstance(state, str) else None
 
 
 def prune_runs(state: str | None, runs: Path | None = None) -> list[str]:

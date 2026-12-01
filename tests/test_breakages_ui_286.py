@@ -18,6 +18,7 @@ from pathlib import Path
 import pytest
 
 from jav.core import lock
+from jav.core.digest import text_sha256
 from jav.devtools import breakages, preflight
 from jav.devtools.breakages import NOTE, NOT_RUN, RUN_LOCK, TESTS_TIMEOUT_S, BreakageError
 
@@ -175,7 +176,7 @@ def test_a_note_with_the_original_is_kept_while_a_breakage_is_applied(repo) -> N
     assert outcome.caught and _code(repo) == CODE and not (repo / NOTE).exists()
     [note] = notes  # none during the unbroken run, one while broken
     assert note["file"] == "code.py" and note["id"] == "limit-edge" and note["original"] == CODE
-    assert note["broken_sha256"] == breakages._text_digest(BROKEN)
+    assert note["broken_sha256"] == text_sha256(BROKEN)
 
 
 def test_the_note_is_written_before_the_file_is_broken(repo, monkeypatch) -> None:

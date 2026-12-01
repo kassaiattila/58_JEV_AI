@@ -1,0 +1,130 @@
+{
+ "meta": {
+  "stage": "286",
+  "branch": "backup-extra-286",
+  "note": "The deliberate breakages of plan 286's stage B (the backup's further folders), one per switch it adds; it starts with the follow-up of stage A's last review round."
+ },
+ "breakages": [
+  {
+   "id": "unreadable-records-said",
+   "file": "jav/devtools/test_worktree.py",
+   "old": "    if unreadable:\n        said.append(f\"{unreadable} record(s) could not be read\")\n",
+   "new": "",
+   "tests": [
+    "tests/test_test_parts_286.py"
+   ],
+   "why": "an unreadable record is said"
+  },
+  {
+   "id": "unreadable-withdraws-the-claim",
+   "file": "jav/devtools/test_worktree.py",
+   "old": "\"; the whole suite is green\" if complete and not unreadable else \"\"",
+   "new": "\"; the whole suite is green\" if complete else \"\"",
+   "tests": [
+    "tests/test_test_parts_286.py"
+   ],
+   "why": "an unreadable record withdraws the whole-suite claim"
+  },
+  {
+   "id": "unreadable-counted",
+   "file": "jav/devtools/test_worktree.py",
+   "old": "            unreadable += 1\n",
+   "new": "            pass\n",
+   "tests": [
+    "tests/test_test_parts_286.py"
+   ],
+   "why": "unreadable records are counted"
+  },
+  {
+   "id": "record-without-time-first",
+   "file": "jav/devtools/test_worktree.py",
+   "old": "if isinstance(r.get(\"finished\"), (int, float)) else 0)",
+   "new": "if isinstance(r.get(\"finished\"), (int, float)) else float(\"inf\"))",
+   "tests": [
+    "tests/test_test_parts_286.py"
+   ],
+   "why": "a record without its time counts first"
+  },
+  {
+   "id": "split-upper-limit",
+   "file": "jav/devtools/test_worktree.py",
+   "old": "and 1 <= which[0] <= which[1] <= MAX_PARTS)",
+   "new": "and 1 <= which[0] <= which[1])",
+   "tests": [
+    "tests/test_test_parts_286.py"
+   ],
+   "why": "a split above the limit proves nothing"
+  },
+  {
+   "id": "worktree-root-passed",
+   "file": "jav/devtools/test_worktree.py",
+   "old": "preflight.run_tests(folder, root=path, env=env,",
+   "new": "preflight.run_tests(folder, root=PROJECT_ROOT, env=env,",
+   "tests": [
+    "tests/test_test_parts_286.py"
+   ],
+   "why": "the parts run in the prepared copy"
+  },
+  {
+   "id": "worktree-legacy-root-env",
+   "file": "jav/devtools/test_worktree.py",
+   "old": "env = {**os.environ, LEGACY_ROOT_ENV: str(OLD_PROJECT_ROOT)}",
+   "new": "env = {**os.environ}",
+   "tests": [
+    "tests/test_test_parts_286.py"
+   ],
+   "why": "the copy's tests find the legacy project"
+  },
+  {
+   "id": "run-tests-prunes-by-default",
+   "file": "jav/devtools/preflight.py",
+   "old": "max_workers: int | None = None, prune: bool = True,",
+   "new": "max_workers: int | None = None, prune: bool = False,",
+   "tests": [
+    "tests/test_test_parts_286.py"
+   ],
+   "why": "the full check prunes its log folders"
+  },
+  {
+   "id": "run-tests-root-passed",
+   "file": "jav/devtools/preflight.py",
+   "old": "tests = pool.submit(run_pytest, folder, root=root, env=env,",
+   "new": "tests = pool.submit(run_pytest, folder, root=PROJECT_ROOT, env=env,",
+   "tests": [
+    "tests/test_test_parts_286.py"
+   ],
+   "why": "pytest runs in the given tree"
+  },
+  {
+   "id": "run-tests-ui-dir-passed",
+   "file": "jav/devtools/preflight.py",
+   "old": "checks = pool.submit(run_ui_checks, folder, ui_dir=root / \"ui\", shard=shard)",
+   "new": "checks = pool.submit(run_ui_checks, folder, ui_dir=UI_DIR, shard=shard)",
+   "tests": [
+    "tests/test_test_parts_286.py"
+   ],
+   "why": "the UI checks run in the given tree"
+  },
+  {
+   "id": "text-document-reads-the-shared-digest",
+   "file": "jav/documents/text_document.py",
+   "old": "    return text_sha256(text)\n",
+   "new": "    return text_sha256(text + \" \")\n",
+   "tests": [
+    "tests/test_text_document_190.py",
+    "tests/test_shared_helpers_194.py"
+   ],
+   "why": "a text document is known by the shared text digest"
+  },
+  {
+   "id": "text-digest-of-utf8",
+   "file": "jav/core/digest.py",
+   "old": "    return hashlib.sha256(text.encode(\"utf-8\")).hexdigest()\n",
+   "new": "    return hashlib.sha256(text.encode(\"utf-16\")).hexdigest()\n",
+   "tests": [
+    "tests/test_shared_helpers_194.py"
+   ],
+   "why": "the text digest reads UTF-8 bytes"
+  }
+ ]
+}
