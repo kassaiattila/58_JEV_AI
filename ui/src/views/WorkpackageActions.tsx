@@ -13,6 +13,19 @@ import { ScopeForm, scopeEditable } from "./PackageScope";
 
 type Mode = "menu" | "rename" | "delete" | "scope";
 
+/** 285: the newest version of the package's own settings this page knows: the one it read, or the one its own last
+ *  change returned (until the reload lands), so a second change right after the first is not a conflict with itself. */
+export function useOwnSettingsVersion(view: WorkpackageView): [number | undefined, (answer: unknown) => void] {
+  const [own, setOwn] = useState<number | undefined>(undefined);
+  const read = view.workpackage.meta_revision;
+  const newest = own !== undefined && (read === undefined || own > read) ? own : read;
+  const learn = (answer: unknown) => {
+    const next = (answer as Partial<WorkpackageView> | undefined)?.workpackage?.meta_revision;
+    if (typeof next === "number") setOwn(next);
+  };
+  return [newest, learn];
+}
+
 export function WorkpackageActions({ view, onChanged }: { view: WorkpackageView; onChanged: () => void }) {
   useLocale();
   const wp = view.workpackage;
@@ -34,12 +47,12 @@ export function WorkpackageActions({ view, onChanged }: { view: WorkpackageView;
     setMode("menu");
     setError(null);
   };
-  const meta = wp.meta_revision;  // 285: the version of the package's own settings this page read
+  const [meta, learn] = useOwnSettingsVersion(view);  // 285: the version of the package's own settings
   const act = async (fn: () => Promise<unknown>, after: () => void = onChanged) => {
     setBusy(true);
     setError(null);
     try {
-      await fn();
+      learn(await fn());
       close();
       after();
     } catch (e) {

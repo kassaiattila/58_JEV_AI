@@ -65,13 +65,43 @@ describe("a batch's own settings", () => {
     expect(changed).not.toHaveBeenCalled();
   });
 
-  it("are hidden and given a scope against the version read", async () => {
+  it("are hidden and shown again against the version read", async () => {
     const hidden = vi.spyOn(api, "archiveWorkpackage").mockResolvedValue(view());
-    render(<WorkpackageActions view={view()} onChanged={vi.fn()} />);
+    const shown = vi.spyOn(api, "restoreWorkpackage").mockResolvedValue(view());
     const user = userEvent.setup();
+    const first = render(<WorkpackageActions view={view()} onChanged={vi.fn()} />);
     await user.click(screen.getByRole("button", { name: hu["Manage batch"] }));
     await user.click(screen.getByRole("button", { name: hu["Hide from the list"] }));
     expect(hidden).toHaveBeenCalledWith("wp-1", 4);
+    first.unmount();
+    const archived = view();
+    archived.workpackage = { ...archived.workpackage, status: "archived", meta_revision: 5 };
+    render(<WorkpackageActions view={archived} onChanged={vi.fn()} />);
+    await user.click(screen.getByRole("button", { name: hu["Manage batch"] }));
+    await user.click(screen.getByRole("button", { name: hu["Show in the list again"] }));
+    expect(shown).toHaveBeenCalledWith("wp-1", 5);
+  });
+
+  it("are given a scope and have it taken away against the version read", async () => {
+    vi.spyOn(api, "ownParties").mockResolvedValue({ parties: [] });
+    vi.spyOn(api, "packageRoles").mockResolvedValue({ roles: [] });
+    const given = vi.spyOn(api, "setPackageScope").mockResolvedValue(view());
+    const cleared = vi.spyOn(api, "clearPackageScope").mockResolvedValue(view());
+    const scoped = view();
+    scoped.scope = { party_id: null, party: null, period_start: "2026-01-01", period_end: "2026-01-31", role: null, role_title: null,
+      from: "own" };
+    const user = userEvent.setup();
+    render(<WorkpackageActions view={scoped} onChanged={vi.fn()} />);
+    const open = async () => {
+      await user.click(screen.getByRole("button", { name: hu["Manage batch"] }));
+      await user.click(screen.getByRole("button", { name: hu["Party, period and role\u2026"] }));
+    };
+    await open();
+    await user.click(screen.getByRole("button", { name: hu["Save"] }));
+    expect(given).toHaveBeenCalledWith("wp-1", { party_id: null, period_start: "2026-01-01", period_end: "2026-01-31", role: null }, 4);
+    await open();
+    await user.click(screen.getByRole("button", { name: hu["Remove the package's own scope"] }));
+    expect(cleared).toHaveBeenCalledWith("wp-1", 4);
   });
 
   it("get an owner against the version read; a change made meanwhile reloads the page", async () => {
@@ -116,5 +146,95 @@ describe("the settings lists", () => {
     expect((await within(sheet).findByRole("alert")).textContent).toBe(SETTINGS_CHANGED);
     await waitFor(() => expect(folders).toHaveBeenCalledTimes(2));  // reloaded
     expect((within(sheet).getByRole("checkbox", { name: hu["Include subfolders"] }) as HTMLInputElement).checked).toBe(true);
+  });
+});
+
+const FOLDER: WatchedFolder = { id: "wf-0000000001", name: "Incoming", path: "D:/Synthetic/in", enabled: true, recursive: false,
+  batch_mode: "folder", recipe_id: null, params: {}, interval_min: 15 };
+
+describe("saving again after a conflict, and right after an own save", () => {
+  it("a work folder saved again keeps what someone else changed on it meanwhile, with the person's own change", async () => {
+    const theirs = { ...FOLDER, interval_min: 60 };
+    const folders = vi.spyOn(api, "folders").mockResolvedValueOnce({ folders: [FOLDER], roots: [], version: VERSION })
+      .mockResolvedValue({ folders: [theirs], roots: [], version: "fedcba9876543210" });
+    const save = vi.spyOn(api, "saveFolders").mockRejectedValueOnce(conflict())
+      .mockResolvedValue({ folders: [{ ...theirs, recursive: true }], roots: [], version: "1111111111111111" });
+    render(<FoldersPanel item="wf-0000000001" />);
+    const sheet = await screen.findByRole("region", { name: "Incoming" });
+    fireEvent.click(within(sheet).getByRole("checkbox", { name: hu["Include subfolders"] }));
+    fireEvent.click(within(sheet).getByRole("button", { name: hu["Save"] }));
+    await within(sheet).findByRole("alert");
+    await waitFor(() => expect(folders).toHaveBeenCalledTimes(2));
+    fireEvent.click(within(sheet).getByRole("button", { name: hu["Save"] }));
+    await waitFor(() => expect(save).toHaveBeenLastCalledWith([{ ...theirs, recursive: true }], "fedcba9876543210"));
+  });
+
+  it("a work folder saved right after an own save is sent with the version that save returned", async () => {
+    vi.spyOn(api, "folders").mockResolvedValue({ folders: [FOLDER], roots: [], version: VERSION });
+    const save = vi.spyOn(api, "saveFolders").mockResolvedValue({ folders: [{ ...FOLDER, recursive: true }], roots: [],
+      version: "2222222222222222" });
+    render(<FoldersPanel item="wf-0000000001" />);
+    const sheet = await screen.findByRole("region", { name: "Incoming" });
+    const box = () => within(sheet).getByRole("checkbox", { name: hu["Include subfolders"] }) as HTMLInputElement;
+    fireEvent.click(box());
+    fireEvent.click(within(sheet).getByRole("button", { name: hu["Save"] }));
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(box().checked).toBe(true));  // the saved folder, not the stale one read first
+    fireEvent.click(box());
+    fireEvent.click(within(sheet).getByRole("button", { name: hu["Save"] }));
+    await waitFor(() => expect(save).toHaveBeenLastCalledWith([FOLDER], "2222222222222222"));
+  });
+
+  it("the scope form after a conflict follows what someone else changed and keeps what the person changed", async () => {
+    vi.spyOn(api, "ownParties").mockResolvedValue({ parties: [{ id: "pa-1", name: "Synthetic Ltd" }] });
+    vi.spyOn(api, "packageRoles").mockResolvedValue({ roles: [] });
+    const given = vi.spyOn(api, "setPackageScope").mockRejectedValueOnce(conflict()).mockResolvedValue(view());
+    const own = { party_id: null, party: null, period_start: "2026-01-01", period_end: "2026-01-31", role: null, role_title: null,
+      from: "own" };
+    const mine = view();
+    mine.scope = own;
+    const user = userEvent.setup();
+    const shown = render(<WorkpackageActions view={mine} onChanged={vi.fn()} />);
+    await user.click(screen.getByRole("button", { name: hu["Manage batch"] }));
+    await user.click(screen.getByRole("button", { name: hu["Party, period and role\u2026"] }));
+    fireEvent.change(screen.getByLabelText(hu["to"]), { target: { value: "2026-02-28" } });
+    await user.click(screen.getByRole("button", { name: hu["Save"] }));
+    expect((await screen.findByRole("alert")).textContent).toBe(PACKAGE_CHANGED);
+    const theirs = view();
+    theirs.workpackage = { ...theirs.workpackage, meta_revision: 6 };
+    theirs.scope = { ...own, party_id: "pa-1", party: "Synthetic Ltd" };
+    shown.rerender(<WorkpackageActions view={theirs} onChanged={vi.fn()} />);  // the page reloaded
+    await user.click(screen.getByRole("button", { name: hu["Save"] }));
+    expect(given).toHaveBeenLastCalledWith("wp-1", { party_id: "pa-1", period_start: "2026-01-01", period_end: "2026-02-28", role: null }, 6);
+  });
+
+  it("a batch hidden right after a rename is sent with the version the rename returned", async () => {
+    const answered = view();
+    answered.workpackage = { ...answered.workpackage, meta_revision: 5 };
+    vi.spyOn(api, "renameWorkpackage").mockResolvedValue(answered);
+    const hidden = vi.spyOn(api, "archiveWorkpackage").mockResolvedValue(answered);
+    render(<WorkpackageActions view={view()} onChanged={vi.fn()} />);  // the page has not reloaded yet
+    await rename("Renamed");
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: hu["Manage batch"] }));
+    await user.click(screen.getByRole("button", { name: hu["Hide from the list"] }));
+    expect(hidden).toHaveBeenCalledWith("wp-1", 5);
+  });
+
+  it("an owner picked right after another is sent with the version the first change returned", async () => {
+    vi.spyOn(api, "users").mockResolvedValue({ users: ["Minta Anna", "Teszt Elek"], version: VERSION });
+    const answered = view();
+    answered.workpackage = { ...answered.workpackage, meta_revision: 5 };
+    const owner = vi.spyOn(api, "setOwner").mockResolvedValue(answered);
+    render(<OwnerPicker view={view()} onChanged={vi.fn()} />);
+    const user = userEvent.setup();
+    const pick = async (name: string) => {
+      await user.click(await screen.findByRole("button", { name: new RegExp(hu["Assignee"]) }));
+      await user.click(await screen.findByRole("option", { name }));
+    };
+    await pick("Minta Anna");
+    await pick("Teszt Elek");
+    expect(owner).toHaveBeenNthCalledWith(1, "wp-1", "Minta Anna", 4);
+    expect(owner).toHaveBeenNthCalledWith(2, "wp-1", "Teszt Elek", 5);
   });
 });

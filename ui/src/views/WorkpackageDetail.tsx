@@ -22,7 +22,7 @@ import { scopeText } from "./PackageScope";
 import { ResultStage } from "./ResultStage";
 import { ReviewWorkspace } from "./ReviewWorkspace";
 import { StartConfirm } from "./StartConfirm";
-import { WorkpackageActions } from "./WorkpackageActions";
+import { useOwnSettingsVersion, WorkpackageActions } from "./WorkpackageActions";
 
 // 231 (C1c): the processes whose case may read this package (until then the email routing's own offer)
 const PackageIntake = lazyPage(() => import("../elements/ProcessStart").then((m) => m.PackageIntake));
@@ -64,6 +64,7 @@ export function OwnerPicker({ view, onChanged }: { view: WorkpackageView; onChan
   const users = useLoad("users", api.users);
   useEvent(USERS_EVENT, users.reload);
   const [error, setError] = useState<string | null>(null);
+  const [meta, learn] = useOwnSettingsVersion(view);  // 285
   const owner = view.workpackage.owner ?? "";
   const list = users.data?.users ?? [];
   const options = [{ value: "", label: t("no owner") }, ...list.map((u) => ({ value: u, label: u }))];
@@ -71,7 +72,7 @@ export function OwnerPicker({ view, onChanged }: { view: WorkpackageView; onChan
   async function change(v: string) {
     setError(null);
     try {
-      await api.setOwner(view.workpackage.id, v || null, view.workpackage.meta_revision);
+      learn(await api.setOwner(view.workpackage.id, v || null, meta));
       onChanged();
     } catch (e) {
       // 285: someone changed the package meanwhile: nothing was written; the page reloads and says so

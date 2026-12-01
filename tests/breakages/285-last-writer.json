@@ -8,7 +8,7 @@
   {
    "id": "meta-checked",
    "file": "jav/app/work.py",
-   "old": "    if expected_meta_revision is not None and row[\"meta_revision\"] != expected_meta_revision:\n",
+   "old": "    if expected is not None and row[column] != expected:\n",
    "new": "    if False:\n",
    "tests": [
     "tests/test_last_writer_285.py"
@@ -18,8 +18,8 @@
   {
    "id": "meta-stepped",
    "file": "jav/app/work.py",
-   "old": "    c.execute(\"UPDATE workpackages SET meta_revision=meta_revision+1 WHERE id=?\", (wp_id,))\n",
-   "new": "    pass\n",
+   "old": "    return _versioned(c, wp_id, \"meta_revision\", expected_meta_revision, step=True)\n",
+   "new": "    return _versioned(c, wp_id, \"meta_revision\", expected_meta_revision, step=False)\n",
    "tests": [
     "tests/test_last_writer_285.py"
    ],
@@ -28,8 +28,8 @@
   {
    "id": "meta-apart-from-revision",
    "file": "jav/app/work.py",
-   "old": "    c.execute(\"UPDATE workpackages SET meta_revision=meta_revision+1 WHERE id=?\", (wp_id,))\n",
-   "new": "    c.execute(\"UPDATE workpackages SET meta_revision=meta_revision+1, revision=revision+1 WHERE id=?\", (wp_id,))\n",
+   "old": "\"meta_revision\": \"meta_revision=meta_revision+1\"}",
+   "new": "\"meta_revision\": \"meta_revision=meta_revision+1, revision=revision+1\"}",
    "tests": [
     "tests/test_last_writer_285.py"
    ],
@@ -88,8 +88,8 @@
   {
    "id": "delete-items-checked",
    "file": "jav/app/work.py",
-   "old": "        if expected_revision is not None and row[\"revision\"] != expected_revision:\n",
-   "new": "        if False:\n",
+   "old": "        _versioned(c, wp_id, \"revision\", expected_revision, step=False)\n",
+   "new": "",
    "tests": [
     "tests/test_last_writer_285.py"
    ],
@@ -98,8 +98,8 @@
   {
    "id": "delete-settings-checked",
    "file": "jav/app/work.py",
-   "old": "        bump_meta(c, wp_id, expected_meta_revision)\n        row = {k: row[k]",
-   "new": "        row = {k: row[k]",
+   "old": "        bump_meta(c, wp_id, expected_meta_revision)\n        if c.execute(\"SELECT 1 FROM runs",
+   "new": "        if c.execute(\"SELECT 1 FROM runs",
    "tests": [
     "tests/test_last_writer_285.py"
    ],
@@ -108,7 +108,7 @@
   {
    "id": "scope-set-checked",
    "file": "jav/app/package_scope.py",
-   "old": "        store.begin_immediate(c)\n        work.bump_meta(c, wp_id, expected_meta_revision)\n",
+   "old": "        store.begin_immediate(c)\n        work.check_meta(c, wp_id, expected_meta_revision)  # `save` steps it\n",
    "new": "        store.begin_immediate(c)\n",
    "tests": [
     "tests/test_last_writer_285.py"
@@ -118,7 +118,7 @@
   {
    "id": "scope-clear-checked",
    "file": "jav/app/package_scope.py",
-   "old": "            work.bump_meta(c, wp_id, expected_meta_revision)\n",
+   "old": "            work.check_meta(c, wp_id, expected_meta_revision)  # `save` or `remove` steps it\n",
    "new": "",
    "tests": [
     "tests/test_last_writer_285.py"
@@ -228,7 +228,7 @@
   {
    "id": "folders-checked",
    "file": "jav/app/app_settings.py",
-   "old": "        if expected_version is not None and folders_version(folders(c)) != expected_version:\n",
+   "old": "        if expected_version is not None and folders_version(list(now.values())) != expected_version:\n",
    "new": "        if False:\n",
    "tests": [
     "tests/test_last_writer_285.py"
@@ -284,6 +284,46 @@
     "tests/test_last_writer_285.py"
    ],
    "why": "a list version must look like one"
+  },
+  {
+   "id": "delete-version-is-a-count",
+   "file": "jav/service/api_workpackages.py",
+   "old": "    expected_revision: Annotated[int, Field(ge=0)] | None = None\n",
+   "new": "    expected_revision: int | None = None\n",
+   "tests": [
+    "tests/test_last_writer_285.py"
+   ],
+   "why": "a deletion's items version that is not a count is refused"
+  },
+  {
+   "id": "scope-save-steps",
+   "file": "jav/app/package_scope.py",
+   "old": "    work.step_meta(c, wp_id)  # 285: the scope is one of the package's own settings, whoever writes it\n",
+   "new": "",
+   "tests": [
+    "tests/test_last_writer_285.py"
+   ],
+   "why": "a scope written by the system steps the version of the package's own settings"
+  },
+  {
+   "id": "scope-remove-steps",
+   "file": "jav/app/package_scope.py",
+   "old": "    if removed:\n        work.step_meta(c, wp_id)\n",
+   "new": "",
+   "tests": [
+    "tests/test_last_writer_285.py"
+   ],
+   "why": "a scope taken away steps the version"
+  },
+  {
+   "id": "folders-worker-result-under-lock",
+   "file": "jav/app/app_settings.py",
+   "old": "(prev := now.get(s[0]) or {}).get(\"next_at\")",
+   "new": "(prev := {}).get(\"next_at\")",
+   "tests": [
+    "tests/test_last_writer_285.py"
+   ],
+   "why": "a staying folder keeps the worker's check result as it is under the write lock"
   }
  ]
 }

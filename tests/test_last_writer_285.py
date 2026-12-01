@@ -5,6 +5,8 @@ is not checked. Renaming a package never steps the version of a run's input. Syn
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from jav.app import app_settings, package_scope, work
@@ -99,6 +101,23 @@ def test_a_change_the_system_makes_puts_a_persons_older_page_out_of_date(env):
     assert work.get(wp["id"])["name"] == wp["name"]
 
 
+def test_a_scope_the_system_writes_or_takes_away_puts_a_persons_older_page_out_of_date(env):
+    """Every writer of the scope steps the version (a case step binding its package, a process adopting one)."""
+    c = env["client"]
+    wp = _wp(c, env["folder"])
+    with store.connect() as conn:
+        store.begin_immediate(conn)
+        package_scope.save(conn, wp["id"], parts={"owner": "case:synthetic"}, actor="machine")
+    assert work.get(wp["id"])["meta_revision"] == 1
+    _conflict(c.post(f"/api/workpackages/{wp['id']}/rename", headers=HUMAN, json={"name": "Late", "expected_meta_revision": 0}))
+    with store.connect() as conn:
+        store.begin_immediate(conn)
+        assert package_scope.remove(conn, wp["id"])
+        assert not package_scope.remove(conn, wp["id"])  # nothing left to take away: no step
+    assert work.get(wp["id"])["meta_revision"] == 2
+    _conflict(c.post(f"/api/workpackages/{wp['id']}/rename", headers=HUMAN, json={"name": "Late", "expected_meta_revision": 1}))
+
+
 def _bare_wp(c, folder) -> dict:
     """A package without runs (it can be deleted), with its items."""
     r = c.post("/api/workpackages", headers=HUMAN, json={"folder": str(folder), "name": "To delete"})
@@ -122,11 +141,16 @@ def test_deletion_against_older_items_or_settings_is_refused_and_keeps_the_packa
         work.get(wp["id"])
 
 
-def test_a_version_that_is_not_a_count_is_refused(env):
+@pytest.mark.parametrize("path, body", [
+    ("rename", {"name": "x", "expected_meta_revision": -1}),
+    ("delete", {"expected_revision": -1}),
+])
+def test_a_version_that_is_not_a_count_is_refused(env, path, body):
     c = env["client"]
-    wp = _wp(c, env["folder"])
-    r = c.post(f"/api/workpackages/{wp['id']}/rename", headers=HUMAN, json={"name": "x", "expected_meta_revision": -1})
-    assert r.status_code == 422
+    wp = _bare_wp(c, env["folder"])
+    r = c.post(f"/api/workpackages/{wp['id']}/{path}", headers=HUMAN, json=body)
+    assert r.status_code == 422, r.text
+    assert work.get(wp["id"])["name"] == "To delete"
 
 
 # --- the lists -----------------------------------------------------------------------------------------------
@@ -189,6 +213,22 @@ def test_the_worker_checking_a_folder_does_not_put_the_page_out_of_date(env):
               json={"folders": [{"id": made["id"], "path": str(env["folder"]), "enabled": False}],
                     "expected_version": saved["version"]})
     assert r.status_code == 200, r.text
+
+
+def test_a_worker_check_finished_while_the_list_is_saved_is_kept(env):
+    """The worker's check time and result are taken as they are under the save's write lock, not as first read."""
+    first = app_settings.save_folders([app_settings.WatchedFolder(path=str(env["folder"]))], check_dir=lambda raw: Path(raw))
+    [made] = first
+
+    def checked_meanwhile(raw: str) -> Path:  # the worker's check lands after the list was read, before the lock
+        with store.connect() as conn:
+            conn.execute("UPDATE watched_folders SET last_at=?, last_status='ok', last_result=?",
+                         ("2026-12-01T10:00:00Z", '{"new": 3}'))
+        return Path(raw)
+
+    [kept] = app_settings.save_folders([app_settings.WatchedFolder(id=made["id"], path=str(env["folder"]), name="Renamed")],
+                                       check_dir=checked_meanwhile, expected_version=app_settings.folders_version(first))
+    assert (kept["name"], kept["last_at"], kept["last_result"]) == ("Renamed", "2026-12-01T10:00:00Z", {"new": 3})
 
 
 def test_a_list_version_must_look_like_one(env):

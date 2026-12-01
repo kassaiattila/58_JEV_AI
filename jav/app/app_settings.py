@@ -235,7 +235,7 @@ def save_folders(items: list[WatchedFolder], *, check_dir: Callable[[str], Path]
         raise explained(ValueError, "at most 50 watched folders")
     known = {f["id"]: f for f in folders()}
     out = output_folder()
-    rows = []
+    settings = []
     seen: list[tuple[Path, WatchedFolder]] = []
     for f in items:
         p = check_dir(f.path)
@@ -253,16 +253,18 @@ def save_folders(items: list[WatchedFolder], *, check_dir: Callable[[str], Path]
             # (keeping its settings) instead of making the whole list unsavable
             recipe_id, params = work_recipes.default_recipe()["id"], work_recipes.carried_params(work_recipes.default_recipe(), params)
         fid = f.id if f.id in known else f"wf-{uuid.uuid4().hex[:10]}"
-        prev = known.get(fid)
         name = " ".join(f.name.split()) or p.name
-        rows.append((fid, name, str(p), int(f.enabled), int(f.recursive), f.batch_mode, recipe_id, json.dumps(params, ensure_ascii=False),
-                     f.interval_min, (prev or {}).get("next_at") or _iso(_now()), (prev or {}).get("last_at"),
-                     (prev or {}).get("last_status"), json.dumps((prev or {}).get("last_result")) if prev and prev.get("last_result") else None,
-                     _iso(_now())))
+        settings.append((fid, name, str(p), int(f.enabled), int(f.recursive), f.batch_mode, recipe_id,
+                         json.dumps(params, ensure_ascii=False), f.interval_min))
     with store.connect() as c:
         store.begin_immediate(c)
-        if expected_version is not None and folders_version(folders(c)) != expected_version:
+        now = {f["id"]: f for f in folders(c)}
+        if expected_version is not None and folders_version(list(now.values())) != expected_version:
             raise explained(RevisionConflict, "the watched folders changed meanwhile; reload them")
+        # 285: a staying folder keeps the worker's check time and result as they are now, read under the write lock (a
+        # check finished since the list was first read is not reverted)
+        rows = [(*s, (prev := now.get(s[0]) or {}).get("next_at") or _iso(_now()), prev.get("last_at"), prev.get("last_status"),
+                 json.dumps(prev["last_result"]) if prev.get("last_result") else None, _iso(_now())) for s in settings]
         c.execute("DELETE FROM watched_folders")
         c.executemany("INSERT INTO watched_folders(id, name, path, enabled, recursive, batch_mode, recipe_id, params, interval_min,"
                       " next_at, last_at, last_status, last_result, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)

@@ -31,7 +31,7 @@ describe("Settings › Work folders", () => {
 
   it("saves a folder with the rest of the list as it was read, and removes it on its page", async () => {
     vi.spyOn(api, "folders").mockResolvedValue({ folders: [A, B], roots: [], version: "0123456789abcdef" });
-    const save = vi.spyOn(api, "saveFolders").mockImplementation(async (folders) => ({ folders, roots: [] }));
+    const save = vi.spyOn(api, "saveFolders").mockImplementation(async (folders) => ({ folders, roots: [], version: "aaaaaaaaaaaaaaaa" }));
     render(<FoldersPanel item="wf-0000000001" />);
     const sheet = await screen.findByRole("region", { name: "Incoming" });
     fireEvent.click(within(sheet).getByRole("checkbox", { name: "Include subfolders" }));
@@ -39,7 +39,7 @@ describe("Settings › Work folders", () => {
     await waitFor(() => expect(save).toHaveBeenLastCalledWith([{ ...A, recursive: true }, B], "0123456789abcdef"));
     fireEvent.click(within(sheet).getByRole("button", { name: "Remove" }));
     fireEvent.click(await findConfirmAction());
-    await waitFor(() => expect(save).toHaveBeenLastCalledWith([B], "0123456789abcdef"));
+    await waitFor(() => expect(save).toHaveBeenLastCalledWith([B], "aaaaaaaaaaaaaaaa"));
     await waitFor(() => expect(window.location.hash).toBe("#/settings/folders"));
   });
 

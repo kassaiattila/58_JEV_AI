@@ -48,12 +48,14 @@ function FolderPage({ id }: { id: string }) {
   useLocale();
   const data = useLoad("folders", api.folders);
   const saved = id === NEW ? null : data.data?.folders.find((f) => f.id === id) ?? null;
-  const [draft, setDraft] = useState<WatchedFolder | null>(null);
+  // 285: the draft holds only what the person changed, laid over the folder as (re)loaded, so after a conflict a save
+  // again keeps what someone else changed meanwhile
+  const [draft, setDraft] = useState<Partial<WatchedFolder> | null>(null);
   const [msg, setMsg] = useState<{ error: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const base = saved ?? EMPTY;
-  const f = draft ?? base;
-  const dirty = draft !== null && JSON.stringify(draft) !== JSON.stringify(base);
+  const f: WatchedFolder = { ...base, ...draft };
+  const dirty = draft !== null && JSON.stringify(f) !== JSON.stringify(base);
   useSettingsTitle(id === NEW ? t("New work folder") : saved ? saved.name : null);
 
   // unsaved changes: leaving the page or following an internal link asks for confirmation
@@ -72,7 +74,7 @@ function FolderPage({ id }: { id: string }) {
   if (data.error) return <p className="notice error" role="alert">{data.error.message}</p>;
   if (!data.data) return <p className="muted">{t("Loading…")}</p>;
   if (id !== NEW && !saved) return <p className="notice warn">{t("It is not among the work folders (any more).")}</p>;
-  const set = (patch: Partial<WatchedFolder>) => setDraft({ ...f, ...patch });
+  const set = (patch: Partial<WatchedFolder>) => setDraft({ ...draft, ...patch });
 
   async function write(next: WatchedFolder[], then: (folders: WatchedFolder[]) => void, done?: string) {
     if (!getActor()) { setMsg({ error: true, text: t("Cannot save: {{reason}}.", { reason: t(NO_ACTOR) }) }); return; }
@@ -82,7 +84,7 @@ function FolderPage({ id }: { id: string }) {
       const res = await api.saveFolders(next, data.data?.version);  // 285: against the list the page read
       setDraft(null);
       if (done) setMsg({ error: false, text: done });
-      data.reload();
+      data.replace(res);  // 285: the saved list and its version at once, so a save right after is not a conflict
       settingsChanged();
       then(res.folders);
     } catch (e) {

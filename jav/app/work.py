@@ -297,15 +297,30 @@ def create_workpackage_in(c: Any, *, name: str, source_kind: str, source_ref: st
     return wp_id
 
 
-def _bump(c, wp_id: str, expected_revision: int) -> int:
-    row = c.execute("SELECT revision FROM workpackages WHERE id=?", (wp_id,)).fetchone()
+# 285: a package's two versions and how each steps: `revision` (a run's input) and `meta_revision` (its own settings)
+_VERSION_STEP = {"revision": "revision=revision+1, updated_at=?", "meta_revision": "meta_revision=meta_revision+1"}
+
+
+def _versioned(c, wp_id: str, column: str, expected: int | None, *, step: bool) -> int:
+    """One of the package's versions (`_VERSION_STEP`) inside the caller's transaction: with `expected` (the version the
+    caller read), another one is refused (`RevisionConflict`); with `step`, it steps one. Returns the version after."""
+    if column not in _VERSION_STEP:
+        raise ValueError(f"not a version of a work package: {column!r}")
+    row = c.execute(f"SELECT {column} FROM workpackages WHERE id=?", (wp_id,)).fetchone()
     if row is None:
         raise KeyError(wp_id)
-    if row["revision"] != expected_revision:
+    if expected is not None and row[column] != expected:
         raise explained(RevisionConflict, "workpackage {{wp_id}} is at revision {{revision}}, not {{expected_revision}}",
-                        wp_id=wp_id, revision=row["revision"], expected_revision=expected_revision)
-    c.execute("UPDATE workpackages SET revision=revision+1, updated_at=? WHERE id=?", (_now(), wp_id))
-    return expected_revision + 1
+                        wp_id=wp_id, revision=row[column], expected_revision=expected)
+    if not step:
+        return row[column]
+    c.execute(f"UPDATE workpackages SET {_VERSION_STEP[column]} WHERE id=?",
+              (_now(), wp_id) if column == "revision" else (wp_id,))
+    return row[column] + 1
+
+
+def _bump(c, wp_id: str, expected_revision: int) -> int:
+    return _versioned(c, wp_id, "revision", expected_revision, step=True)
 
 
 def _begin(c) -> None:
@@ -903,14 +918,18 @@ def bump_meta(c: sqlite3.Connection, wp_id: str, expected_meta_revision: int | N
     `expected_meta_revision` (the version the person's page read) a change made meanwhile is refused instead of
     overwritten (`RevisionConflict`, the package's conflict message). None: a change of the system's own (a routing, a
     clean-up), never checked. Returns the new version."""
-    row = c.execute("SELECT meta_revision FROM workpackages WHERE id=?", (wp_id,)).fetchone()
-    if row is None:
-        raise KeyError(wp_id)
-    if expected_meta_revision is not None and row["meta_revision"] != expected_meta_revision:
-        raise explained(RevisionConflict, "workpackage {{wp_id}} is at revision {{revision}}, not {{expected_revision}}",
-                        wp_id=wp_id, revision=row["meta_revision"], expected_revision=expected_meta_revision)
-    c.execute("UPDATE workpackages SET meta_revision=meta_revision+1 WHERE id=?", (wp_id,))
-    return row["meta_revision"] + 1
+    return _versioned(c, wp_id, "meta_revision", expected_meta_revision, step=True)
+
+
+def check_meta(c: sqlite3.Connection, wp_id: str, expected_meta_revision: int | None) -> int:
+    """285: `bump_meta`'s check alone, for a change whose own write steps the version (a scope, `package_scope.save`)."""
+    return _versioned(c, wp_id, "meta_revision", expected_meta_revision, step=False)
+
+
+def step_meta(c: sqlite3.Connection, wp_id: str) -> None:
+    """285: a write of the package's own settings steps their version, never checked (`package_scope.save` and
+    `remove`, whoever calls them: a person, a routing, a process), so a person's page read before it is refused."""
+    c.execute(f"UPDATE workpackages SET {_VERSION_STEP['meta_revision']} WHERE id=?", (wp_id,))
 
 
 def _set_wp(wp_id: str, action: str, actor: identity.Who, *, ids: dict[str, str | None] | None = None,
@@ -972,14 +991,11 @@ def delete_workpackage(wp_id: str, *, actor: identity.Who, expected_revision: in
     settings'), a package changed meanwhile is not deleted (`RevisionConflict`)."""
     with store.connect() as c:
         _begin(c)
-        row = c.execute("SELECT name, source_kind, source_ref, revision FROM workpackages WHERE id=?", (wp_id,)).fetchone()
+        row = c.execute("SELECT name, source_kind, source_ref FROM workpackages WHERE id=?", (wp_id,)).fetchone()
         if row is None:
             raise KeyError(wp_id)
-        if expected_revision is not None and row["revision"] != expected_revision:
-            raise explained(RevisionConflict, "workpackage {{wp_id}} is at revision {{revision}}, not {{expected_revision}}",
-                            wp_id=wp_id, revision=row["revision"], expected_revision=expected_revision)
+        _versioned(c, wp_id, "revision", expected_revision, step=False)
         bump_meta(c, wp_id, expected_meta_revision)
-        row = {k: row[k] for k in ("name", "source_kind", "source_ref")}
         if c.execute("SELECT 1 FROM runs WHERE workpackage_id=? LIMIT 1", (wp_id,)).fetchone() is not None:
             raise explained(NotReady, "a work package with runs can only be archived",
                             [{"code": "has_runs", "message": display.text("The batch has runs: it can only be hidden.")}])
@@ -992,6 +1008,6 @@ def delete_workpackage(wp_id: str, *, actor: identity.Who, expected_revision: in
         for table in ("workpackage_items", "recipe_assignments"):
             c.execute(f"DELETE FROM {table} WHERE workpackage_id=?", (wp_id,))
         c.execute("DELETE FROM workpackages WHERE id=?", (wp_id,))
-        _event(c, wp_id, "delete", actor, {**row, "items": len(rows)})
+        _event(c, wp_id, "delete", actor, {**dict(row), "items": len(rows)})
         human_tasks.package_deleted(c, wp_id, actor)  # 215
     source_instances.release(r["instance"] for r in rows if r["instance"])
