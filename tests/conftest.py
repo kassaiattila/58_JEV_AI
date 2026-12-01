@@ -226,6 +226,15 @@ def _no_provider_keys(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_further_backup_folders(monkeypatch):
+    """285: the machine's further document folders (`JAV_BACKUP_EXTRA_DOCS`, loaded from its local settings) never
+    reach a test's backup: the tests name their own folders."""
+    from jav.runtime.backup import EXTRA_DOCS_ENV
+
+    monkeypatch.delenv(EXTRA_DOCS_ENV, raising=False)
+
+
+@pytest.fixture(autouse=True)
 def _registered_todo_kinds(monkeypatch):
     """177 (plan 170 E6; the owner's decision of 2026-10-19: the tests watch it, the store does not): every to-do a
     processing step raises in a test is of a kind registered in `configs/todo_kinds.json`, so that the interface's

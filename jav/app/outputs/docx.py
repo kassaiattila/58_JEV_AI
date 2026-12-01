@@ -47,7 +47,7 @@ from typing import Any
 from jav.app.outputs import contract, markers
 from jav.app.outputs.fill import ISO_DATE, Lookup, TemplateCheck, TemplateError
 from jav.core.values import stored_decimal
-from jav.documents.readers.limits import WORD_STORIES
+from jav.documents.readers.limits import WORD_SETTINGS_RELS, WORD_STORIES
 
 MEDIA = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
@@ -55,12 +55,12 @@ R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 XML_SPACE = "{http://www.w3.org/XML/1998/namespace}space"
 DOCUMENT = "word/document.xml"
 SETTINGS = "word/settings.xml"
-SETTINGS_RELS = "word/_rels/settings.xml.rels"
+SETTINGS_RELS = WORD_SETTINGS_RELS  # one spelling, the readers'
 # the parts that hold a document's text, as the readers name them (a template's comments are no story to fill)
 STORY = re.compile(rf"^word/({WORD_STORIES})\.xml$")
 # jav/documents/readers/limits.py raises this after every member of the package passed its checks: a story's or a
-# comment's web link it lets through (284); a template's attached template and any other external relationship are
-# then judged here
+# comment's web link (284) and the attached template in the settings' relationships (285) it lets through; every
+# external relationship is judged here again either way (the attached template is a warning, removed when filled)
 EXTERNAL_REFUSAL = "External Office relationship is not followed"
 INERT = ("hyperlink",)  # an external relationship that stays: a web link a person may click
 DROPPED = ("attachedTemplate",)  # an external relationship removed when the template is filled

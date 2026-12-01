@@ -38,6 +38,12 @@ value. Its check counts like the internal documents' check, and the hash check o
 Restore (manual, after stopping the service and the worker): copy the saved `jav.sqlite` back under `store/`, the
 `sources/` folder back to `store/sources/`, and unpack `native-artifacts.zip` into `store/`, `internal-docs.zip` and
 `local-env.zip` into the project root; details: `docs/guides/SETUP.md`, "Backup, restore and logs".
+285 (the owner's decision of 2026-12-01): with `with_docs`, further internal document folders kept outside this
+project (a development method plugin's, say) go into the backup folder too, one archive each (`extra-docs-<n>.zip`,
+names relative to the folder; the manifest names the folder). They come from the `JAV_BACKUP_EXTRA_DOCS` environment
+variable, so a machine-specific path stays out of the tracked config. A named folder that is missing fails that part
+of the backup visibly (no pruning), and so does one that holds the backups or cannot be read whole, but the store's
+copy still goes to the second location.
 """
 
 from __future__ import annotations
@@ -51,6 +57,7 @@ import shutil
 import time
 import sqlite3
 import zipfile
+from collections.abc import Sequence
 from contextlib import closing
 from datetime import datetime
 from pathlib import Path
@@ -66,6 +73,8 @@ STATUS_FILE = "backup-status.json"
 DOCS_ARCHIVE = "internal-docs.zip"
 ENV_ARCHIVE = "local-env.zip"
 ENV_TEMPLATE = ".env.example"  # tracked, holds no value: not part of the local settings
+EXTRA_DOCS_ENV = "JAV_BACKUP_EXTRA_DOCS"
+EXTRA_DOCS_ARCHIVE = "extra-docs-{n}.zip"
 SOURCES_DIR = "sources"
 NATIVE_ARCHIVE = "native-artifacts.zip"
 _STAMP = re.compile(r"^\d{8}-\d{6}(-\d+)?$")
@@ -80,7 +89,8 @@ def default_root() -> Path:
 
 def backup(*, out_root: Path | None = None, with_burr: bool = False, keep: int | None = None,
            copy_to: Path | None = None, with_docs: bool = False, docs_root: Path | None = None,
-           with_env: bool = False, env_root: Path | None = None, kind: str = "manual") -> dict[str, Any]:
+           with_env: bool = False, env_root: Path | None = None, kind: str = "manual",
+           extra_docs: Sequence[Path] | None = None) -> dict[str, Any]:
     """Back up the store (and, on request, the flow-state store and the internal working documents), with an optional
     copy to a second location. The manifest is kept both in the backup folder and in the status file; on failure the
     status file records the error.
@@ -91,14 +101,18 @@ def backup(*, out_root: Path | None = None, with_burr: bool = False, keep: int |
     070: `with_docs` also backs up the internal documents from under `docs_root` (the project root by default).
     160 (review R-6): `kind` (`manual`, or `scheduled` for the daily one) goes into the manifest, and `keep` counts only
     the backups of the same kind, so manual backups never push out the daily ones (`_prune`).
-    231: `with_env` also backs up the local settings files from `env_root` (the project root by default)."""
+    231: `with_env` also backs up the local settings files from `env_root` (the project root by default).
+    285: with `with_docs`, the further document folders `extra_docs` too (`configured_extra_docs` by default)."""
     if kind not in KINDS:
         raise ValueError(f"unknown backup kind: {kind}")
     root = Path(out_root) if out_root else default_root()
     keep = keep if keep is not None else configured_keep()
     try:
+        extra = (configured_extra_docs() if extra_docs is None else list(extra_docs)) if with_docs else []
+        held = [root, *([Path(copy_to)] if copy_to else [])]  # 285: a further folder must not hold these
         manifest = _local(root, with_burr=with_burr, keep=keep, docs_root=(docs_root or PROJECT_ROOT) if with_docs else None,
-                          env_root=(env_root or PROJECT_ROOT) if with_env else None, kind=kind)
+                          env_root=(env_root or PROJECT_ROOT) if with_env else None, kind=kind, extra_docs=extra,
+                          held=held)
     except Exception as exc:
         _write_status(root, {"created_at": _now(), "ok": False, "error": f"{type(exc).__name__}: {exc}"})
         log.exception("backup failed")
@@ -129,14 +143,22 @@ def configured_copy_to() -> str | None:
     return cfg.load("service").get("backup", {}).get("copy_to") or os.environ.get(COPY_TO_ENV) or None
 
 
+def configured_extra_docs() -> list[Path]:
+    """285: further internal document folders to back up with the internal documents, from the `JAV_BACKUP_EXTRA_DOCS`
+    environment variable (`.env`; folders separated by the system's path separator, `;` on Windows)."""
+    return [Path(part.strip()) for part in os.environ.get(EXTRA_DOCS_ENV, "").split(os.pathsep) if part.strip()]
+
+
 def scheduled(*, config: dict[str, Any] | None = None, kind: str = "scheduled") -> dict[str, Any]:
     """The daily scheduled backup, as configured (`configs/service.json` → `backup`, the second location also from the
-    environment). An explicit `config` is used as given, without the environment. 160: `kind="manual"` makes a
-    person's "back up now" with the same settings, counted with the manual backups."""
+    environment, as are the further document folders). An explicit `config` is used as given, without the environment
+    (no second location and no further folder from it). 160: `kind="manual"` makes a person's "back up now" with the
+    same settings, counted with the manual backups."""
     c = config if config is not None else cfg.load("service").get("backup", {})
     copy_to = c.get("copy_to") if config is not None else configured_copy_to()
     return backup(keep=int(c.get("keep", KEEP)), copy_to=Path(copy_to) if copy_to else None, with_burr=bool(c.get("with_burr")),
-                  with_docs=bool(c.get("with_docs")), with_env=bool(c.get("with_env")), kind=kind)
+                  with_docs=bool(c.get("with_docs")), with_env=bool(c.get("with_env")), kind=kind,
+                  extra_docs=[] if config is not None else None)
 
 
 def status(root: Path | None = None) -> dict[str, Any] | None:
@@ -152,7 +174,7 @@ def _now() -> str:
 
 
 def _local(root: Path, *, with_burr: bool, keep: int, docs_root: Path | None = None, env_root: Path | None = None,
-           kind: str = "manual") -> dict[str, Any]:
+           kind: str = "manual", extra_docs: Sequence[Path] = (), held: Sequence[Path] = ()) -> dict[str, Any]:
     if keep < 1:
         raise ValueError("keep must be at least 1")
     src = store.current_path()
@@ -189,6 +211,8 @@ def _local(root: Path, *, with_burr: bool, keep: int, docs_root: Path | None = N
             if env:
                 files.append(env)
         store_ok = all(x["integrity"] == "ok" for x in files)
+        for n, folder in enumerate(extra_docs, 1):  # 285: after `store_ok`, so a missing folder never holds the copy
+            files.append(_archive_folder(Path(folder), dest / EXTRA_DOCS_ARCHIVE.format(n=n), held=held))
         instances = source_instances.files()
         required = _referenced_instances(dest / src.name)
         if instances or required:
@@ -232,11 +256,85 @@ def _archive_docs(docs_root: Path, target: Path) -> dict[str, Any] | None:
     if not docs:
         log.info("backup: no internal docs under %s", docs_root)
         return None
-    with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_DEFLATED) as z:
-        for p in docs:
-            z.write(p, p.relative_to(docs_root).as_posix())
-    return {"file": target.name, "source": f"{docs_root / 'docs'} (internal working documents)", "bytes": target.stat().st_size,
-            "entries": len(docs), "integrity": _zip_integrity(target)}
+    return _zip([(p, p.relative_to(docs_root).as_posix()) for p in docs], target,
+                f"{docs_root / 'docs'} (internal working documents)")
+
+
+def _zip(members: Sequence[tuple[Path, str]], target: Path, source: str) -> dict[str, Any]:
+    """The files into one compressed archive under the given names, and the archive's manifest entry (285: one writer
+    for the internal documents, the local settings and the further folders)."""
+    # a file dated from 1970 to 1980, or after 2107, is stored at the nearest date ZIP can hold, not refused; one
+    # Windows cannot even convert (before 1970) fails, as any other file that cannot be written, with its path named
+    with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_DEFLATED, strict_timestamps=False) as z:
+        for path, name in members:
+            try:
+                z.write(path, name)
+            except (OSError, ValueError) as exc:
+                named = f"{path}: {exc}"
+                try:
+                    error = type(exc)(named)
+                except TypeError:  # an error that takes other arguments (a Unicode error): its base, its name kept
+                    error = (OSError if isinstance(exc, OSError) else ValueError)(f"{type(exc).__name__}: {named}")
+                raise error from exc
+    return {"file": target.name, "source": source, "bytes": target.stat().st_size, "entries": len(members),
+            "integrity": _zip_integrity(target)}
+
+
+def _archive_folder(folder: Path, target: Path, *, held: Sequence[Path] = ()) -> dict[str, Any]:
+    """285: every file under a further document folder into one compressed archive, names relative to the folder. A
+    folder that is missing, that holds the backups (`held`: the backup root, the second location; each backup would
+    swallow the earlier ones), or that cannot be read whole is a failed part of the backup, never skipped silently
+    and never a failure of the whole backup: the store's copy still goes to the second location."""
+    failed = {"file": target.name, "source": str(folder), "bytes": 0, "entries": 0}
+    try:
+        if not folder.is_dir():
+            log.warning("backup: the further document folder %s is missing", folder)
+            return {**failed, "integrity": "the folder is missing"}
+        inside = [str(p) for p in held if _within(Path(p), folder)]
+        if inside:
+            log.warning("backup: the further document folder %s holds the backups (%s)", folder, ", ".join(inside))
+            return {**failed, "integrity": f"the folder holds the backups ({', '.join(inside)}): not archived"}
+        found = _walk(folder)
+        return _zip([(p, p.relative_to(folder).as_posix()) for p in found], target,
+                    f"{folder} (further internal documents)")
+    except (OSError, ValueError) as exc:  # an unreadable file or sub-folder, a full disk: this part fails, the backup goes on
+        log.warning("backup: the further document folder %s could not be archived: %s: %s", folder,
+                    type(exc).__name__, exc)
+        try:
+            target.unlink(missing_ok=True)
+        except OSError as cleanup:
+            log.warning("backup: the partial archive %s stays: %s", target, cleanup)
+        return {**failed, "integrity": f"{type(exc).__name__}: {exc}"}
+
+
+def _within(path: Path, folder: Path) -> bool:
+    """285: `path` is `folder` or lies under it."""
+    return path.resolve().is_relative_to(folder.resolve())
+
+
+class LinkedFolderError(OSError):
+    """285: a further folder holds a linked sub-folder (a symbolic link or a junction), which is not followed."""
+
+
+def _walk(folder: Path) -> list[Path]:
+    """285: every file under the folder; a sub-folder that cannot be listed raises (`Path.rglob` would leave its
+    files out silently), and so does a linked one (a symbolic link or a junction, which could lead anywhere, even
+    back up the tree): it is not followed, and the part says so."""
+    errors: list[OSError] = []
+    linked: list[Path] = []
+    found: list[Path] = []
+    for base, dirs, names in os.walk(folder, onerror=errors.append):
+        for name in list(dirs):
+            sub = Path(base) / name
+            if sub.is_symlink() or sub.is_junction():
+                linked.append(sub)
+                dirs.remove(name)
+        found.extend(Path(base) / name for name in names)
+    if errors:
+        raise errors[0]
+    if linked:
+        raise LinkedFolderError(f"a linked sub-folder is not followed: {', '.join(str(p) for p in sorted(linked))}")
+    return sorted(found)
 
 
 def env_files(root: Path = PROJECT_ROOT) -> list[Path]:
@@ -252,11 +350,7 @@ def _archive_env(root: Path, target: Path) -> dict[str, Any] | None:
     if not found:
         log.info("backup: no local settings file under %s", root)
         return None
-    with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_DEFLATED) as z:
-        for p in found:
-            z.write(p, p.name)
-    return {"file": target.name, "source": f"{root} (local settings: {', '.join(p.name for p in found)})",
-            "bytes": target.stat().st_size, "entries": len(found), "integrity": _zip_integrity(target)}
+    return _zip([(p, p.name) for p in found], target, f"{root} (local settings: {', '.join(p.name for p in found)})")
 
 
 def _archive_native(saved_store: Path, source_root: Path, target: Path) -> dict[str, Any] | None:

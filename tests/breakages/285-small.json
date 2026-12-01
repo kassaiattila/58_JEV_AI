@@ -1,0 +1,360 @@
+{
+ "meta": {
+  "stage": "285",
+  "branch": "small-285",
+  "note": "The deliberate breakages of plan 285's stage A (the small items), one per switch it adds."
+ },
+ "breakages": [
+  {
+   "id": "git-message-one-line",
+   "file": "jav/devtools/breakages.py",
+   "old": "    flat = \" \".join(text.split())\n",
+   "new": "    flat = text.strip()\n",
+   "tests": [
+    "tests/test_breakages_284.py"
+   ],
+   "why": "git's message is flattened to one line"
+  },
+  {
+   "id": "git-message-empty",
+   "file": "jav/devtools/breakages.py",
+   "old": "    if not flat:\n",
+   "new": "    if False:\n",
+   "tests": [
+    "tests/test_breakages_284.py"
+   ],
+   "why": "an empty message is named by git's exit code"
+  },
+  {
+   "id": "git-message-cut-marked",
+   "file": "jav/devtools/breakages.py",
+   "old": "flat[:limit] + \" [...]\"",
+   "new": "flat[:limit]",
+   "tests": [
+    "tests/test_breakages_284.py"
+   ],
+   "why": "a cut message says so"
+  },
+  {
+   "id": "git-output-utf8",
+   "file": "jav/devtools/breakages.py",
+   "old": "                                text=True, encoding=\"utf-8\", errors=\"replace\", check=False)\n    except OSError",
+   "new": "                                text=True, check=False)\n    except OSError",
+   "tests": [
+    "tests/test_breakages_284.py"
+   ],
+   "why": "git's output is read as UTF-8, whatever the code page"
+  },
+  {
+   "id": "word-template-inert",
+   "file": "jav/documents/readers/limits.py",
+   "old": "        inert = inert or (\"word/document.xml\" in parts and name == WORD_SETTINGS_RELS\n",
+   "new": "        inert = inert or (False and name == WORD_SETTINGS_RELS\n",
+   "tests": [
+    "tests/test_word_hyperlink_284.py"
+   ],
+   "why": "a Word document's attached template does not exclude it"
+  },
+  {
+   "id": "word-template-settings-only",
+   "file": "jav/documents/readers/limits.py",
+   "old": "and name == WORD_SETTINGS_RELS\n",
+   "new": "and name.startswith(\"word/_rels/\")\n",
+   "tests": [
+    "tests/test_word_hyperlink_284.py"
+   ],
+   "why": "only the settings' relationships may hold the inert template"
+  },
+  {
+   "id": "word-template-kind-only",
+   "file": "jav/documents/readers/limits.py",
+   "old": "                          and kind == relationship + \"attachedTemplate\")",
+   "new": "                          and kind != \"\")",
+   "tests": [
+    "tests/test_word_hyperlink_284.py"
+   ],
+   "why": "only the attached template is inert in the settings' relationships"
+  },
+  {
+   "id": "word-template-gap-named",
+   "file": "jav/documents/readers/native.py",
+   "old": "            if \"attachedTemplate\" in kinds:",
+   "new": "            if False:",
+   "tests": [
+    "tests/test_word_hyperlink_284.py"
+   ],
+   "why": "the template is named as a template gap"
+  },
+  {
+   "id": "word-template-not-a-hyperlink",
+   "file": "jav/documents/readers/native.py",
+   "old": "            if kinds - {\"attachedTemplate\"}:",
+   "new": "            if kinds:",
+   "tests": [
+    "tests/test_word_hyperlink_284.py"
+   ],
+   "why": "a template alone is no hyperlink gap"
+  },
+  {
+   "id": "extra-docs-archived",
+   "file": "jav/runtime/backup.py",
+   "old": "        for n, folder in enumerate(extra_docs, 1):",
+   "new": "        for n, folder in enumerate((), 1):",
+   "tests": [
+    "tests/test_backup_extra_docs_285.py"
+   ],
+   "why": "each further folder goes into the backup"
+  },
+  {
+   "id": "extra-docs-after-store-ok",
+   "file": "jav/runtime/backup.py",
+   "old": "        store_ok = all(x[\"integrity\"] == \"ok\" for x in files)\n        for n, folder in enumerate(extra_docs, 1):  # 285: after `store_ok`, so a missing folder never holds the copy\n            files.append(_archive_folder(Path(folder), dest / EXTRA_DOCS_ARCHIVE.format(n=n), held=held))\n",
+   "new": "        for n, folder in enumerate(extra_docs, 1):  # 285: after `store_ok`, so a missing folder never holds the copy\n            files.append(_archive_folder(Path(folder), dest / EXTRA_DOCS_ARCHIVE.format(n=n), held=held))\n        store_ok = all(x[\"integrity\"] == \"ok\" for x in files)\n",
+   "tests": [
+    "tests/test_backup_extra_docs_285.py"
+   ],
+   "why": "a missing folder never holds the store's copy (store_ok counts the store's parts only)"
+  },
+  {
+   "id": "extra-docs-missing-fails",
+   "file": "jav/runtime/backup.py",
+   "old": "    if not folder.is_dir():\n",
+   "new": "    if not folder.is_dir() and False:\n",
+   "tests": [
+    "tests/test_backup_extra_docs_285.py"
+   ],
+   "why": "a missing folder fails its part, never skipped silently"
+  },
+  {
+   "id": "extra-docs-relative-names",
+   "file": "jav/runtime/backup.py",
+   "old": "        return _zip([(p, p.relative_to(folder).as_posix()) for p in found], target,",
+   "new": "        return _zip([(p, p.as_posix()) for p in found], target,",
+   "tests": [
+    "tests/test_backup_extra_docs_285.py"
+   ],
+   "why": "the names in the archive are relative to the folder"
+  },
+  {
+   "id": "extra-docs-only-with-docs",
+   "file": "jav/runtime/backup.py",
+   "old": "list(extra_docs)) if with_docs else []",
+   "new": "list(extra_docs))",
+   "tests": [
+    "tests/test_backup_extra_docs_285.py"
+   ],
+   "why": "the further folders go only with the internal documents"
+  },
+  {
+   "id": "extra-docs-from-env",
+   "file": "jav/runtime/backup.py",
+   "old": "(configured_extra_docs() if extra_docs is None else list(extra_docs))",
+   "new": "(list(extra_docs or []))",
+   "tests": [
+    "tests/test_backup_extra_docs_285.py"
+   ],
+   "why": "the folders come from the local settings by default"
+  },
+  {
+   "id": "extra-docs-parts-trimmed",
+   "file": "jav/runtime/backup.py",
+   "old": "if part.strip()]",
+   "new": "]",
+   "tests": [
+    "tests/test_backup_extra_docs_285.py"
+   ],
+   "why": "an empty part of the setting is dropped"
+  },
+  {
+   "id": "extra-docs-failed-has-size",
+   "file": "jav/runtime/backup.py",
+   "old": "    failed = {\"file\": target.name, \"source\": str(folder), \"bytes\": 0, \"entries\": 0}",
+   "new": "    failed = {\"file\": target.name, \"source\": str(folder)}",
+   "tests": [
+    "tests/test_backup_extra_docs_285.py"
+   ],
+   "why": "a failed part carries a size of 0, so the command and the System page can show it"
+  },
+  {
+   "id": "extra-docs-oserror-is-its-part",
+   "file": "jav/runtime/backup.py",
+   "old": "    except (OSError, ValueError) as exc:  # an unreadable file or sub-folder, a full disk: this part fails, the backup goes on",
+   "new": "    except ZeroDivisionError as exc:",
+   "tests": [
+    "tests/test_backup_extra_docs_285.py"
+   ],
+   "why": "an unreadable file fails its part, never the whole backup"
+  },
+  {
+   "id": "extra-docs-partial-removed",
+   "file": "jav/runtime/backup.py",
+   "old": "            target.unlink(missing_ok=True)\n",
+   "new": "            pass\n",
+   "tests": [
+    "tests/test_backup_extra_docs_285.py"
+   ],
+   "why": "a partial archive is not left in the backup"
+  },
+  {
+   "id": "extra-docs-holds-backups",
+   "file": "jav/runtime/backup.py",
+   "old": "        if inside:\n",
+   "new": "        if False:\n",
+   "tests": [
+    "tests/test_backup_extra_docs_285.py"
+   ],
+   "why": "a folder that holds the backups is refused"
+  },
+  {
+   "id": "extra-docs-holds-the-copy",
+   "file": "jav/runtime/backup.py",
+   "old": "        held = [root, *([Path(copy_to)] if copy_to else [])]",
+   "new": "        held = [root]",
+   "tests": [
+    "tests/test_backup_extra_docs_285.py"
+   ],
+   "why": "the second location is guarded too"
+  },
+  {
+   "id": "extra-docs-listing-error",
+   "file": "jav/runtime/backup.py",
+   "old": "    if errors:\n        raise errors[0]\n",
+   "new": "",
+   "tests": [
+    "tests/test_backup_extra_docs_285.py"
+   ],
+   "why": "a sub-folder that cannot be listed fails the part"
+  },
+  {
+   "id": "extra-docs-explicit-config",
+   "file": "jav/runtime/backup.py",
+   "old": "                  extra_docs=[] if config is not None else None)",
+   "new": "                  extra_docs=None)",
+   "tests": [
+    "tests/test_backup_extra_docs_285.py"
+   ],
+   "why": "a given config takes no further folder from the environment"
+  },
+  {
+   "id": "git-names-unquoted",
+   "file": "jav/devtools/breakages.py",
+   "old": "[\"git\", \"-c\", \"core.quotepath=false\", \"status\",",
+   "new": "[\"git\", \"status\",",
+   "tests": [
+    "tests/test_breakages_284.py"
+   ],
+   "why": "an accented file name comes back as it is spelt"
+  },
+  {
+   "id": "extra-docs-daily-from-env",
+   "file": "jav/runtime/backup.py",
+   "old": "                  extra_docs=[] if config is not None else None)",
+   "new": "                  extra_docs=[])",
+   "tests": [
+    "tests/test_backup_extra_docs_285.py",
+    "tests/test_backup_retention_160.py"
+   ],
+   "why": "the daily backup and back-up-now take the folders from the local settings"
+  },
+  {
+   "id": "extra-docs-timestamps-clamped",
+   "file": "jav/runtime/backup.py",
+   "old": "compression=zipfile.ZIP_DEFLATED, strict_timestamps=False)",
+   "new": "compression=zipfile.ZIP_DEFLATED)",
+   "tests": [
+    "tests/test_backup_extra_docs_285.py"
+   ],
+   "why": "a file dated before 1980 is kept at the nearest date, not refused"
+  },
+  {
+   "id": "extra-docs-linked-named",
+   "file": "jav/runtime/backup.py",
+   "old": "    if linked:\n        raise LinkedFolderError(",
+   "new": "    if False:\n        raise LinkedFolderError(",
+   "tests": [
+    "tests/test_backup_extra_docs_285.py"
+   ],
+   "why": "a linked sub-folder is named, never left out silently"
+  },
+  {
+   "id": "extra-docs-cleanup-guarded",
+   "file": "jav/runtime/backup.py",
+   "old": "        try:\n            target.unlink(missing_ok=True)\n        except OSError as cleanup:\n            log.warning(\"backup: the partial archive %s stays: %s\", target, cleanup)\n",
+   "new": "        target.unlink(missing_ok=True)\n",
+   "tests": [
+    "tests/test_backup_extra_docs_285.py"
+   ],
+   "why": "a partial archive that cannot be removed still fails only its part"
+  },
+  {
+   "id": "extra-docs-value-error-is-its-part",
+   "file": "jav/runtime/backup.py",
+   "old": "    except (OSError, ValueError) as exc:  # an unreadable file or sub-folder",
+   "new": "    except OSError as exc:  # an unreadable file or sub-folder",
+   "tests": [
+    "tests/test_backup_extra_docs_285.py"
+   ],
+   "why": "a ValueError while archiving fails only its part"
+  },
+  {
+   "id": "extra-docs-symlink-side",
+   "file": "jav/runtime/backup.py",
+   "old": "            if sub.is_symlink() or sub.is_junction():",
+   "new": "            if sub.is_junction():",
+   "tests": [
+    "tests/test_backup_extra_docs_285.py"
+   ],
+   "why": "a symbolically linked sub-folder is named, not left out"
+  },
+  {
+   "id": "extra-docs-junction-side",
+   "file": "jav/runtime/backup.py",
+   "old": "            if sub.is_symlink() or sub.is_junction():",
+   "new": "            if sub.is_symlink():",
+   "tests": [
+    "tests/test_backup_extra_docs_285.py"
+   ],
+   "why": "a junction is named, not followed"
+  },
+  {
+   "id": "archive-member-named",
+   "file": "jav/runtime/backup.py",
+   "old": "                    error = type(exc)(named)\n",
+   "new": "                    error = exc\n",
+   "tests": [
+    "tests/test_backup_extra_docs_285.py"
+   ],
+   "why": "a file that cannot be written is named"
+  },
+  {
+   "id": "archive-member-error-base",
+   "file": "jav/runtime/backup.py",
+   "old": "                except TypeError:  # an error that takes other arguments (a Unicode error): its base, its name kept\n",
+   "new": "                except ZeroDivisionError:\n",
+   "tests": [
+    "tests/test_backup_extra_docs_285.py"
+   ],
+   "why": "an error that cannot take the file's name is named through its base"
+  },
+  {
+   "id": "extra-docs-linked-not-entered",
+   "file": "jav/runtime/backup.py",
+   "old": "                dirs.remove(name)\n",
+   "new": "",
+   "tests": [
+    "tests/test_backup_extra_docs_285.py"
+   ],
+   "why": "a linked sub-folder is never walked into"
+  },
+  {
+   "id": "archive-member-error-os-base",
+   "file": "jav/runtime/backup.py",
+   "old": "(OSError if isinstance(exc, OSError) else ValueError)",
+   "new": "ValueError",
+   "tests": [
+    "tests/test_backup_extra_docs_285.py"
+   ],
+   "why": "an OS error that cannot take a message is named through OSError"
+  }
+ ]
+}

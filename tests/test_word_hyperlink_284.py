@@ -3,9 +3,10 @@
 The readers' package check excluded every external relationship of a Word document, so a Word file given as input in
 which a web address stood as a link was excluded whole. A Word document's hyperlinks (the body's, a header's, a
 footer's, a note's or a comment's) now remain inert, as a spreadsheet's do: never followed, the link's text read, and
-the target not read is a named reading gap. Any other external relationship of a Word document (its attached
-template, a linked picture) and a hyperlink outside the relationship parts of a Word document's stories still fail
-closed. Synthetic documents; no network, no paid call.
+the target not read is a named reading gap. 285 (the owner's decision of 2026-12-01): its attached template (a path
+to the template it was made from, in its settings' relationships) is read the same way, a named gap. Any other
+external relationship of a Word document (a linked picture or object) and a hyperlink outside the relationship parts
+of a Word document's stories still fail closed. Synthetic documents; no network, no paid call.
 """
 
 from __future__ import annotations
@@ -85,12 +86,33 @@ def test_a_notes_or_a_comments_hyperlink_stays_inert(part: str) -> None:
     _check(_with_member(_document(), part, _rels(("hyperlink", URL))))
 
 
+TEMPLATE = "file:///C:/Templates/Synthetic.dotm"
+
+
+def test_a_word_documents_attached_template_stays_inert() -> None:
+    parts = _check(_with_member(_document(), "word/_rels/settings.xml.rels", _rels(("attachedTemplate", TEMPLATE))))
+    assert TEMPLATE.encode() in parts["word/_rels/settings.xml.rels"]
+
+
+@pytest.mark.parametrize("part", ["word/_rels/document.xml.rels", "word/_rels/styles.xml.rels"])
+def test_an_attached_template_outside_the_settings_relationships_still_fails_closed(part: str) -> None:
+    with pytest.raises(limits.ReadFailure, match="External Office relationship is not followed"):
+        _check(_with_member(_document(), part, _rels(("attachedTemplate", TEMPLATE))))
+
+
+def test_an_attached_template_without_the_word_document_still_fails_closed() -> None:
+    out = BytesIO()
+    with zipfile.ZipFile(out, "w") as package:
+        package.writestr("word/_rels/settings.xml.rels", _rels(("attachedTemplate", TEMPLATE)))
+    with pytest.raises(limits.ReadFailure, match="External Office relationship is not followed"):
+        _check(out.getvalue())
+
+
 @pytest.mark.parametrize("part,kind,target", [
-    ("word/_rels/settings.xml.rels", "attachedTemplate", "file:///C:/Templates/Synthetic.dotm"),
     ("word/_rels/document.xml.rels", "image", URL + "/picture.png"),
     ("word/_rels/document.xml.rels", "oleObject", URL + "/object.bin"),
     ("_rels/.rels", "hyperlink", URL),  # a hyperlink, but not in a Word document's own relationship parts
-], ids=["attached-template", "linked-picture", "linked-object", "package-root"])
+], ids=["linked-picture", "linked-object", "package-root"])
 def test_a_word_documents_other_external_relationships_still_fail_closed(part: str, kind: str, target: str) -> None:
     data = _with_member(_document(), part, _rels(("hyperlink", URL), (kind, target)) if part.startswith("word/")
                         else _rels((kind, target)))
@@ -121,7 +143,7 @@ def _word_gaps(data: bytes, rename: dict[str, str] | None = None) -> list[str]:
     reading = native.Reading("native-docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                              limits.DEFAULT_LIMITS)
     native.word(data, parts, reading)
-    return [issue.message for issue in reading.issues if "Word hyperlink" in issue.message]
+    return [issue.message for issue in reading.issues if "External Word" in issue.message]
 
 
 def test_a_word_document_without_a_web_link_has_no_hyperlink_gap() -> None:
@@ -131,6 +153,13 @@ def test_a_word_document_without_a_web_link_has_no_hyperlink_gap() -> None:
     out = BytesIO()
     document.save(out)
     assert b"word/_rels/document.xml.rels" in out.getvalue() and _word_gaps(out.getvalue()) == []
+
+
+def test_the_attached_template_is_named_as_a_template_beside_a_hyperlink() -> None:
+    data = _with_member(_document(), "word/_rels/settings.xml.rels", _rels(("attachedTemplate", TEMPLATE)))
+    assert sorted(_word_gaps(data)) == [
+        "External Word hyperlink retained in original; not followed: word/_rels/document.xml.rels",
+        "External Word template reference retained in original; not followed: word/_rels/settings.xml.rels"]
 
 
 def test_the_hyperlink_gap_is_named_whatever_the_parts_spelling() -> None:
@@ -151,3 +180,20 @@ def test_a_word_document_with_a_web_link_is_read_with_the_links_text(tmp_path: P
     assert "Terms at the synthetic site" in texts and "header site" in texts
     gaps = sorted(issue.message for issue in result.issues if "Word hyperlink" in issue.message)
     assert len(gaps) == 2 and gaps[0].endswith("word/_rels/document.xml.rels") and "header" in gaps[1]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows Job Object reader boundary")
+def test_a_word_document_with_an_attached_template_is_read_with_a_named_gap(tmp_path: Path) -> None:
+    from jav.documents.readers.pipeline import read_files
+
+    document = docx.Document()
+    document.add_paragraph("Made from a company template")
+    out = BytesIO()
+    document.save(out)
+    path = tmp_path / "letter.docx"
+    path.write_bytes(_with_member(out.getvalue(), "word/_rels/settings.xml.rels", _rels(("attachedTemplate", TEMPLATE))))
+    result = read_files([path]).bundle.results[0]
+    assert result.status == "partial"  # the template is not read: a named gap, never a complete reading
+    assert "Made from a company template" in [element.text for element in result.elements if element.text]
+    assert [issue.message for issue in result.issues if "External Word" in issue.message] == [
+        "External Word template reference retained in original; not followed: word/_rels/settings.xml.rels"]

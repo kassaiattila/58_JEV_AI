@@ -21,6 +21,9 @@ DEFAULT_LIMITS = ReadLimits(
 WORD_STORIES = r"document|header\d*|footer\d*|footnotes|endnotes"
 # 284 (W5): the relationship parts where a hyperlink a person may click stands: the stories' and the comments'
 WORD_STORY_RELS = re.compile(rf"word/_rels/(?:{WORD_STORIES}|comments)\.xml\.rels")
+# 285 (the owner's decision of 2026-12-01): the relationship part of a Word document's settings, where its attached
+# template (a path to the template it was made from, common in company templates) stands
+WORD_SETTINGS_RELS = "word/_rels/settings.xml.rels"
 
 
 class ReadFailure(ValueError):
@@ -47,8 +50,9 @@ def inspect_package(data: bytes, limits: ReadLimits) -> dict[str, bytes]:
     and external workbook references remain inert; other external parts fail closed.
     284 (W5): a Word document's hyperlinks (its body's, a header's, a footer's, a
     note's or a comment's: a web link a person may click) remain inert too, never
-    followed; any other external part of a Word document, its attached template
-    among them, still fails closed.
+    followed. 285: so does its attached template, in its settings' relationships
+    only (the owner's decision of 2026-12-01); any other external part of a Word
+    document still fails closed.
     """
     parts = {}
     expanded = 0
@@ -95,6 +99,8 @@ def inspect_package(data: bytes, limits: ReadLimits) -> dict[str, bytes]:
             or (name.startswith("xl/externallinks/_rels/") and kind == relationship + "externalLinkPath"))
         inert = inert or ("word/document.xml" in parts and WORD_STORY_RELS.fullmatch(name) is not None
                           and kind == relationship + "hyperlink")
+        inert = inert or ("word/document.xml" in parts and name == WORD_SETTINGS_RELS
+                          and kind == relationship + "attachedTemplate")
         if not inert:
             raise ReadFailure("excluded", "excluded", "External Office relationship is not followed")
     return parts
