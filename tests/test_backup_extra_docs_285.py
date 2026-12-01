@@ -11,7 +11,7 @@ AI call.
 from __future__ import annotations
 
 import os
-import subprocess
+import sys
 import time
 import zipfile
 from pathlib import Path
@@ -92,6 +92,7 @@ def test_an_unreadable_file_fails_its_part_and_leaves_no_archive_but_the_store_g
                       extra_docs=[plugin])
     entry = _entry(m, 1)
     assert not m["ok"] and m["store_ok"] and entry["integrity"].startswith("PermissionError")
+    assert str(plugin / "plan.md") in entry["integrity"]  # the file that could not be written is named
     assert (entry["bytes"], entry["entries"]) == (0, 0) and not (Path(m["dir"]) / "extra-docs-1.zip").exists()
     assert (Path(m["copy"]["dir"]) / "s.sqlite").is_file()
 
@@ -152,27 +153,73 @@ def test_a_file_dated_outside_zips_range_is_kept_not_refused(db) -> None:
         assert z.getinfo("old.md").date_time[0] == 1980  # the nearest date ZIP can hold
 
 
-def _link_folder(link: Path, target: Path) -> None:
-    """A symbolic link to a folder, or, where this account may not make one, a junction (Windows)."""
-    try:
-        os.symlink(target, link, target_is_directory=True)
-    except OSError:
-        if os.name != "nt":
-            raise
-        subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(target)], check=True, capture_output=True)
-
-
-def test_a_linked_sub_folder_is_named_not_followed(db) -> None:
+def _linked_backup(db: Path, make) -> tuple[dict, Path, Path]:
+    """A further folder with a linked sub-folder (made by `make(link, target)`), backed up; the link removed after."""
     elsewhere = _folder(db / "elsewhere", {"far.md": "invented"})
     plugin = _folder(db / "plugin", {"plan.md": "invented"})
-    _link_folder(plugin / "linked", elsewhere)
+    link = plugin / "linked"
+    remove = make(link, elsewhere)
     try:
         m = backup.backup(out_root=db / "local", keep=2, with_docs=True, docs_root=db / "project", extra_docs=[plugin])
     finally:
-        os.rmdir(plugin / "linked")  # removes the link (or junction) itself, never what it points to
+        remove(link)  # the link itself, never what it points to
+    return m, link, elsewhere
+
+
+def _assert_named(m: dict, link: Path, elsewhere: Path) -> None:
     entry = _entry(m, 1)
     assert not m["ok"] and m["store_ok"] and entry["integrity"].startswith("LinkedFolderError: a linked sub-folder")
-    assert str(plugin / "linked") in entry["integrity"] and (elsewhere / "far.md").is_file()
+    assert str(link) in entry["integrity"] and (elsewhere / "far.md").is_file()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="a junction is a Windows folder link")
+def test_a_junction_is_named_not_followed(db) -> None:
+    """`os.walk` would enter a junction (it is no symbolic link to `os.path.islink`) and archive what lies outside."""
+    import _winapi
+
+    def junction(link: Path, target: Path):
+        _winapi.CreateJunction(str(target), str(link))
+        return os.rmdir
+
+    _assert_named(*_linked_backup(db, junction))
+
+
+def test_a_symbolic_link_is_named_not_left_out(db) -> None:
+    """`os.walk` lists a symbolically linked folder but never enters it: its files would be left out silently."""
+    def symlink(link: Path, target: Path):
+        try:
+            os.symlink(target, link, target_is_directory=True)
+        except OSError as exc:  # this account may not make symbolic links (Windows without the right)
+            pytest.skip(f"no symbolic link here: {exc}")
+        return os.rmdir if sys.platform == "win32" else os.unlink
+
+    _assert_named(*_linked_backup(db, symlink))
+
+
+def test_a_folder_seen_as_a_symbolic_link_is_named_on_every_machine(db, monkeypatch) -> None:
+    """The symbolic-link side of the check, wherever links cannot be made: a real folder answered as one."""
+    plugin = _folder(db / "plugin", {"plan.md": "invented", "linked/inside.md": "invented"})
+    real = Path.is_symlink
+    monkeypatch.setattr(Path, "is_symlink", lambda self: self == plugin / "linked" or real(self))
+    m = backup.backup(out_root=db / "local", keep=2, with_docs=True, docs_root=db / "project", extra_docs=[plugin])
+    entry = _entry(m, 1)
+    assert not m["ok"] and entry["integrity"].startswith("LinkedFolderError") and str(plugin / "linked") in entry["integrity"]
+
+
+def test_a_value_error_while_archiving_fails_only_its_part_and_names_the_file(db, monkeypatch) -> None:
+    """A file ZIP refuses for another reason than the disk (a `ValueError`): its part fails, the store goes on."""
+    plugin = _folder(db / "plugin", {"plan.md": "invented"})
+
+    def refused(self, filename, arcname=None, *args, **kwargs):
+        raise ValueError("ZIP refuses this member")
+
+    monkeypatch.setattr(zipfile.ZipFile, "write", refused)
+    m = backup.backup(out_root=db / "local", keep=2, copy_to=db / "nas", with_docs=True, docs_root=db / "project",
+                      extra_docs=[plugin])
+    entry = _entry(m, 1)
+    assert not m["ok"] and m["store_ok"] and entry["integrity"].startswith("ValueError: ")
+    assert str(plugin / "plan.md") in entry["integrity"] and "ZIP refuses this member" in entry["integrity"]
+    assert (Path(m["copy"]["dir"]) / "s.sqlite").is_file()
 
 
 def test_a_partial_archive_that_cannot_be_removed_still_fails_only_its_part(db, monkeypatch) -> None:
@@ -193,6 +240,18 @@ def test_a_partial_archive_that_cannot_be_removed_still_fails_only_its_part(db, 
                       extra_docs=[plugin])
     assert not m["ok"] and m["store_ok"] and _entry(m, 1)["integrity"].startswith("PermissionError")
     assert (Path(m["copy"]["dir"]) / "s.sqlite").is_file()
+
+
+def test_an_error_that_cannot_take_the_files_name_is_named_through_its_base(db, monkeypatch) -> None:
+    plugin = _folder(db / "plugin", {"plan.md": "invented"})
+
+    def unencodable(self, filename, arcname=None, *args, **kwargs):
+        raise UnicodeEncodeError("ascii", "x", 0, 1, "not encodable")
+
+    monkeypatch.setattr(zipfile.ZipFile, "write", unencodable)
+    m = backup.backup(out_root=db / "local", keep=2, with_docs=True, docs_root=db / "project", extra_docs=[plugin])
+    entry = _entry(m, 1)
+    assert m["store_ok"] and entry["integrity"].startswith(f"ValueError: UnicodeEncodeError: {plugin / 'plan.md'}: ")
 
 
 def test_the_tests_never_see_the_machines_further_folders() -> None:

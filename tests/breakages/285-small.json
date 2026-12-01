@@ -285,6 +285,56 @@
     "tests/test_backup_extra_docs_285.py"
    ],
    "why": "a partial archive that cannot be removed still fails only its part"
+  },
+  {
+   "id": "extra-docs-value-error-is-its-part",
+   "file": "jav/runtime/backup.py",
+   "old": "    except (OSError, ValueError) as exc:  # an unreadable file or sub-folder",
+   "new": "    except OSError as exc:  # an unreadable file or sub-folder",
+   "tests": [
+    "tests/test_backup_extra_docs_285.py"
+   ],
+   "why": "a ValueError while archiving fails only its part"
+  },
+  {
+   "id": "extra-docs-symlink-side",
+   "file": "jav/runtime/backup.py",
+   "old": "            if sub.is_symlink() or sub.is_junction():",
+   "new": "            if sub.is_junction():",
+   "tests": [
+    "tests/test_backup_extra_docs_285.py"
+   ],
+   "why": "a symbolically linked sub-folder is named, not left out"
+  },
+  {
+   "id": "extra-docs-junction-side",
+   "file": "jav/runtime/backup.py",
+   "old": "            if sub.is_symlink() or sub.is_junction():",
+   "new": "            if sub.is_symlink():",
+   "tests": [
+    "tests/test_backup_extra_docs_285.py"
+   ],
+   "why": "a junction is named, not followed"
+  },
+  {
+   "id": "archive-member-named",
+   "file": "jav/runtime/backup.py",
+   "old": "                    error = type(exc)(named)\n",
+   "new": "                    error = exc\n",
+   "tests": [
+    "tests/test_backup_extra_docs_285.py"
+   ],
+   "why": "a file that cannot be written is named"
+  },
+  {
+   "id": "archive-member-error-base",
+   "file": "jav/runtime/backup.py",
+   "old": "                except TypeError:  # an error that takes other arguments (a Unicode error): its base, its name kept\n",
+   "new": "                except ZeroDivisionError:\n",
+   "tests": [
+    "tests/test_backup_extra_docs_285.py"
+   ],
+   "why": "an error that cannot take the file's name is named through its base"
   }
  ]
 }

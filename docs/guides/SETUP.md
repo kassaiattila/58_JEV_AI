@@ -160,7 +160,7 @@ Start the second installation's service and worker from a shell with `JAV_START`
 ```powershell
 python -m jav.cli backup                 # store\backups\<timestamp>\jav.sqlite + manifest.json; the last 14 manual backups are kept, apart from the daily ones
 python -m jav.cli backup --with-burr     # also the flow-state store (store\burr_state.sqlite; it can be large)
-python -m jav.cli backup --with-docs     # also the internal working documents, into internal-docs.zip (the daily backup does this by default)
+python -m jav.cli backup --with-docs     # also the internal working documents, into internal-docs.zip, and each folder named in JAV_BACKUP_EXTRA_DOCS, into extra-docs-<n>.zip (the daily backup does this by default)
 python -m jav.cli backup --with-env      # also the local settings (.env and .env.* except .env.example), into local-env.zip (the daily backup does this by default)
 python -m jav.cli backup --out D:\Backup --keep 30
 ```

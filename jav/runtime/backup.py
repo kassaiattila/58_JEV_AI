@@ -263,10 +263,19 @@ def _archive_docs(docs_root: Path, target: Path) -> dict[str, Any] | None:
 def _zip(members: Sequence[tuple[Path, str]], target: Path, source: str) -> dict[str, Any]:
     """The files into one compressed archive under the given names, and the archive's manifest entry (285: one writer
     for the internal documents, the local settings and the further folders)."""
-    # a file dated before 1980 or after 2107 is stored at the nearest date ZIP can hold, not refused
+    # a file dated from 1970 to 1980, or after 2107, is stored at the nearest date ZIP can hold, not refused; one
+    # Windows cannot even convert (before 1970) fails, as any other file that cannot be written, with its path named
     with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_DEFLATED, strict_timestamps=False) as z:
         for path, name in members:
-            z.write(path, name)
+            try:
+                z.write(path, name)
+            except (OSError, ValueError) as exc:
+                named = f"{path}: {exc}"
+                try:
+                    error = type(exc)(named)
+                except TypeError:  # an error that takes other arguments (a Unicode error): its base, its name kept
+                    error = (OSError if isinstance(exc, OSError) else ValueError)(f"{type(exc).__name__}: {named}")
+                raise error from exc
     return {"file": target.name, "source": source, "bytes": target.stat().st_size, "entries": len(members),
             "integrity": _zip_integrity(target)}
 
