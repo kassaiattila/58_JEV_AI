@@ -1063,7 +1063,7 @@ def register(sub) -> None:
     p = sub.add_parser("backup", help="back up the store, even while it runs (an SQLite backup and an integrity check), under store/backups/")
     p.add_argument("--out", help="the backups' root folder (default: store/backups)")
     p.add_argument("--with-burr", action="store_true", help="the process state store too (store/burr_state.sqlite, large)")
-    p.add_argument("--with-docs", action="store_true", help="the internal working documents too (jav/core/doc_scope.py), internal-docs.zip")
+    p.add_argument("--with-docs", action="store_true", help="the internal working documents too (jav/core/doc_scope.py), internal-docs.zip, and each further folder named in JAV_BACKUP_EXTRA_DOCS, extra-docs-<n>.zip")
     p.add_argument("--with-env", action="store_true", help="the local settings (.env, with the keys) too, into local-env.zip")
     p.add_argument("--keep", type=int, default=None, help="how many of the latest backups stay (default: the daily backup's, configs/service.json backup.keep)")
     p.add_argument("--copy-to", help="a checked copy of the backup here too (e.g. a network folder); --keep applies there as well")

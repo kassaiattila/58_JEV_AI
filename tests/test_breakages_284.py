@@ -164,9 +164,21 @@ def test_a_file_with_uncommitted_changes_is_refused_before_its_lines_are_looked_
         breakages.run(breakages.load([_kit(repo, [_entry()])], repo), root=repo, runner=lambda t: (0, ""))
 
 
-def test_git_failing_is_named(tmp_path) -> None:
-    with pytest.raises(breakages.BreakageError, match="git status failed"):
-        breakages.uncommitted(["code.py"], tmp_path)  # no repository here
+def test_git_failing_is_named(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("GIT_DIR", str(tmp_path / "no-repository"))  # git fails wherever the folder lies
+    with pytest.raises(breakages.BreakageError, match="git status failed: .*not a git repository"):
+        breakages.uncommitted(["code.py"], tmp_path)
+
+
+def test_a_changed_file_with_an_accented_name_comes_back_as_it_is_spelt(repo) -> None:
+    """git quotes such a name in octal by default; the tool asks for it unquoted and reads it as UTF-8."""
+    name = "k\u00f3d.py"
+    (repo / name).write_text("x = 1\n", encoding="utf-8")
+    _git(repo, "init", "-q")
+    _git(repo, "add", name)
+    _git(repo, "commit", "-q", "-m", "invented")
+    (repo / name).write_text("x = 2\n", encoding="utf-8")
+    assert breakages.uncommitted([name], repo) == [name]
 
 
 @pytest.mark.parametrize("stderr,code,said", [
@@ -174,7 +186,8 @@ def test_git_failing_is_named(tmp_path) -> None:
      "git status failed: fatal: detected dubious ownership hint: add safe.directory"),
     ("", 129, "git status failed: exit code 129, no message"),
     ("x" * 250, 1, "git status failed: " + "x" * 200 + " [...]"),
-], ids=["multi-line", "empty", "long"])
+    ("x" * 200, 1, "git status failed: " + "x" * 200),
+], ids=["multi-line", "empty", "long", "at-the-limit"])
 def test_gits_message_is_one_line_its_cut_marked_and_an_empty_one_named_by_its_code(repo, monkeypatch, stderr, code,
                                                                                     said) -> None:
     done = subprocess.CompletedProcess(["git"], code, stdout="", stderr=stderr)

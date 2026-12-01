@@ -108,8 +108,8 @@
   {
    "id": "extra-docs-after-store-ok",
    "file": "jav/runtime/backup.py",
-   "old": "        store_ok = all(x[\"integrity\"] == \"ok\" for x in files)\n        for n, folder in enumerate(extra_docs, 1):  # 285: after `store_ok`, so a missing folder never holds the copy\n            files.append(_archive_folder(Path(folder), dest / EXTRA_DOCS_ARCHIVE.format(n=n)))\n",
-   "new": "        for n, folder in enumerate(extra_docs, 1):  # 285: after `store_ok`, so a missing folder never holds the copy\n            files.append(_archive_folder(Path(folder), dest / EXTRA_DOCS_ARCHIVE.format(n=n)))\n        store_ok = all(x[\"integrity\"] == \"ok\" for x in files)\n",
+   "old": "        store_ok = all(x[\"integrity\"] == \"ok\" for x in files)\n        for n, folder in enumerate(extra_docs, 1):  # 285: after `store_ok`, so a missing folder never holds the copy\n            files.append(_archive_folder(Path(folder), dest / EXTRA_DOCS_ARCHIVE.format(n=n), held=held))\n",
+   "new": "        for n, folder in enumerate(extra_docs, 1):  # 285: after `store_ok`, so a missing folder never holds the copy\n            files.append(_archive_folder(Path(folder), dest / EXTRA_DOCS_ARCHIVE.format(n=n), held=held))\n        store_ok = all(x[\"integrity\"] == \"ok\" for x in files)\n",
    "tests": [
     "tests/test_backup_extra_docs_285.py"
    ],
@@ -128,8 +128,8 @@
   {
    "id": "extra-docs-relative-names",
    "file": "jav/runtime/backup.py",
-   "old": "            z.write(p, p.relative_to(folder).as_posix())",
-   "new": "            z.write(p, p.as_posix())",
+   "old": "        return _zip([(p, p.relative_to(folder).as_posix()) for p in found], target,",
+   "new": "        return _zip([(p, p.as_posix()) for p in found], target,",
    "tests": [
     "tests/test_backup_extra_docs_285.py"
    ],
@@ -164,6 +164,86 @@
     "tests/test_backup_extra_docs_285.py"
    ],
    "why": "an empty part of the setting is dropped"
+  },
+  {
+   "id": "extra-docs-failed-has-size",
+   "file": "jav/runtime/backup.py",
+   "old": "    failed = {\"file\": target.name, \"source\": str(folder), \"bytes\": 0, \"entries\": 0}",
+   "new": "    failed = {\"file\": target.name, \"source\": str(folder)}",
+   "tests": [
+    "tests/test_backup_extra_docs_285.py"
+   ],
+   "why": "a failed part carries a size of 0, so the command and the System page can show it"
+  },
+  {
+   "id": "extra-docs-oserror-is-its-part",
+   "file": "jav/runtime/backup.py",
+   "old": "    except OSError as exc:  # an unreadable file or sub-folder, a full disk: this part fails, the backup goes on",
+   "new": "    except ZeroDivisionError as exc:",
+   "tests": [
+    "tests/test_backup_extra_docs_285.py"
+   ],
+   "why": "an unreadable file fails its part, never the whole backup"
+  },
+  {
+   "id": "extra-docs-partial-removed",
+   "file": "jav/runtime/backup.py",
+   "old": "            target.unlink(missing_ok=True)\n",
+   "new": "            pass\n",
+   "tests": [
+    "tests/test_backup_extra_docs_285.py"
+   ],
+   "why": "a partial archive is not left in the backup"
+  },
+  {
+   "id": "extra-docs-holds-backups",
+   "file": "jav/runtime/backup.py",
+   "old": "        if inside:\n",
+   "new": "        if False:\n",
+   "tests": [
+    "tests/test_backup_extra_docs_285.py"
+   ],
+   "why": "a folder that holds the backups is refused"
+  },
+  {
+   "id": "extra-docs-holds-the-copy",
+   "file": "jav/runtime/backup.py",
+   "old": "        held = [root, *([Path(copy_to)] if copy_to else [])]",
+   "new": "        held = [root]",
+   "tests": [
+    "tests/test_backup_extra_docs_285.py"
+   ],
+   "why": "the second location is guarded too"
+  },
+  {
+   "id": "extra-docs-listing-error",
+   "file": "jav/runtime/backup.py",
+   "old": "    if errors:\n        raise errors[0]\n",
+   "new": "",
+   "tests": [
+    "tests/test_backup_extra_docs_285.py"
+   ],
+   "why": "a sub-folder that cannot be listed fails the part"
+  },
+  {
+   "id": "extra-docs-explicit-config",
+   "file": "jav/runtime/backup.py",
+   "old": "                  extra_docs=[] if config is not None else None)",
+   "new": "                  extra_docs=None)",
+   "tests": [
+    "tests/test_backup_extra_docs_285.py"
+   ],
+   "why": "a given config takes no further folder from the environment"
+  },
+  {
+   "id": "git-names-unquoted",
+   "file": "jav/devtools/breakages.py",
+   "old": "[\"git\", \"-c\", \"core.quotepath=false\", \"status\",",
+   "new": "[\"git\", \"status\",",
+   "tests": [
+    "tests/test_breakages_284.py"
+   ],
+   "why": "an accented file name comes back as it is spelt"
   }
  ]
 }

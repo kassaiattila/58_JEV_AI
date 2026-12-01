@@ -151,7 +151,8 @@ def test_scheduled_backup_follows_the_configuration(db, monkeypatch):
     backup.scheduled(config={"keep": 14, "copy_to": str(db / "nas"), "with_burr": False})
     assert seen == {"keep": 14, "copy_to": db / "nas", "with_burr": False, "with_docs": False,  # 070: off by default
                     "with_env": False,  # 231: off unless configured
-                    "kind": "scheduled"}  # 160: counted with the daily backups
+                    "kind": "scheduled",  # 160: counted with the daily backups
+                    "extra_docs": []}  # 285: a given config takes no further folder from the environment
 
 
 def test_service_shows_backup_status_and_can_back_up_now(db, monkeypatch):

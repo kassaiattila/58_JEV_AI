@@ -127,7 +127,8 @@ def stale(breakages: Sequence[Breakage], root: Path = PROJECT_ROOT, *, dirty: Co
 def uncommitted(files: Sequence[str], root: Path = PROJECT_ROOT) -> list[str]:
     """The named files with uncommitted changes (git's porcelain status), which a run must not touch."""
     try:  # git writes UTF-8; a byte the system's code page lacks must not end in a traceback
-        result = subprocess.run(["git", "status", "--porcelain", "--", *files], cwd=root, capture_output=True,
+        result = subprocess.run(["git", "-c", "core.quotepath=false", "status", "--porcelain", "--", *files], cwd=root,
+                                capture_output=True,
                                 text=True, encoding="utf-8", errors="replace", check=False)
     except OSError as exc:  # no git to run
         raise BreakageError(f"git status could not start ({type(exc).__name__})") from exc

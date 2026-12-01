@@ -4,7 +4,8 @@ Another project's internal documents (a development method plugin's, kept beside
 the internal documents, the backup now puts each folder named in the `JAV_BACKUP_EXTRA_DOCS` environment variable into
 an archive of its own (`extra-docs-<n>.zip`, names relative to the folder), verified, and copied to the second location
 with the rest. A named folder that is missing fails that part visibly (no pruning), while the store's copy still goes
-to the second location. Invented folders and files; no AI call.
+to the second location; so does one that holds the backups or cannot be read whole. Invented folders and files; no
+AI call.
 """
 
 from __future__ import annotations
@@ -60,9 +61,74 @@ def test_a_missing_folder_fails_its_part_but_the_store_still_goes_to_the_second_
     m = backup.backup(out_root=local, keep=1, copy_to=db / "nas", with_docs=True, docs_root=db / "project",
                       extra_docs=[db / "gone"])
     assert not m["ok"] and m["store_ok"] and m["removed"] == []  # nothing pruned after a failed backup
-    assert _entry(m, 1)["integrity"] == "the folder is missing" and "extra-docs-1.zip: the folder is missing" in m["error"]
+    assert _entry(m, 1) == {"file": "extra-docs-1.zip", "source": str(db / "gone"), "bytes": 0, "entries": 0,
+                            "integrity": "the folder is missing"}
+    assert "extra-docs-1.zip: the folder is missing" in m["error"]
     assert Path(first["dir"]).is_dir()
     assert (Path(m["copy"]["dir"]) / "s.sqlite").is_file()
+
+
+def test_the_backup_command_reports_a_missing_folder_and_exits_1(db, monkeypatch, capsys) -> None:
+    from jav.cli import main
+    from jav.core import doc_scope
+
+    monkeypatch.setattr(doc_scope, "internal_doc_files", lambda root: [])  # this checkout's own documents stay out
+    monkeypatch.setenv(backup.EXTRA_DOCS_ENV, str(db / "gone"))
+    assert main(["backup", "--out", str(db / "local"), "--with-docs", "--keep", "2"]) == 1
+    out = capsys.readouterr().out
+    assert "extra-docs-1.zip (0 file(s)): 0.0 MB, check: the folder is missing" in out and "Backup: " in out
+
+
+def test_an_unreadable_file_fails_its_part_and_leaves_no_archive_but_the_store_goes_on(db, monkeypatch) -> None:
+    plugin = _folder(db / "plugin", {"plan.md": "invented"})
+
+    def denied(self, filename, arcname=None, *args, **kwargs):
+        raise PermissionError(13, "denied", str(filename))
+
+    monkeypatch.setattr(zipfile.ZipFile, "write", denied)
+    m = backup.backup(out_root=db / "local", keep=2, copy_to=db / "nas", with_docs=True, docs_root=db / "project",
+                      extra_docs=[plugin])
+    entry = _entry(m, 1)
+    assert not m["ok"] and m["store_ok"] and entry["integrity"].startswith("PermissionError")
+    assert (entry["bytes"], entry["entries"]) == (0, 0) and not (Path(m["dir"]) / "extra-docs-1.zip").exists()
+    assert (Path(m["copy"]["dir"]) / "s.sqlite").is_file()
+
+
+def test_a_sub_folder_that_cannot_be_listed_fails_the_part_instead_of_leaving_it_out(db, monkeypatch) -> None:
+    plugin = _folder(db / "plugin", {"plan.md": "invented", "locked/secret.md": "invented"})
+
+    def walk(top, onerror=None, **kwargs):
+        onerror(PermissionError(13, "denied", str(Path(top) / "locked")))
+        yield str(top), [], ["plan.md"]
+
+    monkeypatch.setattr(backup.os, "walk", walk)
+    m = backup.backup(out_root=db / "local", keep=2, with_docs=True, docs_root=db / "project", extra_docs=[plugin])
+    assert not m["ok"] and m["store_ok"] and _entry(m, 1)["integrity"].startswith("PermissionError")
+
+
+@pytest.mark.parametrize("holder", ["root", "copy"])
+def test_a_folder_that_holds_the_backups_is_refused_as_its_part(db, holder) -> None:
+    local, nas = db / "box" / "local", db / "box" / "nas"
+    nas.mkdir(parents=True)  # a second location exists before the backup
+    m = backup.backup(out_root=local if holder == "root" else db / "local", keep=2, copy_to=nas, with_docs=True,
+                      docs_root=db / "project", extra_docs=[db / "box"])
+    entry = _entry(m, 1)
+    held = local if holder == "root" else nas
+    assert not m["ok"] and m["store_ok"] and entry["integrity"].startswith("the folder holds the backups")
+    assert str(held) in entry["integrity"] and not (Path(m["dir"]) / "extra-docs-1.zip").exists()
+
+
+def test_a_scheduled_backup_with_a_given_config_takes_no_folder_from_the_environment(db, monkeypatch) -> None:
+    from jav.core import doc_scope
+
+    monkeypatch.setattr(doc_scope, "internal_doc_files", lambda root: [])
+    monkeypatch.setenv(backup.EXTRA_DOCS_ENV, str(_folder(db / "plugin", {"plan.md": "invented"})))
+    m = backup.scheduled(config={"keep": 2, "with_docs": True}, kind="manual")
+    assert m["ok"] and not any(f["file"].startswith("extra-docs-") for f in m["files"])
+
+
+def test_the_tests_never_see_the_machines_further_folders() -> None:
+    assert backup.EXTRA_DOCS_ENV not in os.environ and backup.configured_extra_docs() == []
 
 
 def test_without_the_internal_documents_no_further_folder_is_archived(db) -> None:
