@@ -1,0 +1,19 @@
+{
+ "meta": {
+  "stage": "286",
+  "branch": "test-guard-286",
+  "note": "The deliberate breakages of plan 286's stage A (the test run's guard), one per switch it adds."
+ },
+ "breakages": [
+  {
+   "id": "versioned-guard-before-sql",
+   "file": "jav/app/work.py",
+   "old": "    if column not in _VERSION_STEP:\n        raise ValueError(f\"not a version of a work package: {column!r}\")\n    row = c.execute(f\"SELECT {column} FROM workpackages WHERE id=?\", (wp_id,)).fetchone()\n",
+   "new": "    row = c.execute(f\"SELECT {column} FROM workpackages WHERE id=?\", (wp_id,)).fetchone()\n    if column not in _VERSION_STEP:\n        raise ValueError(f\"not a version of a work package: {column!r}\")\n",
+   "tests": [
+    "tests/test_last_writer_285.py"
+   ],
+   "why": "the column is checked before any SQL runs"
+  }
+ ]
+}
