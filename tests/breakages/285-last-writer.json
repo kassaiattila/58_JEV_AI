@@ -324,6 +324,16 @@
     "tests/test_last_writer_285.py"
    ],
    "why": "a staying folder keeps the worker's check result as it is under the write lock"
+  },
+  {
+   "id": "versioned-column-guard",
+   "file": "jav/app/work.py",
+   "old": "    if column not in _VERSION_STEP:\n",
+   "new": "    if False:\n",
+   "tests": [
+    "tests/test_last_writer_285.py"
+   ],
+   "why": "only a package's two versions can be read or stepped"
   }
  ]
 }
