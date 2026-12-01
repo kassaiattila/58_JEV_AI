@@ -135,7 +135,7 @@ ACTOR_RE = re.compile(r"^[\w.@ -]{1,64}$")
 
 def _digest(content: Any) -> str:
     """285 (S3): a list's version, a short digest of its content (the lists have no counter of their own)."""
-    return hashlib.sha256(json.dumps(content, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()[:16]
+    return hashlib.sha256(work._canon(content).encode("utf-8")).hexdigest()[:16]  # as a run's input hash
 
 
 def users_version(names: list[str]) -> str:

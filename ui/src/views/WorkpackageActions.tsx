@@ -13,9 +13,13 @@ import { ScopeForm, scopeEditable } from "./PackageScope";
 
 type Mode = "menu" | "rename" | "delete" | "scope";
 
+/** 285: the newest version of the package's own settings a page knows, and how it learns the one a change returned. */
+export type OwnSettingsVersion = [number | undefined, (answer: unknown) => void];
+
 /** 285: the newest version of the package's own settings this page knows: the one it read, or the one its own last
- *  change returned (until the reload lands), so a second change right after the first is not a conflict with itself. */
-export function useOwnSettingsVersion(view: WorkpackageView): [number | undefined, (answer: unknown) => void] {
+ *  change returned (until the reload lands), so a second change right after the first is not a conflict with itself;
+ *  a reload bringing a newer one (someone else's change) wins. Controls shown side by side share one (`PackageControls`). */
+export function useOwnSettingsVersion(view: WorkpackageView): OwnSettingsVersion {
   const [own, setOwn] = useState<number | undefined>(undefined);
   const read = view.workpackage.meta_revision;
   const newest = own !== undefined && (read === undefined || own > read) ? own : read;
@@ -26,7 +30,8 @@ export function useOwnSettingsVersion(view: WorkpackageView): [number | undefine
   return [newest, learn];
 }
 
-export function WorkpackageActions({ view, onChanged }: { view: WorkpackageView; onChanged: () => void }) {
+export function WorkpackageActions({ view, onChanged, own }: { view: WorkpackageView; onChanged: () => void;
+  own?: OwnSettingsVersion }) {
   useLocale();
   const wp = view.workpackage;
   // 231 (A6): a case's container takes no documents (its case reads its record)
@@ -47,7 +52,8 @@ export function WorkpackageActions({ view, onChanged }: { view: WorkpackageView;
     setMode("menu");
     setError(null);
   };
-  const [meta, learn] = useOwnSettingsVersion(view);  // 285: the version of the package's own settings
+  const local = useOwnSettingsVersion(view);
+  const [meta, learn] = own ?? local;  // 285: the version of the package's own settings (shared beside the owner picker)
   const act = async (fn: () => Promise<unknown>, after: () => void = onChanged) => {
     setBusy(true);
     setError(null);

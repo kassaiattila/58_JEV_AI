@@ -22,7 +22,7 @@ import { scopeText } from "./PackageScope";
 import { ResultStage } from "./ResultStage";
 import { ReviewWorkspace } from "./ReviewWorkspace";
 import { StartConfirm } from "./StartConfirm";
-import { useOwnSettingsVersion, WorkpackageActions } from "./WorkpackageActions";
+import { useOwnSettingsVersion, WorkpackageActions, type OwnSettingsVersion } from "./WorkpackageActions";
 
 // 231 (C1c): the processes whose case may read this package (until then the email routing's own offer)
 const PackageIntake = lazyPage(() => import("../elements/ProcessStart").then((m) => m.PackageIntake));
@@ -58,13 +58,21 @@ export function nextStepText(view: WorkpackageView): string {
   return stepLabel(view.next.code, view.next.params, view.next.label);
 }
 
+/** 285: the owner picker and the batch menu side by side, sharing the version their own changes returned, so an owner
+ *  picked right after a rename (before the reload lands) is not refused as someone else's change. */
+export function PackageControls({ view, onChanged }: { view: WorkpackageView; onChanged: () => void }) {
+  const own = useOwnSettingsVersion(view);
+  return <><OwnerPicker view={view} onChanged={onChanged} own={own} /><WorkpackageActions view={view} onChanged={onChanged} own={own} /></>;
+}
+
 /** 061: the work package's owner, from the list of names (the „Saját csomagjaim” (My work packages) filter uses it). */
-export function OwnerPicker({ view, onChanged }: { view: WorkpackageView; onChanged: () => void }) {
+export function OwnerPicker({ view, onChanged, own }: { view: WorkpackageView; onChanged: () => void; own?: OwnSettingsVersion }) {
   useLocale();
   const users = useLoad("users", api.users);
   useEvent(USERS_EVENT, users.reload);
   const [error, setError] = useState<string | null>(null);
-  const [meta, learn] = useOwnSettingsVersion(view);  // 285
+  const local = useOwnSettingsVersion(view);
+  const [meta, learn] = own ?? local;  // 285: shared beside the batch menu
   const owner = view.workpackage.owner ?? "";
   const list = users.data?.users ?? [];
   const options = [{ value: "", label: t("no owner") }, ...list.map((u) => ({ value: u, label: u }))];
@@ -156,7 +164,7 @@ export function WorkpackageDetail({ route, wpId }: { route: Extract<Route, { vie
     <>
       <PageHeader compact crumbs={crumbs} title={workpackage.name}
         summary={<>{summary}{scopeOf}{workflowOf}</>} actionsSlot={setSlot}
-        actions={<><OwnerPicker view={view} onChanged={wp.reload} /><WorkpackageActions view={view} onChanged={wp.reload} /></>} />
+        actions={<PackageControls view={view} onChanged={wp.reload} />} />
       <PageActionsSlot value={slot}><BatchStages view={view} route={route} onChanged={wp.reload} /></PageActionsSlot>
     </>
   );

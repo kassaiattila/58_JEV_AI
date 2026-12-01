@@ -8,7 +8,7 @@ import { api, ApiError, setActor, type WatchedFolder, type WorkpackageView } fro
 import { setLanguage } from "./i18n";
 import hungarian from "./i18n/hu-native.json";
 import { WorkpackageActions } from "./views/WorkpackageActions";
-import { OwnerPicker } from "./views/WorkpackageDetail";
+import { OwnerPicker, PackageControls } from "./views/WorkpackageDetail";
 import { FoldersPanel } from "./views/settings/FoldersPanel";
 import { UsersPanel } from "./views/settings/UsersPanel";
 
@@ -162,11 +162,12 @@ describe("saving again after a conflict, and right after an own save", () => {
     render(<FoldersPanel item="wf-0000000001" />);
     const sheet = await screen.findByRole("region", { name: "Incoming" });
     fireEvent.click(within(sheet).getByRole("checkbox", { name: hu["Include subfolders"] }));
+    fireEvent.click(within(sheet).getByRole("checkbox", { name: hu["Active (state)"] }));  // two changes of the person's
     fireEvent.click(within(sheet).getByRole("button", { name: hu["Save"] }));
     await within(sheet).findByRole("alert");
     await waitFor(() => expect(folders).toHaveBeenCalledTimes(2));
     fireEvent.click(within(sheet).getByRole("button", { name: hu["Save"] }));
-    await waitFor(() => expect(save).toHaveBeenLastCalledWith([{ ...theirs, recursive: true }], "fedcba9876543210"));
+    await waitFor(() => expect(save).toHaveBeenLastCalledWith([{ ...theirs, recursive: true, enabled: false }], "fedcba9876543210"));
   });
 
   it("a work folder saved right after an own save is sent with the version that save returned", async () => {
@@ -219,6 +220,86 @@ describe("saving again after a conflict, and right after an own save", () => {
     await user.click(screen.getByRole("button", { name: hu["Manage batch"] }));
     await user.click(screen.getByRole("button", { name: hu["Hide from the list"] }));
     expect(hidden).toHaveBeenCalledWith("wp-1", 5);
+  });
+
+  it("a reload bringing someone else's newer version wins over the one the own change returned", async () => {
+    const answered = view();
+    answered.workpackage = { ...answered.workpackage, meta_revision: 5 };
+    vi.spyOn(api, "renameWorkpackage").mockResolvedValue(answered);
+    const hidden = vi.spyOn(api, "archiveWorkpackage").mockResolvedValue(answered);
+    const shown = render(<WorkpackageActions view={view()} onChanged={vi.fn()} />);
+    await rename("Renamed");
+    const later = view();
+    later.workpackage = { ...later.workpackage, meta_revision: 7 };  // reloaded after someone else's change
+    shown.rerender(<WorkpackageActions view={later} onChanged={vi.fn()} />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: hu["Manage batch"] }));
+    await user.click(screen.getByRole("button", { name: hu["Hide from the list"] }));
+    expect(hidden).toHaveBeenCalledWith("wp-1", 7);
+  });
+
+  it("the owner picker too takes a reload's newer version over the one its own change returned", async () => {
+    vi.spyOn(api, "users").mockResolvedValue({ users: ["Minta Anna", "Teszt Elek"], version: VERSION });
+    const answered = view();
+    answered.workpackage = { ...answered.workpackage, meta_revision: 5 };
+    const owner = vi.spyOn(api, "setOwner").mockResolvedValue(answered);
+    const shown = render(<OwnerPicker view={view()} onChanged={vi.fn()} />);
+    const user = userEvent.setup();
+    const pick = async (name: string) => {
+      await user.click(await screen.findByRole("button", { name: new RegExp(hu["Assignee"]) }));
+      await user.click(await screen.findByRole("option", { name }));
+    };
+    await pick("Minta Anna");
+    const later = view();
+    later.workpackage = { ...later.workpackage, meta_revision: 7 };
+    shown.rerender(<OwnerPicker view={later} onChanged={vi.fn()} />);
+    await pick("Teszt Elek");
+    expect(owner).toHaveBeenLastCalledWith("wp-1", "Teszt Elek", 7);
+  });
+
+  it("an owner picked right after a rename in the menu beside it is sent with the version the rename returned", async () => {
+    vi.spyOn(api, "users").mockResolvedValue({ users: ["Minta Anna"], version: VERSION });
+    const answered = view();
+    answered.workpackage = { ...answered.workpackage, meta_revision: 5 };
+    vi.spyOn(api, "renameWorkpackage").mockResolvedValue(answered);
+    const owner = vi.spyOn(api, "setOwner").mockResolvedValue(answered);
+    render(<PackageControls view={view()} onChanged={vi.fn()} />);  // the page has not reloaded yet
+    await rename("Renamed");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: new RegExp(hu["Assignee"]) }));
+    await user.click(await screen.findByRole("option", { name: "Minta Anna" }));
+    expect(owner).toHaveBeenCalledWith("wp-1", "Minta Anna", 5);
+  });
+
+  it("any other refusal is shown as it is, without reloading, by the owner picker and both lists", async () => {
+    const refusal = () => new ApiError(422, "invalid", "a synthetic refusal");
+    const users = vi.spyOn(api, "users").mockResolvedValue({ users: ["Minta Anna"], version: VERSION });
+    vi.spyOn(api, "setOwner").mockRejectedValue(refusal());
+    const changed = vi.fn();
+    const picker = render(<OwnerPicker view={view()} onChanged={changed} />);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: new RegExp(hu["Assignee"]) }));
+    await user.click(await screen.findByRole("option", { name: "Minta Anna" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("a synthetic refusal");
+    expect(changed).not.toHaveBeenCalled();
+    picker.unmount();
+    users.mockClear();
+    vi.spyOn(api, "saveUsers").mockRejectedValue(refusal());
+    const list = render(<UsersPanel item="new" />);
+    await user.type(await screen.findByLabelText(hu["New name"]), "Teszt Elek");
+    await waitFor(() => expect((screen.getByRole("button", { name: hu["Add entry"] }) as HTMLButtonElement).disabled).toBe(false));
+    await user.click(screen.getByRole("button", { name: hu["Add entry"] }));
+    expect((await screen.findByRole("alert")).textContent).toBe("a synthetic refusal");
+    expect(users).toHaveBeenCalledTimes(1);  // not reloaded
+    list.unmount();
+    const folders = vi.spyOn(api, "folders").mockResolvedValue({ folders: [FOLDER], roots: [], version: VERSION });
+    vi.spyOn(api, "saveFolders").mockRejectedValue(new ApiError(403, "forbidden_path", "outside"));
+    render(<FoldersPanel item="wf-0000000001" />);
+    const sheet = await screen.findByRole("region", { name: "Incoming" });
+    fireEvent.click(within(sheet).getByRole("checkbox", { name: hu["Include subfolders"] }));
+    fireEvent.click(within(sheet).getByRole("button", { name: hu["Save"] }));
+    expect((await within(sheet).findByRole("alert")).textContent).toBe(hu["A path is outside the allowed locations (listed below)."]);
+    expect(folders).toHaveBeenCalledTimes(1);  // not reloaded
   });
 
   it("an owner picked right after another is sent with the version the first change returned", async () => {
