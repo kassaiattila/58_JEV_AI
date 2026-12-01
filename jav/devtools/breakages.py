@@ -15,25 +15,43 @@ A kit is JSON: `{"meta": {"stage": "284", "note": "..."}, "breakages": [{"id": .
 "new": ..., "tests": [...], "why": ...}]}`. `old` is the exact text the breakage replaces (it must occur once in
 `file`), `new` its replacement, `tests` the test paths or node ids that must fail with it.
 
+286: tests under `ui/` run with the UI's own vitest (in `ui/`, through its JSON report): failing tests catch a
+breakage, a test file that cannot load or no test at all is its error, as pytest's codes are read. A breakage names UI
+tests or Python tests, never both. Before each breakage is applied, a note with the file's original text is written
+(`runs/breakages/in-progress.json`) and removed once the file is back; a run stopped in between (the machine stopped
+one for memory on 2026-12-01 and left a breakage in the source) leaves the note, and the next `run` or `check`, or
+`restore`, puts the file back from it, but only when the file still holds exactly what the breakage made of it. One run
+at a time in a folder (a lock beside the note).
+
 Layer: development tool; it edits only the files a kit names, one breakage at a time, and puts each back from the copy
 it read (never with git), refusing to start while such a file has uncommitted changes, so that an interrupted run is
-visible in `git status` and can be undone by hand.
+visible in `git status`, and is put back from the note it left.
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import os
 import subprocess
 import sys
+import tempfile
+import time
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from jav.core import jsonfile, lock
 from jav.core.config import PROJECT_ROOT
 
 Runner = Callable[[Sequence[str]], tuple[int, str]]  # the tests to run -> pytest's exit code (0: pass) and output
 FAILED = 1  # pytest's exit code when tests ran and some failed: the only code that catches a breakage
+NOT_RUN = 2  # the code a UI run gets when its tests could not run (pytest's for an interrupted or broken collection)
+UI_PREFIX = "ui/"  # 286: a test under it is the UI's, run with vitest
+NOTE = Path("runs") / "breakages" / "in-progress.json"  # 286: the original of the file a breakage is applied to
+RUN_LOCK = Path("runs") / "breakages" / "run.lock"
+TESTS_TIMEOUT_S = 15 * 60  # 286: one breakage's tests; a kit's sets take seconds, a looping breakage forever
 
 
 class BreakageError(ValueError):
@@ -85,6 +103,10 @@ def load(paths: Sequence[Path], root: Path = PROJECT_ROOT) -> list[Breakage]:
             if not (isinstance(entry["old"], str) and entry["old"] and isinstance(entry["new"], str)
                     and entry["old"] != entry["new"]):
                 raise BreakageError(f"{path}: breakage {entry['id']} needs a non-empty 'old' and a different 'new'")
+            if len({is_ui_test(t) for t in tests}) > 1:
+                raise BreakageError(f"{path}: breakage {entry['id']} names UI and Python tests: make them two breakages")
+            if any(is_ui_test(t) and "::" in t for t in tests):
+                raise BreakageError(f"{path}: breakage {entry['id']} names a UI test by a node id: name its file")
             for named in (entry["file"], *(t.split("::", 1)[0] for t in tests)):
                 if not (root / named).resolve().is_relative_to(root.resolve()):
                     raise BreakageError(f"{path}: breakage {entry['id']} names a path outside the repository: {named}")
@@ -146,11 +168,110 @@ def _one_line(text: str, code: int, limit: int = 200) -> str:
 
 
 def pytest_runner(root: Path = PROJECT_ROOT) -> Runner:
+    """pytest on the tests; 286: within `TESTS_TIMEOUT_S` (a breakage that makes the code loop would hold the run, the
+    breakage in its file and the run's lock for good), a run past it stopped with every process it started and counted
+    as an error of the breakage."""
     def run(tests: Sequence[str]) -> tuple[int, str]:
-        done = subprocess.run([sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", *tests], cwd=root,
-                              capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
-        return done.returncode, done.stdout + done.stderr
+        from jav.devtools import preflight  # loaded only when tests run: the check needs none of it
+
+        done = preflight.run_bounded([sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", *tests],
+                                     cwd=root, timeout=TESTS_TIMEOUT_S)
+        return done.returncode, (done.stdout or "") + (done.stderr or "")
     return run
+
+
+def is_ui_test(test: str) -> bool:
+    """286: a test path under `ui/` (the UI's tests, run with vitest)."""
+    return test.replace("\\", "/").startswith(UI_PREFIX)
+
+
+def vitest_code(report: Path, returncode: int) -> int:
+    """286: a vitest run read as pytest's codes: 1 when tests ran and some failed, 0 when every test passed, and
+    `NOT_RUN` when no report was written, no test ran, or a test file could not load (as pytest's collection error,
+    an error of the breakage, never a catch)."""
+    try:
+        data = json.loads(report.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return NOT_RUN
+    results = data.get("testResults") if isinstance(data, dict) else None
+    if not isinstance(results, list) or not data.get("numTotalTests"):
+        return NOT_RUN
+    if any(isinstance(r, dict) and r.get("status") == "failed" and not r.get("assertionResults") for r in results):
+        return NOT_RUN
+    if data.get("numFailedTests"):
+        return FAILED
+    return 0 if returncode == 0 else NOT_RUN
+
+
+def vitest_runner(root: Path = PROJECT_ROOT) -> Runner:
+    """286: runs UI tests (`ui/...` paths) with the UI's own vitest in `ui/` (never through npx), in two processes as
+    the full check does, within `TESTS_TIMEOUT_S`, and answers with pytest's codes (`vitest_code`) and vitest's output."""
+    ui = root / "ui"
+
+    def run(tests: Sequence[str]) -> tuple[int, str]:
+        from jav.devtools import preflight  # loaded only when tests run
+
+        vitest = preflight.local_bin(ui, "vitest")
+        if vitest is None:
+            return NOT_RUN, "the UI's vitest is not installed in ui/node_modules (npm ci)"
+        with tempfile.TemporaryDirectory() as folder:
+            report = Path(folder) / "vitest.json"
+            done = preflight.run_bounded([str(vitest), "run", "--maxWorkers=2", "--reporter=default", "--reporter=json",
+                                          f"--outputFile.json={report}",
+                                          *(t.replace("\\", "/")[len(UI_PREFIX):] for t in tests)],
+                                         cwd=ui, timeout=TESTS_TIMEOUT_S)
+            return vitest_code(report, done.returncode), (done.stdout or "") + (done.stderr or "")
+    return run
+
+
+def default_runner(root: Path = PROJECT_ROOT) -> Runner:
+    """286: pytest for Python tests, vitest for the UI's (`load` keeps a breakage's tests to one kind)."""
+    python, ui = pytest_runner(root), vitest_runner(root)
+
+    def run(tests: Sequence[str]) -> tuple[int, str]:
+        return (ui if is_ui_test(tests[0]) else python)(tests)
+    return run
+
+
+def _text_digest(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _note(root: Path, b: Breakage, original: str, broken: str) -> None:
+    """286: the note of a breakage about to be applied, written whole before the file is touched."""
+    jsonfile.write_atomic(root / NOTE, {"id": b.id, "kit": b.kit, "file": b.file, "original": original,
+                                        "broken_sha256": _text_digest(broken), "pid": os.getpid(),
+                                        "started": time.strftime("%Y-%m-%dT%H:%M:%S")})
+
+
+def restore_left(root: Path = PROJECT_ROOT) -> str | None:
+    """286: puts back a breakage a stopped run left, from its note: only when the file still holds exactly what the
+    breakage made of it (anything else is someone's later work, and is refused with where the original is). Returns
+    what was done, or None when no note is left. The caller holds the folder's run lock."""
+    note = root / NOTE
+    if not note.exists():
+        return None
+    try:
+        left = json.loads(note.read_text(encoding="utf-8"))
+        file, original, broken_sha256 = str(left["file"]), left["original"], left["broken_sha256"]
+        if not isinstance(original, str):
+            raise TypeError("the original is not text")
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise BreakageError(f"the note of a stopped breakage run cannot be read ({note}, {type(exc).__name__}): look at "
+                            "`git diff`, undo a breakage left in place by hand, then delete the note") from exc
+    path = root / file
+    if not path.resolve().is_relative_to(root.resolve()):
+        raise BreakageError(f"the note of a stopped breakage run names a file outside the repository: {file} ({note})")
+    now = _read(path) if path.is_file() else None
+    if now == original:
+        note.unlink()
+        return f"{file} was already back after a stopped run; its note is removed"
+    if now is not None and _text_digest(now) == broken_sha256:
+        _write(path, original)
+        note.unlink()
+        return f"{file} put back: a stopped run had left the breakage {left.get('id')} in it"
+    raise BreakageError(f"{file} changed after a stopped run left the breakage {left.get('id')} in it: nothing put back; "
+                        f"its original is the 'original' of {note}; undo the breakage by hand, then delete the note")
 
 
 def _tail(output: str, lines: int = 12) -> str:
@@ -161,8 +282,19 @@ def run(breakages: Sequence[Breakage], *, root: Path = PROJECT_ROOT, runner: Run
         check_git: bool = True) -> list[Outcome]:
     """Every breakage applied alone and its tests run; each file is put back from its copy, whatever happens.
     `BreakageError` before anything is broken: a stale line, a file with uncommitted changes, or tests that fail
-    without any breakage (then every breakage would look caught)."""
-    run_tests = runner or pytest_runner(root)
+    without any breakage (then every breakage would look caught). 286: one run at a time in a folder; a breakage a
+    stopped run left is put back first (`restore_left`, said on the output), and each breakage's note is kept while it
+    is applied."""
+    try:
+        with lock.single_instance(root / RUN_LOCK):
+            if done := restore_left(root):
+                print(f"note: {done}")
+            return _run(breakages, root=root, run_tests=runner or default_runner(root), check_git=check_git)
+    except lock.AlreadyRunning:
+        raise BreakageError("another breakage run is going in this folder; run one at a time") from None
+
+
+def _run(breakages: Sequence[Breakage], *, root: Path, run_tests: Runner, check_git: bool) -> list[Outcome]:
     files = sorted({b.file for b in breakages})
     if check_git and (dirty := uncommitted(files, root)):  # first: a breakage an interrupted run left shows here
         raise BreakageError(f"files with uncommitted changes: {', '.join(dirty)} (commit them first; if a run was "
@@ -178,28 +310,51 @@ def run(breakages: Sequence[Breakage], *, root: Path = PROJECT_ROOT, runner: Run
     for b in breakages:
         path = root / b.file
         original = _read(path)
+        broken = original.replace(b.old, b.new, 1)
+        _note(root, b, original, broken)  # 286: before the file is touched, so a stopped run can be undone
         try:
-            _write(path, original.replace(b.old, b.new, 1))
+            _write(path, broken)
             code, output = run_tests(list(b.tests))
         finally:
             _write(path, original)
+            (root / NOTE).unlink(missing_ok=True)  # only once the file is back: a failed write keeps the note
         status = "caught" if code == FAILED else "missed" if code == 0 else "error"
         outcomes.append(Outcome(b, status, _tail(output) if status == "error" else ""))
     return outcomes
 
 
 def main(argv: Sequence[str] | None = None, *, root: Path = PROJECT_ROOT, runner: Runner | None = None) -> int:
-    """0: every breakage caught (or, for `check`, every line in place); 1: one missed or in error; 2: refused."""
+    """0: every breakage caught (or, for `check`, every line in place; for `restore`, nothing left or put back); 1: one
+    missed or in error; 2: refused."""
     parser = argparse.ArgumentParser(prog="python -m jav.devtools.breakages", description="Run a stage's deliberate breakages (284, W7).")
     sub = parser.add_subparsers(dest="command", required=True)
     for name, text in (("run", "apply each breakage alone and run its tests"),
                        ("check", "only check that every breakage's line is still in its file once")):
         p = sub.add_parser(name, help=text)
         p.add_argument("kits", nargs="+", type=Path)
+    sub.add_parser("restore", help="put back a breakage a stopped run left in place, from the note it left")
     args = parser.parse_args(argv)
+    if args.command == "restore":  # 286
+        try:
+            with lock.single_instance(root / RUN_LOCK):
+                done = restore_left(root)
+        except lock.AlreadyRunning:
+            print("refused: another breakage run is going in this folder")
+            return 2
+        except BreakageError as exc:
+            print(f"refused: {exc}")
+            return 2
+        print(done or "no breakage left by a stopped run")
+        return 0
     try:
         breakages = load([k if k.is_absolute() else root / k for k in args.kits], root)
         if args.command == "check":
+            try:  # 286: a breakage a stopped run left is put back from its note first
+                with lock.single_instance(root / RUN_LOCK):
+                    if done := restore_left(root):
+                        print(f"note: {done}")
+            except lock.AlreadyRunning:
+                print("note: another breakage run is going in this folder; the breakage it applies shows as left")
             try:  # a breakage an interrupted run left shows as an uncommitted change
                 dirty = uncommitted(sorted({b.file for b in breakages}), root)
             except BreakageError as exc:  # no repository or no git: said, then lines are only counted

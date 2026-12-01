@@ -238,8 +238,10 @@ def test_a_list_version_must_look_like_one(env):
 
 
 def test_only_a_packages_two_versions_can_be_read_or_stepped(env):
-    """The shared helper takes the column by name: anything but the two versions is refused before any SQL runs."""
+    """The shared helper takes the column by name: anything but the two versions is refused before any SQL runs, a real
+    column (whose SELECT would succeed) and a missing one (whose SELECT would fail with another error) alike."""
     c = env["client"]
     wp = _wp(c, env["folder"])
-    with store.connect() as conn, pytest.raises(ValueError, match="not a version of a work package"):
-        work._versioned(conn, wp["id"], "name", None, step=False)
+    for column in ("name", "no_such_column"):
+        with store.connect() as conn, pytest.raises(ValueError, match="not a version of a work package"):
+            work._versioned(conn, wp["id"], column, None, step=False)

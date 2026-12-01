@@ -20,6 +20,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from xml.etree import ElementTree
@@ -107,6 +108,13 @@ def _bounded(cmd: list[str], *, timeout: int, cwd: Path, env: dict[str, str] | N
                                                (err or "") + f"\nstopped after {timeout // 60} minutes without finishing")
 
 
+def run_bounded(cmd: list[str], *, timeout: int, cwd: Path,
+                env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+    """286: a command with a time limit, for the other development tools (the breakage tool's test runs): past it the
+    command and every process it started are stopped, and the result has the code `TIMED_OUT`."""
+    return _bounded(cmd, timeout=timeout, cwd=cwd, env=env)
+
+
 def _stop_tree(proc: subprocess.Popen[str]) -> None:
     """272 (K5): the process and every process it started (Windows: `taskkill /T`; elsewhere its session's group)."""
     if os.name == "nt":
@@ -130,22 +138,33 @@ def log_folder() -> Path:
     return folder
 
 
-def run_pytest(folder: Path | None = None, *, root: Path = PROJECT_ROOT, env: dict[str, str] | None = None) -> tuple[bool, str]:
+def run_pytest(folder: Path | None = None, *, root: Path = PROJECT_ROOT, env: dict[str, str] | None = None,
+               files: Sequence[str] | None = None, max_workers: int | None = None,
+               prune: bool = True) -> tuple[bool, str]:
     """`pytest tests/ -q` in a subprocess; returns the summary line, and on a failure the failed tests' names too (086:
     an intermittent failure could not be identified from the summary line alone). 092 (audit T1): the raw output and a
     JUnit file are kept under `runs/preflight/<timestamp>/` (the latest `KEEP_LOGS`); a failure names the folder. 231: `root`
-    and `env` run it in another working tree (`jav/devtools/test_worktree.py`)."""
+    and `env` run it in another working tree (`jav/devtools/test_worktree.py`). 286: `files` runs those test files
+    instead of the whole folder (one part of the suite; an empty list is refused, since pytest would then run
+    everything), and `max_workers` caps the processes (a part runs in fewer, to need less memory); without `prune` the
+    older log folders are left to the caller (the test worktree keeps every run of the code state it tests)."""
+    if files is not None and not files:
+        raise ValueError("no test files to run: an empty part would run the whole suite")
     folder = folder or log_folder()
     workers = parallel_workers()
+    if max_workers is not None:  # fewer than two processes gain nothing over one
+        workers = min(workers, max_workers)
+        workers = workers if workers >= 2 else 0
     # 189: in several processes, each free test going to the first idle one, and with the slowest tests listed
     parallel = ["-n", str(workers), "--dist", "worksteal"] if workers else []
     r = _bounded(
-        [sys.executable, "-m", "pytest", "tests/", "-q", "-p", "no:cacheprovider", "-rfE", *parallel,
+        [sys.executable, "-m", "pytest", *(files if files is not None else ["tests/"]), "-q", "-p", "no:cacheprovider", "-rfE", *parallel,
          f"--durations={SLOWEST_SHOWN}", f"--junitxml={folder / 'junit.xml'}", "-o", f"faulthandler_timeout={STUCK_TEST_S}"],
         cwd=root, env=env, timeout=PYTEST_TIMEOUT_S,
     )
     (folder / "pytest.txt").write_text((r.stdout or "") + (f"\n--- stderr ---\n{r.stderr}" if r.stderr else ""), encoding="utf-8")
-    _prune_logs(folder.parent)
+    if prune:
+        _prune_logs(folder.parent)
     lines = [ln for ln in (r.stdout or "").splitlines() if ln.strip()]
     summary = _stopped(r, "pytest", PYTEST_TIMEOUT_S) or (lines[-1] if lines else (r.stderr or "").strip()[-200:])
     failed = [ln.split(" - ")[0] for ln in lines if ln.startswith(("FAILED ", "ERROR "))]
@@ -156,9 +175,14 @@ def run_pytest(folder: Path | None = None, *, root: Path = PROJECT_ROOT, env: di
     return r.returncode == 0, summary
 
 
+def log_folders(root: Path) -> list[Path]:
+    """The timestamped log folders under `root`, oldest first (286: the test worktree prunes its own with them)."""
+    return sorted(p for p in root.iterdir() if p.is_dir() and _LOG_DIR.match(p.name))
+
+
 def _prune_logs(root: Path) -> None:
     """Keeps the latest `KEEP_LOGS` timestamped log folders; anything else in the folder is left alone."""
-    logs = sorted(p for p in root.iterdir() if p.is_dir() and _LOG_DIR.match(p.name))
+    logs = log_folders(root)
     for old in logs[:-KEEP_LOGS]:
         shutil.rmtree(old)
 
@@ -182,29 +206,56 @@ def local_bin(ui_dir: Path, name: str) -> Path | None:
     return None
 
 
-def run_ui_checks(folder: Path | None = None, *, ui_dir: Path = UI_DIR) -> tuple[bool, str] | None:
+def run_ui_checks(folder: Path | None = None, *, ui_dir: Path = UI_DIR,
+                  shard: tuple[int, int] | None = None) -> tuple[bool, str] | None:
     """The UI (040 K3): `tsc --noEmit` + (265, code review UI-14) ESLint + `vitest run` + (057) translation completeness
     (`scripts/check-i18n.mjs` and `--audit`). Skipped (None) if the Node dependencies are not installed. 149: the vitest output and a JUnit file are
     kept next to the pytest log, and a failure names the failed tests and the folder (an intermittent UI failure could
-    not be identified before)."""
+    not be identified before). 286: `shard` (K, N) runs only the K-th of N parts of the UI tests (vitest's `--shard`);
+    the type check, ESLint and the translations run once, with part 1."""
     if not (ui_dir / "node_modules").is_dir():
         return None
     tsc_bin, vitest_bin = local_bin(ui_dir, "tsc"), local_bin(ui_dir, "vitest")
     if tsc_bin is None or vitest_bin is None:
         return False, "the UI's tsc or vitest is not installed in ui/node_modules (npm ci)"
+    static = shard is None or shard[0] == 1
+    if static and (failed := _ui_static_checks(ui_dir, tsc_bin)) is not None:
+        return False, failed
+    folder = folder or log_folder()
+    junit = folder / "vitest-junit.xml"
+    r = _bounded(
+        [str(vitest_bin), "run", f"--maxWorkers={UI_TEST_WORKERS}", *([f"--shard={shard[0]}/{shard[1]}"] if shard else []),
+         "--reporter=default", "--reporter=junit", f"--outputFile.junit={junit}"],
+        cwd=ui_dir, timeout=UI_STEP_TIMEOUT_S,
+    )
+    (folder / "vitest.txt").write_text((r.stdout or "") + (f"\n--- stderr ---\n{r.stderr}" if r.stderr else ""), encoding="utf-8")
+    tests = next((ln.strip() for ln in (r.stdout or "").splitlines() if ln.strip().startswith("Tests")), "")
+    done = "type check, ESLint and translations OK" if static else "type check, ESLint and translations: with part 1"
+    part = f"part {shard[0]}/{shard[1]}: " if shard else ""
+    summary = f"{done}; {part}{_stopped(r, 'vitest', UI_STEP_TIMEOUT_S) or re.sub(r'\s+', ' ', tests) or 'vitest: no summary'}"
+    if r.returncode != 0:
+        failed_tests = _failed_ui_tests(junit)
+        if failed_tests:
+            summary += "; " + ", ".join(failed_tests[:5]) + (f" (+{len(failed_tests) - 5})" if len(failed_tests) > 5 else "")
+        summary += f"; log: {folder}"
+    return r.returncode == 0, summary
+
+
+def _ui_static_checks(ui_dir: Path, tsc_bin: Path) -> str | None:
+    """The UI's type check, ESLint and translation completeness; the first failure's summary, or None when all pass."""
     tsc = _bounded([str(tsc_bin), "--noEmit"], cwd=ui_dir, timeout=UI_STEP_TIMEOUT_S)
     if tsc.returncode != 0:
         first = next((ln for ln in (tsc.stdout or "").splitlines() if ln.strip()), "tsc error")
-        return False, _stopped(tsc, "type check", UI_STEP_TIMEOUT_S) or f"type check: {first[:160]}"
+        return _stopped(tsc, "type check", UI_STEP_TIMEOUT_S) or f"type check: {first[:160]}"
     eslint_bin = local_bin(ui_dir, "eslint")
     if eslint_bin is None:
-        return False, "the UI's eslint is not installed in ui/node_modules (npm ci)"
+        return "the UI's eslint is not installed in ui/node_modules (npm ci)"
     lint = _bounded([str(eslint_bin), "."], cwd=ui_dir, timeout=UI_STEP_TIMEOUT_S)
     if lint.returncode != 0:
         said = [ln.strip() for ln in (lint.stdout or lint.stderr or "").splitlines() if ln.strip()]
         first = next((ln for ln in said if " error " in f" {ln} "), said[0] if said else "eslint error")
-        return False, (_stopped(lint, "ESLint", UI_STEP_TIMEOUT_S)
-                       or f"ESLint: {(said[-1] if said else '')[:80]} - {first[:120]}")
+        return (_stopped(lint, "ESLint", UI_STEP_TIMEOUT_S)
+                or f"ESLint: {(said[-1] if said else '')[:80]} - {first[:120]}")
     node = shutil.which("node")
     for extra in (["--audit"], []):
         if node is None:
@@ -212,34 +263,23 @@ def run_ui_checks(folder: Path | None = None, *, ui_dir: Path = UI_DIR) -> tuple
         i18n = _bounded([node, "scripts/check-i18n.mjs", *extra], cwd=ui_dir, timeout=UI_STEP_TIMEOUT_S)
         if i18n.returncode != 0:
             last = [ln for ln in (i18n.stderr or "").splitlines() if ln.strip()]
-            return False, (_stopped(i18n, "translations", UI_STEP_TIMEOUT_S)
-                           or f"translations: {(last[-1] if last else 'check-i18n error')[:160]}")
-    folder = folder or log_folder()
-    junit = folder / "vitest-junit.xml"
-    r = _bounded(
-        [str(vitest_bin), "run", f"--maxWorkers={UI_TEST_WORKERS}", "--reporter=default", "--reporter=junit",
-         f"--outputFile.junit={junit}"],
-        cwd=ui_dir, timeout=UI_STEP_TIMEOUT_S,
-    )
-    (folder / "vitest.txt").write_text((r.stdout or "") + (f"\n--- stderr ---\n{r.stderr}" if r.stderr else ""), encoding="utf-8")
-    tests = next((ln.strip() for ln in (r.stdout or "").splitlines() if ln.strip().startswith("Tests")), "")
-    summary = f"type check, ESLint and translations OK; {_stopped(r, 'vitest', UI_STEP_TIMEOUT_S) or re.sub(r'\s+', ' ', tests) or 'vitest: no summary'}"
-    if r.returncode != 0:
-        failed = _failed_ui_tests(junit)
-        if failed:
-            summary += "; " + ", ".join(failed[:5]) + (f" (+{len(failed) - 5})" if len(failed) > 5 else "")
-        summary += f"; log: {folder}"
-    return r.returncode == 0, summary
+            return (_stopped(i18n, "translations", UI_STEP_TIMEOUT_S)
+                    or f"translations: {(last[-1] if last else 'check-i18n error')[:160]}")
+    return None
 
 
-def run_tests(folder: Path, *, root: Path = PROJECT_ROOT, env: dict[str, str] | None = None) -> tuple[tuple[bool, str], tuple[bool, str] | None]:
+def run_tests(folder: Path, *, root: Path = PROJECT_ROOT, env: dict[str, str] | None = None, python: bool = True,
+              ui: bool = True, files: Sequence[str] | None = None, max_workers: int | None = None, prune: bool = True,
+              shard: tuple[int, int] | None = None) -> tuple[tuple[bool, str] | None, tuple[bool, str] | None]:
     """189: pytest and the UI checks at the same time (both are subprocesses, each waited for in its own thread), their
     raw outputs in the same folder: (pytest's result, the UI's result or None when it is not installed). 231: `root`
-    and `env` run both in another working tree."""
+    and `env` run both in another working tree. 286: either half may be left out (its result is then None), and a
+    part's options go to `run_pytest` (`files`, `max_workers`, `prune`) and `run_ui_checks` (`shard`)."""
     with ThreadPoolExecutor(max_workers=2) as pool:
-        tests = pool.submit(run_pytest, folder, root=root, env=env)
-        ui = pool.submit(run_ui_checks, folder, ui_dir=root / "ui")
-        return tests.result(), ui.result()
+        tests = pool.submit(run_pytest, folder, root=root, env=env, files=files, max_workers=max_workers,
+                            prune=prune) if python else None
+        checks = pool.submit(run_ui_checks, folder, ui_dir=root / "ui", shard=shard) if ui else None
+        return (tests.result() if tests is not None else None), (checks.result() if checks is not None else None)
 
 
 def latest_handoff() -> tuple[Path | None, int]:
@@ -401,7 +441,9 @@ def preflight(*, skip_pytest: bool = False) -> int:
 
     if not skip_pytest:
         with full_run_lock():
-            (ok, summary), ui = run_tests(log_folder())
+            tests, ui = run_tests(log_folder())
+        assert tests is not None  # pytest runs unless told otherwise
+        ok, summary = tests
         results.append(("pytest", ok, summary))
         results.append(("interface", ui[0], ui[1]) if ui else ("interface", True, "skipped (ui/node_modules is not installed)"))
 

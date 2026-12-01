@@ -87,11 +87,17 @@ def cmd_preflight(args: argparse.Namespace) -> int:
 
 
 def cmd_test_worktree(args: argparse.Namespace) -> int:
-    """231: the full test suite in the separate test worktree, so the main working tree stays free meanwhile."""
+    """231: the full test suite in the separate test worktree, so the main working tree stays free meanwhile. 286: the
+    free memory and the running processes are said first; `--part` / `--ui-part` run one part of the Python or the
+    UI tests, and the end says which parts of the same code state are green so far."""
     from jav.devtools import test_worktree
 
+    if args.no_ui and args.ui_part:
+        print("no test run: --ui-part runs the UI tests; it cannot go with --no-ui")
+        return 2
+    print(test_worktree.memory_note(in_parts=bool(args.part or args.ui_part)), flush=True)
     try:
-        ok, lines, folder = test_worktree.run(ui=not args.no_ui)
+        ok, lines, folder = test_worktree.run(ui=not args.no_ui, part=args.part, ui_part=args.ui_part)
     except test_worktree.WorktreeError as exc:
         print(f"no test run: {exc}")
         return 2
@@ -99,6 +105,16 @@ def cmd_test_worktree(args: argparse.Namespace) -> int:
         print(line)
     print(f"log: {folder}")
     return 0 if ok else 1
+
+
+def _test_part(text: str) -> tuple[int, int]:
+    """286: a `K/N` part of `test-worktree`, refused by the parser when it is not one."""
+    from jav.devtools.test_worktree import parse_part
+
+    try:
+        return parse_part(text)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from None
 
 
 def cmd_stage_metrics(args: argparse.Namespace) -> int:
@@ -959,6 +975,12 @@ def register(sub) -> None:
     p.set_defaults(fn=cmd_preflight)
     p = sub.add_parser("test-worktree", help="the full test suite (pytest + UI) in a separate git worktree, with the uncommitted changes, so the main working tree stays free meanwhile")
     p.add_argument("--no-ui", action="store_true", help="pytest only")
+    p.add_argument("--part", type=_test_part, metavar="K/N",
+                   help="only the K-th of N parts of the Python tests, in fewer processes (a machine short of memory; "
+                        "run the parts one after another)")
+    p.add_argument("--ui-part", type=_test_part, metavar="K/N",
+                   help="only the K-th of N parts of the UI tests; part 1 also runs the type check, ESLint and the "
+                        "translations")
     p.set_defaults(fn=cmd_test_worktree)
     from jav.devtools.stage_metrics import GAP_MINUTES  # standard library only: cheap at start-up
 

@@ -10,7 +10,7 @@ Activated venv: `.\.venv\Scripts\Activate.ps1`; without it: `.venv\Scripts\pytho
 
 ```powershell
 python -m jav.cli preflight [--skip-pytest]      # session start: tests (Python in parallel, the UI beside it) + contract lint + engine matrix + configs + handoff + git + data guard + merge gate + the active Python environment + language guard + Ruff limit + state snapshot
-python -m jav.cli test-worktree [--no-ui]         # the full test suite in a separate git worktree with the uncommitted changes (run it in the background; logs: runs/test-worktree/)
+python -m jav.cli test-worktree [--no-ui] [--part K/N] [--ui-part K/N]   # the full test suite in a separate git worktree with the uncommitted changes (run it in the background; on a machine short of memory in parts, one after another, e.g. --part 1/8 ... 8/8 and --ui-part 1/3 ... 3/3; logs: runs/test-worktree/)
 python scripts/hooks/handoff_guard.py autopilot on --plan <plan> [--session <id>] | off | status   # the autopilot (`CLAUDE.md` §2.7); it belongs to one session
 pytest tests/                                     # offline tests; a single test: pytest tests/test_emails.py -k next_flow
 python smoke_test.py [--jev-budget-usd X]         # venv + keys; with a budget one live JEV call (never outside one)
@@ -38,7 +38,7 @@ python -m jav.cli backup [--with-docs] [--with-burr] [--copy-to <dir>] | burr-pr
 python -m jav.cli hooks-install | data-guard [--all]        # data guard: enable the git hooks (once per clone) | scan the tracked tree
 python -m jav.cli stage-metrics [--stages A,B] [--slices A=N] [--out F]   # each stage's duration, active time, conflicts and later fixes, from main's merges (free)
 python -m jav.devtools.merge_gate status <branch> | verdict-line <branch> | audit | override --sha S --decision "DECISIONS NNN" --reason R   # the merge gate (DEVELOPMENT §1); the review steps: jav-review-gate skill
-python -m jav.devtools.breakages run|check tests/breakages/<stage>-<name>.json ...   # a stage's deliberate breakages, each alone (DEVELOPMENT §2)
+python -m jav.devtools.breakages run|check tests/breakages/<stage>-<name>.json ... | restore   # a stage's deliberate breakages, each alone, the UI's with vitest; restore: put back what a stopped run left (DEVELOPMENT §2)
 python -m jav.cli deps-audit [--show]                       # known vulnerabilities in the pinned packages (weekly with the daily backup)
 python -m jav.devtools.capability_catalog                  # deterministic inventory of types and intents
 ```
