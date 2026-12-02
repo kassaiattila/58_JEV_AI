@@ -16,12 +16,15 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import subprocess
 import time
 import tomllib
 from pathlib import Path
 
 from jav.core.config import PROJECT_ROOT
+
+log = logging.getLogger(__name__)
 
 VERSION: str = tomllib.loads((PROJECT_ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
 
@@ -65,8 +68,11 @@ def ui_sources_newest(ui_root: Path) -> tuple[float, str] | None:
         for path in (top.rglob("*") if top.is_dir() else [top]):
             try:
                 st = path.stat()
-            except OSError:
+            except FileNotFoundError:
                 continue  # not there (no `public/`), or gone meanwhile
+            except OSError as exc:  # its time is unknown: said, and the others still count
+                log.warning("version: the UI source %s could not be read (%s: %s)", path, type(exc).__name__, exc)
+                continue
             if path.is_file() and (newest is None or st.st_mtime > newest[0]):
                 newest = (st.st_mtime, path.relative_to(ui_root).as_posix())
     return newest
@@ -77,8 +83,10 @@ def ui_build_stale(dist: Path, newest: tuple[float, str] | None) -> str | None:
     sources' newest file, from `ui_sources_newest`)."""
     try:
         built = (dist / "index.html").stat().st_mtime
-    except OSError:
+    except FileNotFoundError:
         return f"there is no UI build ({dist.name}/index.html); {BUILD_HINT}"
+    except OSError as exc:
+        return f"the UI build ({dist.name}/index.html) could not be read ({type(exc).__name__}: {exc}); {BUILD_HINT}"
     if newest is not None and newest[0] > built:
         return (f"the UI build ({_stamp(built)}) is older than its source {newest[1]} ({_stamp(newest[0])}); "
                 f"{BUILD_HINT}")

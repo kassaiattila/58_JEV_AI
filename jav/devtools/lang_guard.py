@@ -4,7 +4,7 @@ The owner decided on 2026-09-30 that code, comments, messages and codebase docum
 where it is data (document vocabulary printed on Hungarian invoices, UI translation files, synthetic test documents).
 While the existing Hungarian text is being converted, this guard works as a ratchet:
 
-- it counts the lines containing Hungarian letters in every tracked text file;
+- it counts the lines containing Hungarian letters in every tracked or new (not ignored) text file;
 - a file may not have more such lines than its entry in the baseline (`configs/lang_guard.json`), and a file without
   an entry may not have any;
 - `lang-guard --update` lowers the baseline after a conversion step; raising an entry needs an explicit

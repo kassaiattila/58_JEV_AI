@@ -475,8 +475,11 @@ def cmd_backup(args: argparse.Namespace) -> int:
     print(f"Backup: {m['dir']}" + (f" (older backups removed: {', '.join(m['removed'])})" if m.get("removed") else ""))
     for place, said in ((m, m.get("not_removed", [])), (m.get("copy") or {}, (m.get("copy") or {}).get("not_removed", []))):
         for name in said:  # 286 (release review): where it stays, locally or at the second location
-            print(f"warning: the old backup {name} in {Path(place['dir']).parent} could not be removed (a file open in it?); "
-                  "it stays")
+            where = Path(place["dir"]).parent
+            if name.endswith((backup.REMOVING, ".part")):  # 287: what a stopped run left, not a backup
+                print(f"warning: the leftover {name} in {where} could not be removed yet; a later backup tries again")
+            else:
+                print(f"warning: the old backup {name} in {where} could not be removed (a file open in it?); it stays")
     copy = m.get("copy")
     if copy:
         print(f"Copy: {copy['dir']} - " + ("checked" if copy["ok"] else f"ERROR: {copy.get('error')}"))

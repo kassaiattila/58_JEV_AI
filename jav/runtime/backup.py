@@ -321,7 +321,9 @@ def _local(root: Path, *, with_burr: bool, keep: int, docs_root: Path | None = N
                                           if x["integrity"] != "ok" and x.get("part") != FURTHER)
         (dest / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
     except BaseException:
-        shutil.rmtree(dest, ignore_errors=True)  # 066: remove a half-finished backup (it would not count for retention)
+        # 066: remove a half-finished backup (it would not count for retention); 287: renamed first, so a removal that
+        # stops half way leaves no stamp-named folder without its manifest (one that counted as a good backup)
+        _remove(dest)
         raise
     stuck: list[str] = []  # release review F2: the old backups the pruning could not remove, recorded, never silent
     if manifest["ok"]:
@@ -755,8 +757,14 @@ def _leftovers(root: Path, stuck: list[str] | None) -> list[str]:
             try:
                 if not path.is_dir() or time.time() - path.stat().st_mtime <= PART_STALE_S:
                     continue
-            except OSError:
+            except FileNotFoundError:
                 continue  # removed meanwhile (another run)
+            except OSError as exc:
+                log.warning("backup: the leftover %s could not be looked at, a later backup tries again: %s: %s", path,
+                            type(exc).__name__, exc)
+                if stuck is not None:
+                    stuck.append(name)
+                continue
         elif not (name.endswith(REMOVING) and _STAMP.match(name[:-len(REMOVING)]) and path.is_dir()):
             continue
         if stuck is not None and name in stuck:
@@ -791,8 +799,12 @@ def _sweep(path: Path, stuck: list[str] | None) -> bool:
     try:
         shutil.rmtree(path)
     except OSError as exc:
-        if not path.exists():
-            return True  # another run removed it meanwhile
+        try:
+            gone = not path.exists() and path.parent.is_dir()
+        except OSError:
+            gone = False
+        if gone:
+            return True  # another run removed it meanwhile (a second location out of reach is no removal)
         log.warning("backup: the leftover %s could not be removed yet, a later backup tries again: %s: %s", path,
                     type(exc).__name__, exc)
         if stuck is not None:

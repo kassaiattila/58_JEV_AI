@@ -128,7 +128,7 @@
   {
    "id": "start-warns",
    "file": "scripts/dev.ps1",
-   "old": "                if ($stale) { Write-Output \"warning: $stale\" }\n",
+   "old": "    if ($stale) { Write-Output \"warning: $stale\" }\n",
    "new": "",
    "tests": [
     "tests/test_ui_build_287.py"
@@ -189,7 +189,7 @@
   {
    "id": "part-gone-meanwhile-skipped",
    "file": "jav/runtime/backup.py",
-   "old": "            except OSError:\n                continue  # removed meanwhile (another run)",
+   "old": "            except FileNotFoundError:\n                continue  # removed meanwhile (another run)",
    "new": "            except FileExistsError:\n                continue  # removed meanwhile (another run)",
    "tests": [
     "tests/test_backup_leftovers_287.py"
@@ -229,8 +229,8 @@
   {
    "id": "sweep-gone-is-removed",
    "file": "jav/runtime/backup.py",
-   "old": "        if not path.exists():\n            return True  # another run removed it meanwhile\n",
-   "new": "",
+   "old": "        if gone:\n            return True",
+   "new": "        if False:\n            return True",
    "tests": [
     "tests/test_backup_leftovers_287.py"
    ],
@@ -315,6 +315,96 @@
     "tests/test_lang_guard_073.py"
    ],
    "why": "an ignored file is never scanned"
+  },
+  {
+   "id": "start-says-an-unreadable-answer",
+   "file": "scripts/dev.ps1",
+   "old": "    catch { Write-Output \"warning: the UI build check could not read the health answer: $($_.Exception.Message)\"; return }",
+   "new": "    catch { return }",
+   "tests": [
+    "tests/test_ui_build_287.py"
+   ],
+   "why": "an answer the start script cannot read is said"
+  },
+  {
+   "id": "start-checks-the-build",
+   "file": "scripts/dev.ps1",
+   "old": "                Show-UiBuildState $r.Content\n",
+   "new": "",
+   "tests": [
+    "tests/test_ui_build_287.py"
+   ],
+   "why": "the start script runs the check"
+  },
+  {
+   "id": "unreadable-source-logged",
+   "file": "jav/core/version.py",
+   "old": "                log.warning(\"version: the UI source %s could not be read (%s: %s)\", path, type(exc).__name__, exc)\n",
+   "new": "",
+   "tests": [
+    "tests/test_ui_build_287.py"
+   ],
+   "why": "a source that cannot be read is said"
+  },
+  {
+   "id": "unreadable-build-said",
+   "file": "jav/core/version.py",
+   "old": "    except FileNotFoundError:\n        return f\"there is no UI build",
+   "new": "    except OSError:\n        return f\"there is no UI build",
+   "tests": [
+    "tests/test_ui_build_287.py"
+   ],
+   "why": "a build that cannot be read is not called missing"
+  },
+  {
+   "id": "stale-copy-unreadable-named",
+   "file": "jav/runtime/backup.py",
+   "old": "                if stuck is not None:\n                    stuck.append(name)\n",
+   "new": "",
+   "tests": [
+    "tests/test_backup_leftovers_287.py"
+   ],
+   "why": "a stale copy whose time cannot be read is named"
+  },
+  {
+   "id": "out-of-reach-is-no-removal",
+   "file": "jav/runtime/backup.py",
+   "old": "            gone = not path.exists() and path.parent.is_dir()",
+   "new": "            gone = not path.exists()",
+   "tests": [
+    "tests/test_backup_leftovers_287.py"
+   ],
+   "why": "a lost second location is no removal"
+  },
+  {
+   "id": "half-finished-backup-renamed",
+   "file": "jav/runtime/backup.py",
+   "old": "        _remove(dest)\n        raise",
+   "new": "        shutil.rmtree(dest, ignore_errors=True)\n        raise",
+   "tests": [
+    "tests/test_backup_leftovers_287.py"
+   ],
+   "why": "a half-finished backup leaves no stamp-named folder"
+  },
+  {
+   "id": "command-words-a-leftover",
+   "file": "jav/cli/maintenance_cli.py",
+   "old": "            if name.endswith((backup.REMOVING, \".part\")):",
+   "new": "            if False:",
+   "tests": [
+    "tests/test_backup_leftovers_287.py"
+   ],
+   "why": "a leftover is worded as one"
+  },
+  {
+   "id": "release-stops-on-a-stale-build",
+   "file": ".claude/skills/jav-release/SKILL.md",
+   "old": "a drift, or a `ui_build_stale` (or the UI build failed), do not push",
+   "new": "or a drift, do not push",
+   "tests": [
+    "tests/test_ui_build_287.py"
+   ],
+   "why": "a stale build stops the push"
   }
  ]
 }

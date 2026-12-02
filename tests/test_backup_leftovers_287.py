@@ -18,6 +18,7 @@ from pathlib import Path
 import pytest
 
 from jav.app import work
+from jav.cli import main
 from jav.core import store
 from jav.runtime import backup
 
@@ -151,12 +152,98 @@ def test_other_names_are_never_swept(db) -> None:
     root = db / "nas"
     for name in ("notes.removing", "20200101-000000.removing.txt", "my.part"):
         (root / name).mkdir(parents=True)
+    (root / "20200101-000002.part").write_text("a file, not a copy", encoding="utf-8")  # review round 1
+    hour_ago = time.time() - 2 * 3600
+    os.utime(root / "20200101-000002.part", (hour_ago, hour_ago))
     (root / "20200101-000001.removing").parent.mkdir(parents=True, exist_ok=True)
     (root / "20200101-000001.removing").write_text("a file, not a remnant", encoding="utf-8")
     stuck: list[str] = []
     assert backup._leftovers(root, stuck) == [] and stuck == []  # not even tried
     assert sorted(p.name for p in root.iterdir()) == ["20200101-000000.removing.txt", "20200101-000001.removing",
-                                                     "my.part", "notes.removing"]
+                                                     "20200101-000002.part", "my.part", "notes.removing"]
+
+
+def test_a_stale_copy_whose_time_cannot_be_read_is_named(db, monkeypatch, caplog) -> None:
+    """Review round 1: only a copy gone meanwhile is skipped quietly."""
+    root = db / "nas"
+    part = root / "20200101-000000.part"
+    part.mkdir(parents=True)
+    real_is_dir, real_stat = Path.is_dir, Path.stat
+
+    def is_dir(self):
+        return True if self.name == part.name else real_is_dir(self)
+
+    def stat(self, *args, **kwargs):
+        if self.name == part.name:
+            raise PermissionError(errno.EACCES, "Access is denied", str(self))
+        return real_stat(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "is_dir", is_dir)
+    monkeypatch.setattr(Path, "stat", stat)
+    stuck: list[str] = []
+    assert backup._leftovers(root, stuck) == [] and stuck == ["20200101-000000.part"]
+    assert f"the leftover {part} could not be looked at, a later backup tries again: PermissionError" in caplog.text
+
+
+def test_a_second_location_out_of_reach_is_no_removal(db, monkeypatch) -> None:
+    """Review round 1: a leftover that vanished with the folder holding it (a network location lost) is not removed."""
+    root = db / "nas"
+    remnant = root / "20200101-000000.removing"
+    remnant.mkdir(parents=True)
+    real = backup.shutil.rmtree
+
+    def rmtree(path, *args, **kwargs):
+        real(root)  # the location is gone, not the leftover
+        raise OSError(errno.ENOENT, "The network path was not found", str(path))
+
+    monkeypatch.setattr(backup.shutil, "rmtree", rmtree)
+    stuck: list[str] = []
+    assert backup._sweep(remnant, stuck) is False and stuck == ["20200101-000000.removing"]
+
+
+def test_a_backup_that_stops_half_way_leaves_no_stamp_named_folder(db, monkeypatch) -> None:
+    """Review round 1: the half-finished new backup is removed as an old one is, renamed first."""
+    local = db / "local"
+
+    def broken(saved, source_root, target):
+        raise OSError(errno.ENOSPC, "No space left on device", str(target))
+
+    real = backup.shutil.rmtree
+
+    def rmtree(path, *args, **kwargs):
+        if Path(path).name.endswith(backup.REMOVING):
+            next(iter(sorted(Path(path).iterdir()))).unlink()  # stops after its first file
+            raise PermissionError(errno.EACCES, "The process cannot access the file", str(path))
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(backup, "_archive_native", broken)
+    monkeypatch.setattr(backup.shutil, "rmtree", rmtree)
+    with pytest.raises(OSError, match="No space left"):
+        backup.backup(out_root=local, keep=1)
+    assert [p.name for p in local.iterdir() if backup._STAMP.match(p.name)] == []
+    assert [p.name.endswith(backup.REMOVING) for p in local.iterdir() if p.is_dir()] == [True]
+    monkeypatch.undo()
+    assert backup.backup(out_root=local, keep=1)["ok"]  # the next one sweeps the remnant
+    assert not any(p.name.endswith(backup.REMOVING) for p in local.iterdir())
+
+
+def test_the_command_words_a_leftover_as_one(db, monkeypatch, capsys) -> None:
+    local = db / "local"
+    remnant = local / "20200101-000000.removing"
+    remnant.mkdir(parents=True)
+    real = backup.shutil.rmtree
+
+    def rmtree(path, *args, **kwargs):
+        if Path(path) == remnant:
+            raise PermissionError(errno.EACCES, "The process cannot access the file", str(path))
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(backup.shutil, "rmtree", rmtree)
+    assert main(["backup", "--out", str(local), "--keep", "1"]) == 0
+    said = capsys.readouterr().out.splitlines()
+    assert (f"warning: the leftover 20200101-000000.removing in {local} could not be removed yet; a later backup tries "
+            "again") in said
+    assert not any("the old backup 20200101-000000.removing" in line for line in said)
 
 
 def test_one_read_of_the_settings_file_answers_both_questions(tmp_path, monkeypatch) -> None:

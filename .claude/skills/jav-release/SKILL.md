@@ -44,7 +44,7 @@ the `jav-review-gate` skill (the reviews and the merge into `main`). This skill 
 - `.\scripts\dev.ps1 stop`, then `start`: the service and the worker freeze their code and configs at start-up, so
   new code takes effect only after a restart. Check `/api/health`: the version, the commit, `config_drift`, and
   `ui_build_stale` (empty when the build is as new as its sources; `start` prints it as a warning).
-  If it shows another version or commit, or a drift, do not push: find the cause and restart again; still wrong
+  If it shows another version or commit, a drift, or a `ui_build_stale` (or the UI build failed), do not push: find the cause and restart again; still wrong
   after three attempts, stop for the owner (`CLAUDE.md` §2.7).
 
 ## 4. Push (only what §2.3 allows)
