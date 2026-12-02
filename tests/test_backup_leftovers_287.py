@@ -130,7 +130,8 @@ def test_a_copy_gone_while_it_is_looked_at_is_skipped(db, monkeypatch) -> None:
 
     monkeypatch.setattr(Path, "is_dir", is_dir)
     monkeypatch.setattr(Path, "stat", stat)
-    assert backup._leftovers(root, []) == []  # nothing raises, nothing is said to be removed
+    stuck: list[str] = []
+    assert backup._leftovers(root, stuck) == [] and stuck == []  # nothing raises, nothing is said removed or stuck
 
 
 def test_a_leftover_another_run_removed_meanwhile_counts_as_removed(db, monkeypatch) -> None:
