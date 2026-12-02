@@ -15,3 +15,15 @@ from jav.core.config import RUNS_DIR
 def test_an_adapter_made_in_a_test_uses_a_temporary_cache() -> None:
     adapter = JevAdapter(client=object())  # type: ignore[arg-type] (never called)
     assert adapter.cache_dir != RUNS_DIR / "cache" and "jev-cache" in adapter.cache_dir.name
+
+
+def test_a_test_that_undoes_its_patches_keeps_the_temporary_cache(monkeypatch) -> None:
+    """288 (review): a test's `monkeypatch.undo()` takes away what that patcher set, never the cache's own patch: one
+    test emptied the real cache that way."""
+    from jav.ai import jev, jev_version
+    from jav.core import config
+
+    monkeypatch.setattr(config, "RUNS_DIR", RUNS_DIR)  # something to undo
+    monkeypatch.undo()
+    for module in (jev, jev_version, config):
+        assert module.CACHE_DIR != RUNS_DIR / "cache" and "jev-cache" in module.CACHE_DIR.name

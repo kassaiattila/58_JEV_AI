@@ -401,7 +401,8 @@ def _run(selected: list[goldens.Golden], engine: str, model: str, cache_dir: Pat
                 with contextlib.redirect_stdout(fh), contextlib.redirect_stderr(fh):
                     outcome = goldens.measure_one(golden, options)  # one that breaks: an error row
                 seconds = round(time.perf_counter() - t0, 1)
-                sets.append({"key": golden.key, "cases": outcome.cases, "without_result": outcome.without_result,
+                sets.append({"key": golden.key, "cases": outcome.cases, "asks_ai": bool(golden.engines),
+                             "without_result": outcome.without_result,
                              "refused": outcome.refused, "error": outcome.error, "seconds": seconds})
                 print(f"{golden.key}: estimated ({seconds} s)", flush=True)
         finally:
@@ -416,7 +417,10 @@ def _run(selected: list[goldens.Golden], engine: str, model: str, cache_dir: Pat
         s["suggested"] = {"jev_usd": _suggested(s["jev"]), "openai_usd": _suggested(s["gpt"])}
         # its figures count only what ran before it stopped; a case without a result failed somewhere, and the calls
         # after that point are not counted either
-        s["complete"] = not (s["error"] or s["refused"] or s["without_result"])
+        # a set of an AI engine that found no case was not estimated at all (the type recognition without the legacy
+        # project); its 0 is not a free round's figure
+        s["no_case"] = bool(s.get("asks_ai") and not s["cases"] and not (s["error"] or s["refused"]))
+        s["complete"] = not (s["error"] or s["refused"] or s["without_result"] or s["no_case"])
     return {"sets": sets, "outside_call_log": gpt.outside,
             "written_into_runs": sorted(p.name for p in after - before)}
 
@@ -437,6 +441,8 @@ def report(result: dict[str, Any]) -> str:
     for s in result["sets"]:
         j, g, sug = s["jev"], s["gpt"], s["suggested"]
         note = "; ".join(x for x in (not s.get("complete", True) and "incomplete, not in the total",
+                                     s.get("no_case") and "no case found: is the legacy project reachable "
+                                                          "(JAV_LEGACY_ROOT)?",
                                      s.get("without_result") and f"{s['without_result']} cases without a result: the "
                                                                  "calls after their failure are not counted",
                                      s["refused"] and f"refused: {s['refused']}", s["error"] and f"error: {s['error']}",

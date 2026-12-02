@@ -58,15 +58,15 @@ def test_a_removal_that_stops_half_way_leaves_no_backup_and_is_swept_later(db, m
     local = db / "local"
     _good_backup(local, "20200101-000000")
     (local / "20200101-000000" / "native-artifacts.zip").write_text("invented", encoding="utf-8")
-    _half_removing(monkeypatch, {"20200101-000000"})
-    m = backup.backup(out_root=local, keep=1)
+    with monkeypatch.context() as scoped:  # 288 (review): never `undo()`, it takes the shared patches away (conftest)
+        _half_removing(scoped, {"20200101-000000"})
+        m = backup.backup(out_root=local, keep=1)
     assert m["ok"] and m["removed"] == ["20200101-000000"] and m["not_removed"] == ["20200101-000000.removing"]
     assert not (local / "20200101-000000").exists()  # no stamp-named remnant without its manifest
     remnant = local / "20200101-000000.removing"
     assert remnant.is_dir() and not (remnant / "manifest.json").exists()
     assert f"the leftover {remnant} could not be removed yet, a later backup tries again: PermissionError" in caplog.text
     assert [p.name for p in local.iterdir() if backup._STAMP.match(p.name)] == [Path(m["dir"]).name]  # one backup
-    monkeypatch.undo()
     again = backup.backup(out_root=local, keep=1)
     assert again["ok"] and "20200101-000000.removing" in again["removed"] and not remnant.exists()
     assert "not_removed" not in again
@@ -217,13 +217,13 @@ def test_a_backup_that_stops_half_way_leaves_no_stamp_named_folder(db, monkeypat
             raise PermissionError(errno.EACCES, "The process cannot access the file", str(path))
         return real(path, *args, **kwargs)
 
-    monkeypatch.setattr(backup, "_archive_native", broken)
-    monkeypatch.setattr(backup.shutil, "rmtree", rmtree)
-    with pytest.raises(OSError, match="No space left"):
-        backup.backup(out_root=local, keep=1)
+    with monkeypatch.context() as scoped:  # 288 (review): never `undo()`, it takes the shared patches away (conftest)
+        scoped.setattr(backup, "_archive_native", broken)
+        scoped.setattr(backup.shutil, "rmtree", rmtree)
+        with pytest.raises(OSError, match="No space left"):
+            backup.backup(out_root=local, keep=1)
     assert [p.name for p in local.iterdir() if backup._STAMP.match(p.name)] == []
     assert [p.name.endswith(backup.REMOVING) for p in local.iterdir() if p.is_dir()] == [True]
-    monkeypatch.undo()
     assert backup.backup(out_root=local, keep=1)["ok"]  # the next one sweeps the remnant
     assert not any(p.name.endswith(backup.REMOVING) for p in local.iterdir())
 
