@@ -129,7 +129,7 @@
    "id": "stuck-recorded",
    "file": "jav/runtime/backup.py",
    "old": "            stuck.append(old.name)\n",
-   "new": "",
+   "new": "            pass\n",
    "tests": [
     "tests/test_backup_extra_286.py"
    ],
