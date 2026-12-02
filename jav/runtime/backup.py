@@ -313,13 +313,16 @@ def _local(root: Path, *, with_burr: bool, keep: int, docs_root: Path | None = N
     except BaseException:
         shutil.rmtree(dest, ignore_errors=True)  # 066: remove a half-finished backup (it would not count for retention)
         raise
+    stuck: list[str] = []  # release review F2: the old backups the pruning could not remove, recorded, never silent
     if manifest["ok"]:
         keep_for = {w["folder"]: _last_good(root, w["folder"], exclude=dest.name, kind=kind) for w in manifest["warnings"]}
         for w in manifest["warnings"]:  # 286: where the newest good copy of a left-out folder is, kept from pruning
             w["last_good"] = keep_for[w["folder"]]
-        manifest["removed"] = _prune(root, keep, kind, protect={d for d in keep_for.values() if d})
+        manifest["removed"] = _prune(root, keep, kind, protect={d for d in keep_for.values() if d}, stuck=stuck)
     else:  # 066: no good backup is pruned after a failed one; 286: but only the newest failed ones stay
-        manifest["removed"] = _prune_failed(root, kind)
+        manifest["removed"] = _prune_failed(root, kind, stuck=stuck)
+    if stuck:
+        manifest["not_removed"] = stuck
     return manifest
 
 
@@ -574,14 +577,16 @@ def _copy(src_dir: Path, target_root: Path, keep: int, *, prune: bool = True, ki
         local_sources = src_dir.parent / SOURCES_DIR
         instances = _instance_files(local_sources)
         sources = _sync_sources(instances, local_sources, target_root / SOURCES_DIR) if instances else None
+        stuck: list[str] = []
         if sources is not None and sources["integrity"] != "ok":
             raise OSError(sources["integrity"])
         if prune:
             protect = {d for d in (_last_good(target_root, f, exclude=target.name, kind=kind) for f in left_out) if d}
-            removed = _prune(target_root, keep, kind, protect=protect)
+            removed = _prune(target_root, keep, kind, protect=protect, stuck=stuck)
         else:
-            removed = _prune_failed(target_root, kind)
-        return {"dir": str(target), "ok": True, "verified": True, "removed": removed, "sources": sources}
+            removed = _prune_failed(target_root, kind, stuck=stuck)
+        return {"dir": str(target), "ok": True, "verified": True, "removed": removed, "sources": sources,
+                **({"not_removed": stuck} if stuck else {})}
     except OSError as exc:
         log.warning("backup copy to %s failed: %s", target_root, exc)
         shutil.rmtree(part, ignore_errors=True)
@@ -696,7 +701,8 @@ def _order(backup_dir: Path) -> tuple[str, int]:
     return name[:15], int(name[16:]) if len(name) > 15 else 1
 
 
-def _prune(root: Path, keep: int, kind: str = "manual", *, protect: Collection[str] = ()) -> list[str]:
+def _prune(root: Path, keep: int, kind: str = "manual", *, protect: Collection[str] = (),
+           stuck: list[str] | None = None) -> list[str]:
     """The latest `keep` backups of the same `kind` are kept (160: manual ones never push out the daily ones); only our
     own timestamp-named folders may be deleted. A backup that failed its integrity check (066) does not count; 286: of
     those the newest `FAILED_KEEP` stay for looking into the failure. 286: a backup named in `protect` (the newest good
@@ -707,9 +713,9 @@ def _prune(root: Path, keep: int, kind: str = "manual", *, protect: Collection[s
     for old in dirs[:-keep]:
         if old.name in protect:
             continue
-        if _remove(old):
+        if _remove(old, stuck):
             removed.append(old.name)
-    removed += _prune_failed(root, kind)
+    removed += _prune_failed(root, kind, stuck=stuck)
     # 272 (K5, the rest of CORE-03): a copy a stopped run left half way (no clean-up ran); an hour old, so not one that
     # may still be running
     for part in sorted(p for p in root.iterdir() if p.is_dir() and p.name.endswith(".part") and _STAMP.match(p.name[:-5])):
@@ -719,27 +725,45 @@ def _prune(root: Path, keep: int, kind: str = "manual", *, protect: Collection[s
     return removed
 
 
-def _prune_failed(root: Path, kind: str) -> list[str]:
+def _prune_failed(root: Path, kind: str, *, stuck: list[str] | None = None) -> list[str]:
     """286 (the owner's decision of 2026-12-01): failed backups of `kind` beyond the newest `FAILED_KEEP` are removed,
     so a lasting fault cannot fill the disk; the good backups, and one whose manifest cannot be read, are not touched."""
     failed = sorted((p for p in root.iterdir() if p.is_dir() and _STAMP.match(p.name) and _known_failed(p)
                      and _kind(p) == kind), key=_order)
     removed = []
     for old in failed[:-FAILED_KEEP]:
-        if _remove(old):
+        if _remove(old, stuck):
             removed.append(old.name)
     return removed
 
 
-def _remove(old: Path) -> bool:
+def _remove(old: Path, stuck: list[str] | None = None) -> bool:
     """T-backup-uto-286: one pruned backup removed; one that cannot be (a file open in it) stays, with a warning, and
-    never fails the backup or its copy, nor hides a failed backup's own error."""
+    never fails the backup or its copy, nor hides a failed backup's own error. Release review F2: its name goes into
+    `stuck`, so the manifest, the copy's result and the command say it."""
     try:
         shutil.rmtree(old)
     except OSError as exc:
         log.warning("backup: the old backup %s could not be removed, it stays: %s: %s", old, type(exc).__name__, exc)
+        if stuck is not None:
+            stuck.append(old.name)
         return False
     return True
+
+
+def settings_problem() -> str | None:
+    """Release review F1: why the local settings file cannot be read now, or None. Every process starting now, the
+    daily backup's included, would stop at loading it (`jav.core.config`), so the running service says it beside the
+    backup's status."""
+    from dotenv import dotenv_values
+
+    path = local_settings_file()
+    try:
+        if path.is_file():
+            dotenv_values(path)
+    except (OSError, ValueError) as exc:
+        return f"{path}: {type(exc).__name__}: {exc}"
+    return None
 
 
 def _manifest(backup_dir: Path) -> dict[str, Any] | None:

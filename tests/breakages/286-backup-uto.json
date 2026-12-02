@@ -9,11 +9,11 @@
    "id": "settings-unreadable-falls-back",
    "file": "jav/runtime/backup.py",
    "old": "    except (OSError, ValueError) as exc:  # T-backup-uto-286: unreadable now",
-   "new": "    except KeyError as exc:  # T-backup-uto-286: unreadable now",
+   "new": "    except OSError as exc:  # T-backup-uto-286: unreadable now",
    "tests": [
     "tests/test_backup_extra_286.py"
    ],
-   "why": "a settings file that cannot be read now leaves the process's own value"
+   "why": "a settings file with a byte that is not UTF-8 is tolerated"
   },
   {
    "id": "taken-needs-with-docs",
@@ -38,7 +38,7 @@
   {
    "id": "command-says-none-taken",
    "file": "jav/cli/maintenance_cli.py",
-   "old": "    if not backup.further_folders_taken():  # T-backup-uto-286\n        print(",
+   "old": "    if not taken:  # T-backup-uto-286; release review F4: a manual `backup --with-docs` still takes them\n        print(",
    "new": "    if False:\n        print(",
    "tests": [
     "tests/test_backup_extra_286.py"
@@ -89,11 +89,111 @@
    "id": "run-record-read-tolerantly",
    "file": "jav/devtools/test_worktree.py",
    "old": "    record = jsonfile.read_tolerant(path)",
-   "new": "    record = json.loads(path.read_text(encoding=\"utf-8\"))",
+   "new": "    record = __import__(\"json\").loads(path.read_text(encoding=\"utf-8\"))",
    "tests": [
     "tests/test_test_parts_286.py"
    ],
    "why": "a run record is read through the shared tolerant reader"
+  },
+  {
+   "id": "settings-permission-tolerated",
+   "file": "jav/runtime/backup.py",
+   "old": "    except (OSError, ValueError) as exc:  # T-backup-uto-286: unreadable now",
+   "new": "    except ValueError as exc:  # T-backup-uto-286: unreadable now",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "a settings file refused by its permissions is tolerated"
+  },
+  {
+   "id": "settings-read-warned",
+   "file": "jav/runtime/backup.py",
+   "old": "        log.warning(\"backup: the local settings file %s could not be read (%s: %s); this process's own value is used\",\n                    path, type(exc).__name__, exc)\n",
+   "new": "",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "an unreadable settings file is logged"
+  },
+  {
+   "id": "removal-warned",
+   "file": "jav/runtime/backup.py",
+   "old": "        log.warning(\"backup: the old backup %s could not be removed, it stays: %s: %s\", old, type(exc).__name__, exc)\n",
+   "new": "",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "an old backup that cannot be removed is logged"
+  },
+  {
+   "id": "stuck-recorded",
+   "file": "jav/runtime/backup.py",
+   "old": "            stuck.append(old.name)\n",
+   "new": "",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "an old backup that cannot be removed is recorded"
+  },
+  {
+   "id": "manifest-says-not-removed",
+   "file": "jav/runtime/backup.py",
+   "old": "    if stuck:\n        manifest[\"not_removed\"] = stuck\n",
+   "new": "",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "the manifest says what could not be removed"
+  },
+  {
+   "id": "copy-says-not-removed",
+   "file": "jav/runtime/backup.py",
+   "old": "                **({\"not_removed\": stuck} if stuck else {})}",
+   "new": "                }",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "the copy's result says what could not be removed there"
+  },
+  {
+   "id": "command-says-not-removed",
+   "file": "jav/cli/maintenance_cli.py",
+   "old": "        print(f\"warning: the old backup {name} could not be removed (a file open in it?); it stays\")",
+   "new": "        pass",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "the command says what could not be removed"
+  },
+  {
+   "id": "service-says-the-settings-error",
+   "file": "jav/service/api_system.py",
+   "old": "\"settings_error\": backup.settings_problem()})",
+   "new": "\"settings_error\": None})",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "the service says the settings file the next daily backup could not load"
+  },
+  {
+   "id": "settings-problem-detected",
+   "file": "jav/runtime/backup.py",
+   "old": "        return f\"{path}: {type(exc).__name__}: {exc}\"",
+   "new": "        return None",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "an unreadable settings file is found"
+  },
+  {
+   "id": "check-lists-without-docs",
+   "file": "jav/cli/maintenance_cli.py",
+   "old": "    checks = backup.check_extra_docs() if taken else backup.check_extra_docs(backup.configured_extra_docs(fresh=True))",
+   "new": "    checks = backup.check_extra_docs()",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "the check lists what a manual backup with the documents would take"
   }
  ]
 }

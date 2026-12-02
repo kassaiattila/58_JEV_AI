@@ -356,7 +356,7 @@ def test_back_up_now_takes_the_settings_as_they_are_now(db, monkeypatch, tmp_pat
     assert (seen["extra_docs"], seen["copy_to"], seen["kind"]) == ([folder], db / "nas", "manual")
 
 
-def test_a_settings_file_that_cannot_be_read_now_leaves_the_processs_own_value(db, monkeypatch, tmp_path) -> None:
+def test_a_settings_file_that_cannot_be_read_now_leaves_the_processs_own_value(db, monkeypatch, tmp_path, caplog) -> None:
     """T-backup-uto-286: a settings file edited into one that cannot be read (a byte that is not UTF-8) breaks neither
     the backup card's status nor "back up now": this process's own value is used, with a warning in the log."""
     from jav.service import api
@@ -367,17 +367,40 @@ def test_a_settings_file_that_cannot_be_read_now_leaves_the_processs_own_value(d
     broken.write_bytes(KEY.encode("ascii") + b"=\xff\xfe not text\n")
     monkeypatch.setattr(backup, "local_settings_file", lambda: broken)
     assert backup.configured_extra_docs(fresh=True) == [folder]
+    assert f"the local settings file {broken} could not be read (UnicodeDecodeError" in caplog.text
     c = TestClient(api.create_app(store_path=db / "s.sqlite"), base_url="http://127.0.0.1:8930")
     r = c.get("/api/system/backup")
     assert r.status_code == 200 and r.json()["extra_docs"][0]["folder"] == str(folder)
+    assert r.json()["settings_error"].startswith(f"{broken}: UnicodeDecodeError")  # the next daily backup could not start
     seen = {}
     monkeypatch.setattr(backup, "backup", lambda **kw: seen.update(kw) or {"ok": True, "copy": None, "files": [], "dir": "x"})
     assert c.post("/api/system/backup", headers={"X-Actor": "invented.person"}, json={}).status_code == 200
     assert seen["extra_docs"] == [folder]
 
 
-def test_an_old_backup_that_cannot_be_removed_stays_and_fails_nothing(db, monkeypatch) -> None:
-    """T-backup-uto-286: a file open in an old backup keeps it; the new backup and its copy are still done."""
+def test_a_settings_file_refused_by_its_permissions_leaves_the_processs_own_value(db, monkeypatch, tmp_path, caplog) -> None:
+    import dotenv
+
+    from jav.service import api
+
+    folder = _plugin(db)
+    monkeypatch.setenv(KEY, str(folder))
+    settings = _settings(tmp_path, monkeypatch, f"{KEY}={db / 'gone'}\n")
+
+    def refused(path, *args, **kwargs):
+        raise PermissionError(errno.EACCES, "Access is denied", str(path))
+
+    monkeypatch.setattr(dotenv, "dotenv_values", refused)
+    assert backup.configured_extra_docs(fresh=True) == [folder]
+    assert f"the local settings file {settings} could not be read (PermissionError" in caplog.text
+    c = TestClient(api.create_app(store_path=db / "s.sqlite"), base_url="http://127.0.0.1:8930")
+    body = c.get("/api/system/backup").json()
+    assert body["extra_docs"][0]["folder"] == str(folder) and body["settings_error"].startswith(f"{settings}: PermissionError")
+
+
+def test_an_old_backup_that_cannot_be_removed_stays_and_fails_nothing(db, monkeypatch, caplog, capsys) -> None:
+    """T-backup-uto-286: a file open in an old backup keeps it; the new backup and its copy are still done, and the
+    manifest, the copy's result and the command say what stayed."""
     nas = db / "nas"
     first = backup.backup(out_root=db / "local", keep=1, copy_to=nas)
     stuck = Path(first["dir"]).name
@@ -391,7 +414,13 @@ def test_an_old_backup_that_cannot_be_removed_stays_and_fails_nothing(db, monkey
     monkeypatch.setattr(backup.shutil, "rmtree", rmtree)
     m = backup.backup(out_root=db / "local", keep=1, copy_to=nas)
     assert m["ok"] and m["copy"]["ok"] and m["removed"] == [] and m["copy"]["removed"] == []
+    assert m["not_removed"] == [stuck] and m["copy"]["not_removed"] == [stuck]
     assert stuck in _names(db / "local") and stuck in _names(nas)
+    assert f"the old backup {db / 'local' / stuck} could not be removed, it stays: PermissionError" in caplog.text
+    assert main(["backup", "--out", str(db / "local"), "--keep", "1", "--copy-to", str(nas)]) == 0
+    said = capsys.readouterr().out.splitlines()
+    assert said.count(f"warning: the old backup {stuck} could not be removed (a file open in it?); it stays") == 2
+    assert "not_removed" not in backup.backup(out_root=db / "other", keep=1)  # nothing stuck: nothing said
     _failed_backup(db / "local", "20200101-000000")
     for i in range(1, 4):
         _failed_backup(db / "local", f"20200101-00000{i}")
@@ -431,8 +460,10 @@ def test_without_the_internal_documents_the_daily_backup_takes_no_further_folder
     monkeypatch.setattr(backup.cfg, "load", lambda name: {"backup": {"with_docs": False}} if name == "service" else real(name))
     assert not backup.further_folders_taken() and backup.check_extra_docs() == []
     assert backup.check_extra_docs([db / "gone"], held=[])[0]["code"] == "missing"  # named folders are still checked
-    assert main(["backup", "--check"]) == 0
-    assert "the daily backup takes no further folder" in capsys.readouterr().out
+    assert main(["backup", "--check"]) == 1  # a manual backup --with-docs would still leave it out
+    said = capsys.readouterr().out.splitlines()
+    assert said[0].startswith("the daily backup takes no further folder") and said[0].endswith("takes the folders below")
+    assert said[1] == f"FAIL {db / 'gone'}: the folder is missing (missing)"
     assert preflight.backup_folders_status() == (True, "the daily backup takes no further folder (backup.with_docs is off)")
 
 
@@ -547,8 +578,10 @@ def test_the_service_shows_the_check_beside_the_backup_status(db, monkeypatch, t
 
     _settings(tmp_path, monkeypatch, f"{KEY}={db / 'gone'}\n")
     c = TestClient(api.create_app(store_path=db / "s.sqlite"), base_url="http://127.0.0.1:8930")
-    assert c.get("/api/system/backup").json()["extra_docs"] == [
+    body = c.get("/api/system/backup").json()
+    assert body["extra_docs"] == [
         {"folder": str(db / "gone"), "ok": False, "code": "missing", "detail": "the folder is missing", "files": None}]
+    assert body["settings_error"] is None
 
 
 def test_the_start_up_check_names_a_folder_the_backup_would_leave_out(db, monkeypatch, tmp_path) -> None:
