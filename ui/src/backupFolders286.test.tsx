@@ -76,7 +76,14 @@ describe("286 further backup folders", () => {
     expect(within(screen.getByRole("status")).getByText("Figyelem")).toBeTruthy();
   });
 
-  it("without a wrong folder there is no fix line; without any, the row says none is set", async () => {
+  it("without a wrong folder there is no fix line", async () => {
+    vi.spyOn(api, "backupStatus").mockResolvedValue(info([], [check(GOOD, true, 3)]));
+    render(<BackupPanel />);
+    expect(((await screen.findByText("További mappák")).nextElementSibling as HTMLElement).textContent).toBe(`Rendben ${GOOD} — 3 fájl`);
+    expect(screen.queryByText(/^Javítás:/)).toBeNull();
+  });
+
+  it("without any further folder the row says none is set", async () => {
     vi.spyOn(api, "backupStatus").mockResolvedValue(info([], []));
     render(<BackupPanel />);
     expect(((await screen.findByText("További mappák")).nextElementSibling as HTMLElement).textContent).toBe("nincs beállítva");
