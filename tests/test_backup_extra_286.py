@@ -419,13 +419,38 @@ def test_an_old_backup_that_cannot_be_removed_stays_and_fails_nothing(db, monkey
     assert f"the old backup {db / 'local' / stuck} could not be removed, it stays: PermissionError" in caplog.text
     assert main(["backup", "--out", str(db / "local"), "--keep", "1", "--copy-to", str(nas)]) == 0
     said = capsys.readouterr().out.splitlines()
-    assert said.count(f"warning: the old backup {stuck} could not be removed (a file open in it?); it stays") == 2
+    for place in (db / "local", nas):
+        assert f"warning: the old backup {stuck} in {place} could not be removed (a file open in it?); it stays" in said
     assert "not_removed" not in backup.backup(out_root=db / "other", keep=1)  # nothing stuck: nothing said
     _failed_backup(db / "local", "20200101-000000")
     for i in range(1, 4):
         _failed_backup(db / "local", f"20200101-00000{i}")
     monkeypatch.setattr(backup.shutil, "rmtree", lambda path, *a, **k: (_ for _ in ()).throw(PermissionError(errno.EACCES, "busy", str(path))))
     assert backup._prune_failed(db / "local", "manual") == []  # the oldest failed one stays, nothing raises
+
+
+def test_failed_backups_the_cap_cannot_remove_are_said_too(db, monkeypatch) -> None:
+    """After a good backup, after a failed one and at the second location, the cap on failed backups names the ones it
+    could not remove."""
+    local, nas = db / "local", db / "nas"
+    for root in (local, nas):
+        for i in range(4):
+            _failed_backup(root, f"20200101-00000{i}")
+    real = backup.shutil.rmtree
+
+    def rmtree(path, *args, **kwargs):
+        if Path(path).name.startswith("20200101-"):
+            raise PermissionError(errno.EACCES, "The process cannot access the file", str(path))
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(backup.shutil, "rmtree", rmtree)
+    good = backup.backup(out_root=local, keep=5, copy_to=nas)
+    assert good["ok"] and good["not_removed"] == ["20200101-000000"] and good["copy"]["not_removed"] == ["20200101-000000"]
+    broken = {"file": backup.NATIVE_ARCHIVE, "source": "invented", "bytes": 0, "integrity": "broken"}
+    monkeypatch.setattr(backup, "_archive_native", lambda saved, source_root, target: broken)
+    failed = backup.backup(out_root=local, keep=5, copy_to=nas)
+    assert not failed["ok"] and failed["store_ok"] and failed["copy"]["ok"]  # the copy prunes no good backup
+    assert failed["not_removed"] == failed["copy"]["not_removed"] == ["20200101-000000", "20200101-000001"]
 
 
 def test_a_manifest_whose_status_is_refused_or_is_not_an_object_is_not_known(db, monkeypatch) -> None:
@@ -462,8 +487,11 @@ def test_without_the_internal_documents_the_daily_backup_takes_no_further_folder
     assert backup.check_extra_docs([db / "gone"], held=[])[0]["code"] == "missing"  # named folders are still checked
     assert main(["backup", "--check"]) == 1  # a manual backup --with-docs would still leave it out
     said = capsys.readouterr().out.splitlines()
-    assert said[0].startswith("the daily backup takes no further folder") and said[0].endswith("takes the folders below")
+    assert said[0].startswith("the daily backup takes no further folder") and said[0].endswith("only a manual backup --with-docs takes them")
     assert said[1] == f"FAIL {db / 'gone'}: the folder is missing (missing)"
+    _settings(tmp_path, monkeypatch, "OTHER=1\n")  # none set: the note, then that none is set
+    assert main(["backup", "--check"]) == 0
+    assert capsys.readouterr().out.splitlines()[1:] == [f"no further document folder is set ({KEY})"]
     assert preflight.backup_folders_status() == (True, "the daily backup takes no further folder (backup.with_docs is off)")
 
 

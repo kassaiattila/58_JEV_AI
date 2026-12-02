@@ -158,8 +158,8 @@
   {
    "id": "command-says-not-removed",
    "file": "jav/cli/maintenance_cli.py",
-   "old": "        print(f\"warning: the old backup {name} could not be removed (a file open in it?); it stays\")",
-   "new": "        pass",
+   "old": "            print(f\"warning: the old backup {name} in {Path(place['dir']).parent} could not be removed (a file open in it?); \"\n                  \"it stays\")",
+   "new": "            pass",
    "tests": [
     "tests/test_backup_extra_286.py"
    ],
@@ -194,6 +194,56 @@
     "tests/test_backup_extra_286.py"
    ],
    "why": "the check lists what a manual backup with the documents would take"
+  },
+  {
+   "id": "cap-records-what-stays",
+   "file": "jav/runtime/backup.py",
+   "old": "    for old in failed[:-FAILED_KEEP]:\n        if _remove(old, stuck):",
+   "new": "    for old in failed[:-FAILED_KEEP]:\n        if _remove(old):",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "the cap on failed backups names what it could not remove"
+  },
+  {
+   "id": "failed-backup-passes-the-list",
+   "file": "jav/runtime/backup.py",
+   "old": "        manifest[\"removed\"] = _prune_failed(root, kind, stuck=stuck)",
+   "new": "        manifest[\"removed\"] = _prune_failed(root, kind)",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "after a failed backup the cap's leftovers are named"
+  },
+  {
+   "id": "copy-without-pruning-passes-the-list",
+   "file": "jav/runtime/backup.py",
+   "old": "            removed = _prune_failed(target_root, kind, stuck=stuck)",
+   "new": "            removed = _prune_failed(target_root, kind)",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "a copy that prunes no good backup names the cap's leftovers"
+  },
+  {
+   "id": "pruning-passes-the-list-to-the-cap",
+   "file": "jav/runtime/backup.py",
+   "old": "    removed += _prune_failed(root, kind, stuck=stuck)",
+   "new": "    removed += _prune_failed(root, kind)",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "after a good backup the cap's leftovers are named"
+  },
+  {
+   "id": "command-names-the-place",
+   "file": "jav/cli/maintenance_cli.py",
+   "old": "in {Path(place['dir']).parent} could not be removed",
+   "new": "could not be removed",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "the command says where an old backup stayed"
   }
  ]
 }

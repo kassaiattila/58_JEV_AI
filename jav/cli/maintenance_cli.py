@@ -473,8 +473,10 @@ def cmd_backup(args: argparse.Namespace) -> int:
         entries = f" ({f['entries']} file(s))" if "entries" in f else ""
         print(f"{f['file']}{entries}: {f['bytes'] / 1e6:.1f} MB, check: {f['integrity']}")
     print(f"Backup: {m['dir']}" + (f" (older backups removed: {', '.join(m['removed'])})" if m.get("removed") else ""))
-    for name in m.get("not_removed", []) + (m.get("copy") or {}).get("not_removed", []):  # 286 (release review F2)
-        print(f"warning: the old backup {name} could not be removed (a file open in it?); it stays")
+    for place, said in ((m, m.get("not_removed", [])), (m.get("copy") or {}, (m.get("copy") or {}).get("not_removed", []))):
+        for name in said:  # 286 (release review): where it stays, locally or at the second location
+            print(f"warning: the old backup {name} in {Path(place['dir']).parent} could not be removed (a file open in it?); "
+                  "it stays")
     copy = m.get("copy")
     if copy:
         print(f"Copy: {copy['dir']} - " + ("checked" if copy["ok"] else f"ERROR: {copy.get('error')}"))
@@ -497,7 +499,7 @@ def _check_further_folders() -> int:
     taken = backup.further_folders_taken()
     if not taken:  # T-backup-uto-286; release review F4: a manual `backup --with-docs` still takes them
         print("the daily backup takes no further folder: it does not back up the internal documents "
-              "(configs/service.json backup.with_docs); a manual backup --with-docs takes the folders below")
+              "(configs/service.json backup.with_docs); only a manual backup --with-docs takes them")
     checks = backup.check_extra_docs() if taken else backup.check_extra_docs(backup.configured_extra_docs(fresh=True))
     if not checks:
         print(f"no further document folder is set ({backup.EXTRA_DOCS_ENV})")
