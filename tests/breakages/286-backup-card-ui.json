@@ -6,7 +6,7 @@
  },
  "breakages": [
   {
-   "id": "left-out-said",
+   "id": "card-left-out-said",
    "file": "ui/src/views/settings/BackupPanel.tsx",
    "old": "  const left = s.warnings?.length ?? 0;\n  if (left && failing)",
    "new": "  const left = 0;\n  if (left && failing)",
@@ -17,7 +17,7 @@
    "why": "a backup that left out a folder says so"
   },
   {
-   "id": "next-backup-warned",
+   "id": "card-next-backup-warned",
    "file": "ui/src/views/settings/BackupPanel.tsx",
    "old": "  const failing = furtherFolders(info).filter((f) => !f.ok).length;\n",
    "new": "  const failing = 0;\n",
@@ -28,7 +28,7 @@
    "why": "a folder the next backup would leave out is warned about"
   },
   {
-   "id": "fixed-setting-said",
+   "id": "card-fixed-setting-said",
    "file": "ui/src/views/settings/BackupPanel.tsx",
    "old": "  if (left) return { level: \"warn\"",
    "new": "  if (left && failing) return { level: \"warn\"",
@@ -39,7 +39,7 @@
    "why": "a left-out folder that is fixed now is said as fixed"
   },
   {
-   "id": "last-good-from-the-warning",
+   "id": "card-last-good-from-the-warning",
    "file": "ui/src/views/settings/BackupPanel.tsx",
    "old": "lastGood: c.ok ? null : lastGood(c.folder) }));",
    "new": "lastGood: null }));",
@@ -50,7 +50,7 @@
    "why": "the row says where the newest good copy is"
   },
   {
-   "id": "older-service-falls-back",
+   "id": "card-older-service-falls-back",
    "file": "ui/src/views/settings/BackupPanel.tsx",
    "old": "  return warnings.map((w) => ({ folder: w.folder, ok: false, code: w.code, files: null, lastGood: w.last_good ?? null }));\n",
    "new": "  return [];\n",
@@ -61,7 +61,7 @@
    "why": "without the check the warnings are listed"
   },
   {
-   "id": "missing-said-as-missing",
+   "id": "card-missing-said-as-missing",
    "file": "ui/src/views/settings/BackupPanel.tsx",
    "old": "    case \"missing\": return t(",
    "new": "    case \"missing-x\": return t(",
@@ -72,7 +72,7 @@
    "why": "a missing folder points to a typo"
   },
   {
-   "id": "file-said-as-file",
+   "id": "card-file-said-as-file",
    "file": "ui/src/views/settings/BackupPanel.tsx",
    "old": "    case \"not_a_folder\": return t(",
    "new": "    case \"not_a_folder-x\": return t(",
@@ -83,7 +83,7 @@
    "why": "a file is said as a file"
   },
   {
-   "id": "holder-said-as-holder",
+   "id": "card-holder-said-as-holder",
    "file": "ui/src/views/settings/BackupPanel.tsx",
    "old": "    case \"holds_backups\": return t(",
    "new": "    case \"holds_backups-x\": return t(",
@@ -94,7 +94,7 @@
    "why": "a folder holding the backups is said as one"
   },
   {
-   "id": "linked-said-as-linked",
+   "id": "card-linked-said-as-linked",
    "file": "ui/src/views/settings/BackupPanel.tsx",
    "old": "    case \"linked\": return t(",
    "new": "    case \"linked-x\": return t(",
@@ -105,7 +105,7 @@
    "why": "a linked sub-folder is said as one"
   },
   {
-   "id": "fix-line-only-for-a-problem",
+   "id": "card-fix-line-only-for-a-problem",
    "file": "ui/src/views/settings/BackupPanel.tsx",
    "old": "      {further.some((f) => !f.ok) ? (",
    "new": "      {further.length ? (",
@@ -116,7 +116,7 @@
    "why": "the fix line shows only for a wrong folder"
   },
   {
-   "id": "row-before-any-backup",
+   "id": "card-row-before-any-backup",
    "file": "ui/src/views/settings/BackupPanel.tsx",
    "old": "      {s?.ok || further.length ? (",
    "new": "      {s?.ok ? (",
@@ -127,7 +127,7 @@
    "why": "a wrong folder shows before any backup"
   },
   {
-   "id": "file-count-shown",
+   "id": "card-file-count-shown",
    "file": "ui/src/views/settings/BackupPanel.tsx",
    "old": "t(\"{{n}} files\", { n: f.files ?? 0 })",
    "new": "t(\"{{n}} files\", { n: 0 })",
@@ -138,7 +138,7 @@
    "why": "a good folder shows its file count"
   },
   {
-   "id": "back-up-now-says-left-out",
+   "id": "card-back-up-now-says-left-out",
    "file": "ui/src/views/settings/BackupPanel.tsx",
    "old": "(left ? ` ${t(\"{{n}} further folder(s) were left out.\", { n: left })}` : \"\")",
    "new": "\"\"",
@@ -149,7 +149,7 @@
    "why": "Back up now names a left-out folder"
   },
   {
-   "id": "kept-copy-named",
+   "id": "card-kept-copy-named",
    "file": "ui/src/views/settings/BackupPanel.tsx",
    "old": "                  {f.lastGood ? <KeptIn dir={f.lastGood} /> : null}\n",
    "new": "",
