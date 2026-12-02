@@ -10,6 +10,7 @@ service's backup status), reading the local settings file as it is now. Invented
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 from pathlib import Path
@@ -19,7 +20,7 @@ from fastapi.testclient import TestClient
 
 from jav.app import work
 from jav.cli import main
-from jav.core import doc_scope, store
+from jav.core import config, doc_scope, store
 from jav.runtime import backup
 
 KEY = backup.EXTRA_DOCS_ENV
@@ -140,19 +141,56 @@ def test_the_second_location_caps_its_failed_copies_too(db, monkeypatch) -> None
     assert not m["ok"] and m["store_ok"] and m["copy"]["ok"] and m["copy"]["removed"] == ["20200101-000000"]
 
 
-def test_the_newest_good_copy_is_found_past_unreadable_and_failed_entries(db) -> None:
-    root = db / "local"
-    folder = str(db / "plugin")
-    for name, manifest in (("20200101-000000", {"files": [{"folder": folder, "integrity": "ok"}]}),
-                           ("20200101-000001", {"files": [{"folder": folder, "integrity": "the folder is missing"}]}),
-                           ("20200101-000002", None),
-                           ("20200101-000003", {"files": [{"folder": str(db / "other"), "integrity": "ok"}]}),
-                           ("20200101-000004", {"files": [{"folder": folder, "integrity": "ok"}]})):
+def _manifests(root: Path, made: dict) -> None:
+    for name, manifest in made.items():
         (root / name).mkdir(parents=True)
         (root / name / "manifest.json").write_text("{cut" if manifest is None else json.dumps(manifest), encoding="utf-8")
-    assert backup._last_good(root, folder, exclude="20200101-000004") == "20200101-000000"
-    assert backup._last_good(root, folder, exclude="none") == "20200101-000004"
-    assert backup._last_good(root, str(db / "never"), exclude="none") is None
+
+
+def test_the_newest_good_copy_is_a_good_backup_of_the_same_kind(db) -> None:
+    root = db / "local"
+    folder = str(db / "plugin")
+    good = {"folder": folder, "integrity": "ok"}
+    _manifests(root, {
+        "20200101-000000": {"ok": True, "kind": "manual", "files": [good]},
+        "20200101-000001": {"ok": True, "kind": "manual", "files": [{"folder": folder, "integrity": "the folder is missing"}]},
+        "20200101-000002": None,
+        "20200101-000003": {"ok": True, "kind": "manual", "files": [{"folder": str(db / "other"), "integrity": "ok"}]},
+        "20200101-000004": {"ok": True, "kind": "manual", "files": [good]},
+        "20200101-000005": {"ok": False, "kind": "manual", "files": [good]},  # failed: the cap may remove it
+        "20200101-000006": {"ok": True, "kind": "scheduled", "files": [good]},  # another kind's pruning would remove it
+    })
+    assert backup._last_good(root, folder, exclude="20200101-000004", kind="manual") == "20200101-000000"
+    assert backup._last_good(root, folder, exclude="none", kind="manual") == "20200101-000004"
+    assert backup._last_good(root, folder, exclude="none", kind="scheduled") == "20200101-000006"
+    assert backup._last_good(root, str(db / "never"), exclude="none", kind="manual") is None
+
+
+def test_a_285_manifest_names_the_folder_in_its_source(db) -> None:
+    root = db / "local"
+    folder = str(db / "plugin")
+    _manifests(root, {"20200101-000000": {"ok": True, "kind": "manual", "files": [
+        {"file": "extra-docs-1.zip", "source": f"{folder} (further internal documents)", "integrity": "ok"}]}})
+    assert backup._last_good(root, folder, exclude="none", kind="manual") == "20200101-000000"
+
+
+def test_backups_of_one_second_are_pruned_and_chosen_by_their_number(db) -> None:
+    root = db / "local"
+    folder = str(db / "plugin")
+    entry = {"folder": folder, "integrity": "ok"}
+    _manifests(root, {f"20200101-000000-{n}": {"ok": True, "kind": "manual", "files": [entry]} for n in (9, 10, 11)})
+    assert backup._last_good(root, folder, exclude="none", kind="manual") == "20200101-000000-11"
+    assert backup._last_good(root, folder, exclude="20200101-000000-11", kind="manual") == "20200101-000000-10"
+    assert backup._prune(root, 2, "manual") == ["20200101-000000-9"]  # by name, -10 and -11 would go first
+    _manifests(root, {f"20200102-000000-{n}": {"ok": False, "kind": "manual"} for n in (9, 10, 11, 12)})
+    assert backup._prune_failed(root, "manual") == ["20200102-000000-9"]
+
+
+def test_the_cap_never_removes_a_backup_whose_manifest_cannot_be_read(db) -> None:
+    root = db / "local"
+    _manifests(root, {"20200101-000000": None, **{f"20200101-00000{i}": {"ok": False, "kind": "manual"} for i in (1, 2, 3, 4)}})
+    assert backup._prune_failed(root, "manual") == ["20200101-000001"]
+    assert (root / "20200101-000000").is_dir()  # perhaps a good backup read at a bad moment: kept
 
 
 def test_the_check_names_each_folders_problem_before_any_backup(db, monkeypatch) -> None:
@@ -174,6 +212,80 @@ def test_the_check_names_each_folders_problem_before_any_backup(db, monkeypatch)
     assert [c["detail"] for c in checks[:3]] == [None, "the folder is missing", "it is a file, not a folder"]
 
 
+def _refused(monkeypatch, folder: Path) -> None:
+    """The folder's own status cannot be read (a path into another user's profile, a refused share)."""
+    real = Path.exists
+
+    def exists(self, *args, **kwargs):
+        if self == folder:
+            raise PermissionError(errno.EACCES, "Access is denied", str(folder))
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "exists", exists)
+
+
+def test_a_folder_whose_status_cannot_be_read_is_only_left_out(db, monkeypatch) -> None:
+    refused = db / "refused"
+    _refused(monkeypatch, refused)
+    m = _back_up(db, refused, copy_to=db / "nas")
+    assert m["ok"] and m["copy"]["ok"] and Path(m["dir"]).is_dir()  # the backup and its copy stay
+    assert m["warnings"][0]["code"] == "unreadable" and m["warnings"][0]["detail"].startswith("PermissionError")
+    [c] = backup.check_extra_docs([refused], held=[])
+    assert (c["ok"], c["code"]) == (False, "unreadable")
+
+
+def test_the_service_and_the_start_up_check_survive_a_refused_folder(db, monkeypatch, tmp_path) -> None:
+    from jav.devtools import preflight
+    from jav.service import api
+
+    refused = db / "refused"
+    _settings(tmp_path, monkeypatch, f"{KEY}={refused}\n")
+    _refused(monkeypatch, refused)
+    c = TestClient(api.create_app(store_path=db / "s.sqlite"), base_url="http://127.0.0.1:8930")
+    r = c.get("/api/system/backup")
+    assert r.status_code == 200 and r.json()["extra_docs"][0]["code"] == "unreadable"
+    ok, said = preflight.backup_folders_status()
+    assert ok and said.startswith("1 of 1 further folder(s) would be left out")
+
+
+def test_a_full_disk_while_archiving_fails_the_backup_not_only_the_folder(db, monkeypatch) -> None:
+    folder = _plugin(db)
+    real = backup._zip
+
+    def full(members, target, source):
+        if target.name.startswith("extra-docs-"):
+            raise OSError(f"{folder / 'plan.md'}: no space") from OSError(errno.ENOSPC, "No space left on device")
+        return real(members, target, source)
+
+    monkeypatch.setattr(backup, "_zip", full)
+    m = _back_up(db, folder)
+    assert not m["ok"] and m["warnings"] == [] and "extra-docs-1.zip: OSError" in m["error"]
+
+
+def test_an_error_on_the_backups_own_place_fails_the_backup(db, monkeypatch) -> None:
+    folder = _plugin(db)
+    real = backup._zip
+
+    def refused(members, target, source):
+        if target.name.startswith("extra-docs-"):
+            raise PermissionError(errno.EACCES, "Access is denied", str(target))
+        return real(members, target, source)
+
+    monkeypatch.setattr(backup, "_zip", refused)
+    m = _back_up(db, folder)
+    assert not m["ok"] and m["warnings"] == [] and "extra-docs-1.zip: PermissionError" in m["error"]
+
+
+def test_a_further_archive_that_fails_its_own_check_fails_the_backup(db, monkeypatch) -> None:
+    folder = _plugin(db)
+    real = backup._zip_integrity
+    monkeypatch.setattr(backup, "_zip_integrity", lambda path: "bad member: plan.md" if path.name == "extra-docs-1.zip" else real(path))
+    m = _back_up(db, folder)
+    assert not m["ok"] and m["warnings"] == [] and "extra-docs-1.zip: bad member: plan.md" in m["error"]
+    entry = next(f for f in m["files"] if f["file"] == "extra-docs-1.zip")
+    assert entry["folder"] == str(folder) and "part" not in entry  # a fault of the backup's place, not of the folder
+
+
 def test_a_folder_that_cannot_be_listed_is_unreadable(db, monkeypatch) -> None:
     folder = _plugin(db)
 
@@ -188,15 +300,35 @@ def test_a_folder_that_cannot_be_listed_is_unreadable(db, monkeypatch) -> None:
 
 def test_the_check_reads_the_local_settings_file_as_it_is_now(db, monkeypatch, tmp_path) -> None:
     started = db / "what-the-service-read-at-its-start"
-    monkeypatch.setenv(KEY, str(started))
-    assert backup.configured_extra_docs(fresh=True) == [started]  # no settings file: the process's own value
+    monkeypatch.setenv(KEY, str(started))  # loaded from the file at the service's start, so not the real environment's
+    assert backup.configured_extra_docs(fresh=True) == []  # no settings file now: the next backup takes none
     settings = _settings(tmp_path, monkeypatch, f"{KEY}='{db / 'a'}{os.pathsep}{db / 'b'}'\nOTHER=1\n")
     assert backup.configured_extra_docs(fresh=True) == [db / "a", db / "b"]
     assert backup.configured_extra_docs() == [started]  # the backup itself reads its process's value, as before
     settings.write_text("OTHER=1\n", encoding="utf-8")
-    assert backup.configured_extra_docs(fresh=True) == [started]  # the file does not name it: the process's value
+    assert backup.configured_extra_docs(fresh=True) == []  # the line removed: never the value read at the start
+    monkeypatch.setattr(config, "REAL_ENV_KEYS", config.REAL_ENV_KEYS | {KEY})
+    settings.write_text(f"{KEY}={db / 'a'}\n", encoding="utf-8")
+    assert backup.configured_extra_docs(fresh=True) == [started]  # the real environment wins, as at a process's start
     monkeypatch.setenv(KEY, f'"{db / "a"}"{os.pathsep} "{db / "b"}" ')
     assert backup.configured_extra_docs() == [db / "a", db / "b"]  # each folder read without its quotes
+
+
+def test_the_settings_file_read_is_the_one_the_processes_load(monkeypatch) -> None:
+    monkeypatch.undo()  # the tests' stand-in for the file (tests/conftest.py) taken away; the file itself is not read
+    assert backup.local_settings_file() == config.ENV_FILE
+
+
+def test_the_check_takes_the_backups_places_as_they_are_set(db, monkeypatch, tmp_path) -> None:
+    holder = db / "holder"
+    away = db / "away"
+    for folder in (holder, away):
+        folder.mkdir()
+    monkeypatch.setattr(backup, "default_root", lambda: holder / "backups")
+    _settings(tmp_path, monkeypatch, f"{backup.COPY_TO_ENV}={away / 'nas'}\n")
+    checks = backup.check_extra_docs([holder, away, _plugin(db)])
+    assert [c["code"] for c in checks] == ["holds_backups", "holds_backups", None]
+    assert str(away / "nas") in checks[1]["detail"]
 
 
 def test_the_check_command_says_what_the_backup_would_leave_out(db, monkeypatch, capsys, tmp_path) -> None:
@@ -210,6 +342,17 @@ def test_the_check_command_says_what_the_backup_would_leave_out(db, monkeypatch,
     settings.write_text(f"{KEY}={good}\n", encoding="utf-8")
     assert main(["backup", "--check"]) == 0
     assert capsys.readouterr().out.splitlines() == [f"OK   {good}: 1 file(s)"]
+
+
+def test_the_command_names_the_backup_that_keeps_the_folders_newest_good_copy(db, monkeypatch, capsys) -> None:
+    monkeypatch.setattr(doc_scope, "internal_doc_files", lambda root: [])
+    folder = _plugin(db)
+    monkeypatch.setenv(KEY, str(folder))
+    assert main(["backup", "--out", str(db / "local"), "--with-docs", "--keep", "1"]) == 0
+    [first] = _names(db / "local")
+    _gone(folder)
+    assert main(["backup", "--out", str(db / "local"), "--with-docs", "--keep", "1"]) == 3
+    assert f"warning: {folder} was left out: the folder is missing; its newest good copy stays in {first}" in capsys.readouterr().out
 
 
 def test_a_failed_copy_or_backup_outranks_a_warning_in_the_exit_code(db, monkeypatch, capsys) -> None:

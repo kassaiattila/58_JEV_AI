@@ -37,7 +37,8 @@ the `jav-review-gate` skill (the reviews and the merge into `main`). This skill 
 
 ## 3. Back up and restart
 
-- `python -m jav.cli backup --with-docs` before the restart. If the backup fails, do not restart.
+- `python -m jav.cli backup --with-docs` before the restart. If the backup fails (exit 1, or 2: the copy failed), do
+  not restart; exit 3 means it is done but a further folder was left out (`backup --check` says which).
 - `.\scripts\dev.ps1 stop`, then `start`: the service and the worker freeze their code and configs at start-up, so
   new code takes effect only after a restart. Check `/api/health`: the version, the commit and `config_drift`.
   If it shows another version or commit, or a drift, do not push: find the cause and restart again; still wrong

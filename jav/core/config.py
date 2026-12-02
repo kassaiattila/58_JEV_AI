@@ -93,6 +93,9 @@ LOG_DIR = RUNS_DIR / "logs"  # E2: the long-running processes' rotating logs
 # repository (076: no machine path in the code).
 # override=False: a real environment variable that is already set wins over the .env (CI / production supplies the key
 # there, not from a file). 265 (code review X-27): loaded once, here, before the first variable is read.
+# 286 (review F4): the names the real environment set before the .env was loaded; a fresh read of the .env (the
+# backup's check of its further folders) lets these win, as this load does
+REAL_ENV_KEYS: frozenset[str] = frozenset(os.environ)
 load_dotenv(ENV_FILE, override=False)
 LEGACY_ROOT_ENV = "JAV_LEGACY_ROOT"
 DEFAULT_OLD_PROJECT_ROOT = PROJECT_ROOT.parent / "10_AIFLOW_V4"

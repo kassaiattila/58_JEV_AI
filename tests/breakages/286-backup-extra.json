@@ -222,7 +222,7 @@
   {
    "id": "copy-protects-the-last-good",
    "file": "jav/runtime/backup.py",
-   "old": "            protect = {d for d in (_last_good(target_root, f, exclude=target.name) for f in left_out) if d}\n",
+   "old": "            protect = {d for d in (_last_good(target_root, f, exclude=target.name, kind=kind) for f in left_out) if d}\n",
    "new": "            protect = set()\n",
    "tests": [
     "tests/test_backup_extra_286.py"
@@ -252,8 +252,8 @@
   {
    "id": "last-good-needs-a-good-entry",
    "file": "jav/runtime/backup.py",
-   "old": "                                             and e.get(\"integrity\") == \"ok\" for e in entries):",
-   "new": "                                             for e in entries):",
+   "old": "if isinstance(entries, list) and any(isinstance(e, dict) and e.get(\"integrity\") == \"ok\"",
+   "new": "if isinstance(entries, list) and any(isinstance(e, dict)",
    "tests": [
     "tests/test_backup_extra_286.py"
    ],
@@ -262,8 +262,8 @@
   {
    "id": "last-good-not-the-new-backup",
    "file": "jav/runtime/backup.py",
-   "old": "and p.name != exclude),",
-   "new": "),",
+   "old": "and p.name != exclude\n",
+   "new": "\n",
    "tests": [
     "tests/test_backup_extra_286.py"
    ],
@@ -282,8 +282,8 @@
   {
    "id": "missing-apart-from-a-file",
    "file": "jav/runtime/backup.py",
-   "old": "    if not folder.exists():\n        return \"missing\"",
-   "new": "    if not folder.is_dir():\n        return \"missing\"",
+   "old": "        if not folder.exists():\n            return \"missing\"",
+   "new": "        if not folder.is_dir():\n            return \"missing\"",
    "tests": [
     "tests/test_backup_extra_286.py"
    ],
@@ -323,22 +323,12 @@
   {
    "id": "fresh-read-of-the-settings",
    "file": "jav/runtime/backup.py",
-   "old": "    if fresh:\n        value = _local_setting(EXTRA_DOCS_ENV, value)\n",
-   "new": "",
+   "old": "    value = _local_setting(EXTRA_DOCS_ENV) if fresh else os.environ.get(EXTRA_DOCS_ENV, \"\")",
+   "new": "    value = os.environ.get(EXTRA_DOCS_ENV, \"\")",
    "tests": [
     "tests/test_backup_extra_286.py"
    ],
    "why": "the check reads the local settings as they are now"
-  },
-  {
-   "id": "settings-file-silent-keeps-the-env",
-   "file": "jav/runtime/backup.py",
-   "old": "    return found if found is not None else default\n",
-   "new": "    return found or \"\"\n",
-   "tests": [
-    "tests/test_backup_extra_286.py"
-   ],
-   "why": "a file that does not name the folders leaves the process's value"
   },
   {
    "id": "folders-without-quotes",
@@ -449,6 +439,196 @@
     "tests/test_backup_extra_286.py"
    ],
    "why": "the start-up check names a folder the backup would leave out"
+  },
+  {
+   "id": "status-error-leaves-the-folder-out",
+   "file": "jav/runtime/backup.py",
+   "old": "    except (OSError, ValueError) as exc:\n        return _read_problem(exc)\n",
+   "new": "    except ValueError as exc:\n        return _read_problem(exc)\n",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "a folder whose status cannot be read is only left out"
+  },
+  {
+   "id": "cap-only-known-failed",
+   "file": "jav/runtime/backup.py",
+   "old": "_STAMP.match(p.name) and _known_failed(p)",
+   "new": "_STAMP.match(p.name) and _failed(p)",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "the cap never removes a backup whose manifest cannot be read"
+  },
+  {
+   "id": "known-failed-needs-a-read",
+   "file": "jav/runtime/backup.py",
+   "old": "    except (OSError, ValueError):\n        return False\n    return isinstance(manifest, dict)",
+   "new": "    except (OSError, ValueError):\n        return True\n    return isinstance(manifest, dict)",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "an unreadable manifest is not known to have failed"
+  },
+  {
+   "id": "last-good-same-kind-and-good",
+   "file": "jav/runtime/backup.py",
+   "old": "                             and not _failed(p) and _kind(p) == kind),",
+   "new": "                             ),",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "the protected copy is a good backup of the same kind"
+  },
+  {
+   "id": "last-good-reads-285-manifests",
+   "file": "jav/runtime/backup.py",
+   "old": "(e.get(\"folder\") == folder or e.get(\"source\") == named)",
+   "new": "e.get(\"folder\") == folder",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "a 285 manifest's good copy counts"
+  },
+  {
+   "id": "real-environment-wins",
+   "file": "jav/runtime/backup.py",
+   "old": "    if key in config.REAL_ENV_KEYS:\n        return os.environ.get(key, \"\")\n",
+   "new": "",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "the real environment wins over the settings file, as at a process's start"
+  },
+  {
+   "id": "removed-line-gives-nothing",
+   "file": "jav/runtime/backup.py",
+   "old": "    return values.get(key) or \"\"\n",
+   "new": "    return values.get(key) or os.environ.get(key, \"\")\n",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "a line removed from the settings file is never the value read at the start"
+  },
+  {
+   "id": "check-reads-the-copy-place-fresh",
+   "file": "jav/runtime/backup.py",
+   "old": "        copy_to = configured_copy_to(fresh=True)\n",
+   "new": "        copy_to = configured_copy_to()\n",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "the check takes the second location from the settings file as it is now"
+  },
+  {
+   "id": "check-holds-the-backup-root",
+   "file": "jav/runtime/backup.py",
+   "old": "held = [default_root(), *(",
+   "new": "held = [*(",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "the check knows the backups' own folder"
+  },
+  {
+   "id": "target-error-fails-the-backup",
+   "file": "jav/runtime/backup.py",
+   "old": "        if _on_target(exc, target):",
+   "new": "        if False:",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "an error of the backup's own place fails the backup"
+  },
+  {
+   "id": "full-disk-recognised",
+   "file": "jav/runtime/backup.py",
+   "old": "        if e.errno in full:\n            return True\n",
+   "new": "",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "a full disk is the backup's place's error"
+  },
+  {
+   "id": "target-path-recognised",
+   "file": "jav/runtime/backup.py",
+   "old": "        if e.filename and _within(Path(e.filename), target.parent):\n            return True\n",
+   "new": "",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "an error naming the backup's place is the place's error"
+  },
+  {
+   "id": "fresh-archive-check-fails-the-backup",
+   "file": "jav/runtime/backup.py",
+   "old": "**({\"part\": FURTHER} if entry[\"integrity\"] == \"ok\" else {})",
+   "new": "\"part\": FURTHER",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "a further archive that fails its own check fails the backup"
+  },
+  {
+   "id": "prune-by-number",
+   "file": "jav/runtime/backup.py",
+   "old": "    dirs = sorted((p for p in root.iterdir() if p.is_dir() and _STAMP.match(p.name) and not _failed(p) and _kind(p) == kind),\n                  key=_order)",
+   "new": "    dirs = sorted((p for p in root.iterdir() if p.is_dir() and _STAMP.match(p.name) and not _failed(p) and _kind(p) == kind),\n                  key=lambda p: p.name)",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "good backups of one second are pruned by their number"
+  },
+  {
+   "id": "prune-failed-by-number",
+   "file": "jav/runtime/backup.py",
+   "old": "and _kind(p) == kind), key=_order)",
+   "new": "and _kind(p) == kind), key=lambda p: p.name)",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "failed backups of one second are capped by their number"
+  },
+  {
+   "id": "last-good-by-number",
+   "file": "jav/runtime/backup.py",
+   "old": "key=_order, reverse=True):",
+   "new": "key=lambda p: p.name, reverse=True):",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "the newest good copy of one second is chosen by its number"
+  },
+  {
+   "id": "preflight-lists-backup-folders",
+   "file": "jav/devtools/preflight.py",
+   "old": "    ok, msg = backup_folders_status()\n    results.append((\"backup folders\", ok, msg))\n",
+   "new": "",
+   "tests": [
+    "tests/test_preflight_python_env_281.py"
+   ],
+   "why": "the start-up check lists the backup's further folders"
+  },
+  {
+   "id": "command-names-the-kept-copy",
+   "file": "jav/cli/maintenance_cli.py",
+   "old": "kept = f\"; its newest good copy stays in {w['last_good']}\" if w.get(\"last_good\") else \"\"",
+   "new": "kept = \"\"",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "the command names the backup that keeps the newest good copy"
+  },
+  {
+   "id": "settings-file-is-the-loaded-one",
+   "file": "jav/runtime/backup.py",
+   "old": "    return config.ENV_FILE\n",
+   "new": "    return Path(\".env\")\n",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "the check reads the settings file the processes load"
   }
  ]
 }

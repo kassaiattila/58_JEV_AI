@@ -237,8 +237,12 @@ def _no_further_backup_folders(monkeypatch):
     file: it reads a file that never exists, unless a test names its own."""
     from jav.runtime import backup
 
+    from jav.core import config
+
     monkeypatch.delenv(backup.EXTRA_DOCS_ENV, raising=False)
     monkeypatch.setattr(backup, "local_settings_file", lambda: NO_LOCAL_SETTINGS)
+    # nor a value the machine's real environment gives the backup's places (it would win over a test's settings file)
+    monkeypatch.setattr(config, "REAL_ENV_KEYS", config.REAL_ENV_KEYS - {backup.EXTRA_DOCS_ENV, backup.COPY_TO_ENV})
 
 
 @pytest.fixture(autouse=True)

@@ -103,4 +103,5 @@ def test_the_preflight_prints_the_python_line_and_fails_when_it_is_red(monkeypat
     code = preflight.preflight(skip_pytest=True)
     out = capsys.readouterr().out
     assert f"- {'OK  ' if green else 'FAIL'} python: the python line" in out
+    assert "- OK   backup folders: no further folder is set" in out  # 286: the backup's further folders, checked
     assert code == (0 if green else 1)
