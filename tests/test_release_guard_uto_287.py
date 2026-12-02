@@ -148,6 +148,15 @@ def test_the_start_up_check_fails_on_a_file_the_guard_could_not_read(monkeypatch
     assert preflight.lang_guard_status() == (True, "cannot check (git ls-files: not found)")  # unchanged
 
 
+def test_the_guard_command_says_a_file_it_could_not_read(monkeypatch, capsys) -> None:
+    def unreadable(root, guard):
+        raise lang_guard.UnreadableFile("docs/new.md could not be read: [Errno 13] Access is denied")
+
+    monkeypatch.setattr(lang_guard, "scan", unreadable)
+    assert main(["lang-guard"]) == 1
+    assert capsys.readouterr().out.splitlines() == ["language guard: docs/new.md could not be read: [Errno 13] Access is denied"]
+
+
 def test_a_leftover_whose_presence_cannot_be_told_is_not_removed(db, monkeypatch, caplog) -> None:
     root = db / "nas"
     remnant = root / "20200101-000000.removing"

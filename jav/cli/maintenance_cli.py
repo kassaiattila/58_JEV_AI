@@ -165,8 +165,12 @@ def cmd_lang_guard(args: argparse.Namespace) -> int:
             print(f"code changed: {rel}")
         print(f"{len(changed)} Python file(s) differ from {args.same_code} beyond comments and docstrings")
         return 1 if changed else 0
-    guard = lang_guard.load_guard(PROJECT_ROOT)
-    counts = lang_guard.scan(PROJECT_ROOT, guard)
+    try:
+        guard = lang_guard.load_guard(PROJECT_ROOT)
+        counts = lang_guard.scan(PROJECT_ROOT, guard)
+    except lang_guard.LangGuardError as e:  # 287: said, not a stack trace (a file it could not read, no git)
+        print(f"language guard: {e}")
+        return 1
     if args.init:
         if guard.baseline:
             print("the baseline is not empty; use --update (lower) or --accept PATH (raise one file)")
