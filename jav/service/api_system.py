@@ -103,7 +103,9 @@ def routes(app: FastAPI, r: str) -> None:
         conf["copy_to"] = backup.configured_copy_to()  # 076: the config or the local environment
         # 286: the further folders checked as the next daily backup will take them, before it runs
         return work_views.jsonable({"status": backup.status(backup.default_root()), "config": conf,
-                                    "extra_docs": backup.check_extra_docs()})
+                                    "extra_docs": backup.check_extra_docs(),
+                                    # release review F1: the local settings file the next daily backup could not load
+                                    "settings_error": backup.settings_problem()})
 
     @app.post(r + "/system/backup")
     def backup_now(body: Empty, who: Annotated[identity.Actor, Depends(human_actor)]) -> dict[str, Any]:

@@ -35,7 +35,8 @@ def read_tolerant(path: Path) -> Any | None:
     except FileNotFoundError:
         return None
     except (OSError, ValueError) as exc:
-        log.warning("an unreadable cache file is read again from its source: %s (%s)", path.name, type(exc).__name__)
+        log.warning("an unreadable JSON file is set aside (a cache entry is read again from its source): %s (%s)", path.name,
+                    type(exc).__name__)
         return None
 
 

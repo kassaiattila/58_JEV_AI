@@ -1,0 +1,249 @@
+{
+ "meta": {
+  "stage": "286",
+  "branch": "release-186",
+  "note": "Plan 286 stage C: T-backup-uto-286, the findings left after stage B's second fixing round."
+ },
+ "breakages": [
+  {
+   "id": "settings-unreadable-falls-back",
+   "file": "jav/runtime/backup.py",
+   "old": "    except (OSError, ValueError) as exc:  # T-backup-uto-286: unreadable now",
+   "new": "    except OSError as exc:  # T-backup-uto-286: unreadable now",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "a settings file with a byte that is not UTF-8 is tolerated"
+  },
+  {
+   "id": "taken-needs-with-docs",
+   "file": "jav/runtime/backup.py",
+   "old": "return bool(cfg.load(\"service\").get(\"backup\", {}).get(\"with_docs\"))",
+   "new": "return True",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "the further folders are taken only with the internal documents"
+  },
+  {
+   "id": "check-lists-none-without-docs",
+   "file": "jav/runtime/backup.py",
+   "old": "        if not further_folders_taken():  # T-backup-uto-286: the daily backup takes none, so none can be left out",
+   "new": "        if False:",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "the check lists none when the daily backup takes none"
+  },
+  {
+   "id": "command-says-none-taken",
+   "file": "jav/cli/maintenance_cli.py",
+   "old": "    if not taken:  # T-backup-uto-286; release review F4: a manual `backup --with-docs` still takes them\n        print(",
+   "new": "    if False:\n        print(",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "the check command says the daily backup takes none"
+  },
+  {
+   "id": "start-up-check-says-none-taken",
+   "file": "jav/devtools/preflight.py",
+   "old": "    if not backup.further_folders_taken():  # T-backup-uto-286\n        return True, \"the daily",
+   "new": "    if False:\n        return True, \"the daily",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "the start-up check says the daily backup takes none"
+  },
+  {
+   "id": "manifest-stat-guarded",
+   "file": "jav/runtime/backup.py",
+   "old": "    try:  # T-backup-uto-286: its existence asked inside the guard too (a refused stat is \"cannot be read\")\n        if not path.is_file():\n            return {}\n",
+   "new": "    if not path.is_file():\n        return {}\n    try:\n",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "a refused stat of a manifest is 'cannot be read', not an error"
+  },
+  {
+   "id": "manifest-must-be-an-object",
+   "file": "jav/runtime/backup.py",
+   "old": "    return manifest if isinstance(manifest, dict) else None",
+   "new": "    return manifest",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "a manifest that is not an object is not known"
+  },
+  {
+   "id": "removal-is-best-effort",
+   "file": "jav/runtime/backup.py",
+   "old": "    except OSError as exc:\n        log.warning(\"backup: the old backup %s could not be removed",
+   "new": "    except ValueError as exc:\n        log.warning(\"backup: the old backup %s could not be removed",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "an old backup that cannot be removed fails nothing"
+  },
+  {
+   "id": "run-record-read-tolerantly",
+   "file": "jav/devtools/test_worktree.py",
+   "old": "    record = jsonfile.read_tolerant(path)",
+   "new": "    record = __import__(\"json\").loads(path.read_text(encoding=\"utf-8\"))",
+   "tests": [
+    "tests/test_test_parts_286.py"
+   ],
+   "why": "a run record is read through the shared tolerant reader"
+  },
+  {
+   "id": "settings-permission-tolerated",
+   "file": "jav/runtime/backup.py",
+   "old": "    except (OSError, ValueError) as exc:  # T-backup-uto-286: unreadable now",
+   "new": "    except ValueError as exc:  # T-backup-uto-286: unreadable now",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "a settings file refused by its permissions is tolerated"
+  },
+  {
+   "id": "settings-read-warned",
+   "file": "jav/runtime/backup.py",
+   "old": "        log.warning(\"backup: the local settings file %s could not be read (%s: %s); this process's own value is used\",\n                    path, type(exc).__name__, exc)\n",
+   "new": "",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "an unreadable settings file is logged"
+  },
+  {
+   "id": "removal-warned",
+   "file": "jav/runtime/backup.py",
+   "old": "        log.warning(\"backup: the old backup %s could not be removed, it stays: %s: %s\", old, type(exc).__name__, exc)\n",
+   "new": "",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "an old backup that cannot be removed is logged"
+  },
+  {
+   "id": "stuck-recorded",
+   "file": "jav/runtime/backup.py",
+   "old": "            stuck.append(old.name)\n",
+   "new": "            pass\n",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "an old backup that cannot be removed is recorded"
+  },
+  {
+   "id": "manifest-says-not-removed",
+   "file": "jav/runtime/backup.py",
+   "old": "    if stuck:\n        manifest[\"not_removed\"] = stuck\n",
+   "new": "",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "the manifest says what could not be removed"
+  },
+  {
+   "id": "copy-says-not-removed",
+   "file": "jav/runtime/backup.py",
+   "old": "                **({\"not_removed\": stuck} if stuck else {})}",
+   "new": "                }",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "the copy's result says what could not be removed there"
+  },
+  {
+   "id": "command-says-not-removed",
+   "file": "jav/cli/maintenance_cli.py",
+   "old": "            print(f\"warning: the old backup {name} in {Path(place['dir']).parent} could not be removed (a file open in it?); \"\n                  \"it stays\")",
+   "new": "            pass",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "the command says what could not be removed"
+  },
+  {
+   "id": "service-says-the-settings-error",
+   "file": "jav/service/api_system.py",
+   "old": "\"settings_error\": backup.settings_problem()})",
+   "new": "\"settings_error\": None})",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "the service says the settings file the next daily backup could not load"
+  },
+  {
+   "id": "settings-problem-detected",
+   "file": "jav/runtime/backup.py",
+   "old": "        return f\"{path}: {type(exc).__name__}: {exc}\"",
+   "new": "        return None",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "an unreadable settings file is found"
+  },
+  {
+   "id": "check-lists-without-docs",
+   "file": "jav/cli/maintenance_cli.py",
+   "old": "    checks = backup.check_extra_docs() if taken else backup.check_extra_docs(backup.configured_extra_docs(fresh=True))",
+   "new": "    checks = backup.check_extra_docs()",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "the check lists what a manual backup with the documents would take"
+  },
+  {
+   "id": "cap-records-what-stays",
+   "file": "jav/runtime/backup.py",
+   "old": "    for old in failed[:-FAILED_KEEP]:\n        if _remove(old, stuck):",
+   "new": "    for old in failed[:-FAILED_KEEP]:\n        if _remove(old):",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "the cap on failed backups names what it could not remove"
+  },
+  {
+   "id": "failed-backup-passes-the-list",
+   "file": "jav/runtime/backup.py",
+   "old": "        manifest[\"removed\"] = _prune_failed(root, kind, stuck=stuck)",
+   "new": "        manifest[\"removed\"] = _prune_failed(root, kind)",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "after a failed backup the cap's leftovers are named"
+  },
+  {
+   "id": "copy-without-pruning-passes-the-list",
+   "file": "jav/runtime/backup.py",
+   "old": "            removed = _prune_failed(target_root, kind, stuck=stuck)",
+   "new": "            removed = _prune_failed(target_root, kind)",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "a copy that prunes no good backup names the cap's leftovers"
+  },
+  {
+   "id": "pruning-passes-the-list-to-the-cap",
+   "file": "jav/runtime/backup.py",
+   "old": "    removed += _prune_failed(root, kind, stuck=stuck)",
+   "new": "    removed += _prune_failed(root, kind)",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "after a good backup the cap's leftovers are named"
+  },
+  {
+   "id": "command-names-the-place",
+   "file": "jav/cli/maintenance_cli.py",
+   "old": "in {Path(place['dir']).parent} could not be removed",
+   "new": "could not be removed",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "the command says where an old backup stayed"
+  }
+ ]
+}
