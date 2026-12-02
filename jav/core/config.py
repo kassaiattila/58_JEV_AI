@@ -8,11 +8,13 @@ there is no hidden dependency on which variable name happens to be set.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import os
 import re
 import sys
+from collections.abc import Callable, Iterator
 from decimal import ROUND_HALF_EVEN, Decimal
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -256,9 +258,41 @@ def guard_sdk_logging() -> bool:
     return True
 
 
+_chat_model_stand_in: Callable[[], Any] | None = None  # 288: `use_chat_model`
+_chat_model_caches: list[Callable[[], None]] = []  # 288: the cached agents' clearers, `chat_model_cache`
+
+
+def chat_model_cache(clear: Callable[[], None]) -> None:
+    """288: a module that keeps an agent built on `openai_chat_model()` names its cache's clearer here, so a stand-in
+    reaches it too (the cache is emptied when one comes and when it goes)."""
+    _chat_model_caches.append(clear)
+
+
+@contextlib.contextmanager
+def use_chat_model(factory: Callable[[], Any]) -> Iterator[None]:
+    """288: while the context lasts, every GPT call in the process gets `factory()` in place of the configured OpenAI
+    model (the free estimate's stand-in, which sends nothing). Process-wide, as the estimate's JEV stand-in is, so no
+    thread the context does not reach can send a request; one at a time."""
+    global _chat_model_stand_in
+    if _chat_model_stand_in is not None:
+        raise RuntimeError("a stand-in for the GPT model is already in use")
+    for clear in _chat_model_caches:
+        clear()
+    _chat_model_stand_in = factory
+    try:
+        yield
+    finally:
+        _chat_model_stand_in = None
+        for clear in _chat_model_caches:
+            clear()
+
+
 def openai_chat_model():
     """The Pydantic AI chat model of the configured OpenAI model, with the client's own retries set explicitly
-    (`sdk_max_retries` in configs/models.json, 075), so that every physical request is one the reservation counted."""
+    (`sdk_max_retries` in configs/models.json, 075), so that every physical request is one the reservation counted.
+    288: the stand-in of `use_chat_model` while one is in use."""
+    if _chat_model_stand_in is not None:
+        return _chat_model_stand_in()
     from openai import AsyncOpenAI
     from pydantic_ai.models.openai import OpenAIChatModel
     from pydantic_ai.providers.openai import OpenAIProvider

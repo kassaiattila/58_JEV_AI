@@ -30,7 +30,7 @@ from jav.ai import output_cap, token_confidence
 from jav.ai.gpt_answer import NoBudget
 from jav.core import cfg, store
 from jav.core import calls
-from jav.core.config import OPENAI_MODEL, OPENAI_SETTINGS, load_prompt, openai_chat_model, openai_cost, openai_price
+from jav.core.config import OPENAI_MODEL, OPENAI_SETTINGS, chat_model_cache, load_prompt, openai_chat_model, openai_cost, openai_price
 from jav.ai.typepack import TypePack, get as get_pack
 from jav.core import observability  # 231 (E4): the calls are timed through one helper
 from jav.core.user_messages import explained
@@ -114,6 +114,9 @@ def build_agent(pack: TypePack, model) -> Agent[None, BaseModel]:
 @lru_cache(maxsize=None)
 def get_agent(pack_key: str) -> Agent[None, BaseModel]:
     return build_agent(get_pack(pack_key), openai_chat_model())
+
+
+chat_model_cache(get_agent.cache_clear)  # 288: a stand-in of the GPT model reaches the kept agents too
 
 
 # In a worker run (040 K1) and a measurement (160) the output and the number of physical requests are actually limited,

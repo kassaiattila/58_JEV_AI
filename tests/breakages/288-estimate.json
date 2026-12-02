@@ -94,6 +94,66 @@
     "tests/test_backup_extra_docs_285.py"
    ],
    "why": "an empty answer folder is not walked"
+  },
+  {
+   "id": "chat-stand-in-used",
+   "file": "jav/core/config.py",
+   "old": "    if _chat_model_stand_in is not None:\n        return _chat_model_stand_in()\n",
+   "new": "",
+   "tests": [
+    "tests/test_chat_model_stand_in_288.py"
+   ],
+   "why": "every GPT call gets the stand-in"
+  },
+  {
+   "id": "chat-stand-in-reset",
+   "file": "jav/core/config.py",
+   "old": "    finally:\n        _chat_model_stand_in = None\n",
+   "new": "    finally:\n        pass\n",
+   "tests": [
+    "tests/test_chat_model_stand_in_288.py"
+   ],
+   "why": "the configured model comes back after the stand-in"
+  },
+  {
+   "id": "chat-stand-in-one",
+   "file": "jav/core/config.py",
+   "old": "        raise RuntimeError(\"a stand-in for the GPT model is already in use\")",
+   "new": "        pass",
+   "tests": [
+    "tests/test_chat_model_stand_in_288.py"
+   ],
+   "why": "one stand-in at a time"
+  },
+  {
+   "id": "chat-caches-cleared-on-enter",
+   "file": "jav/core/config.py",
+   "old": "    for clear in _chat_model_caches:\n        clear()\n    _chat_model_stand_in = factory",
+   "new": "    _chat_model_stand_in = factory",
+   "tests": [
+    "tests/test_chat_model_stand_in_288.py"
+   ],
+   "why": "a kept agent is built again on the stand-in"
+  },
+  {
+   "id": "chat-caches-cleared-on-exit",
+   "file": "jav/core/config.py",
+   "old": "        _chat_model_stand_in = None\n        for clear in _chat_model_caches:\n            clear()",
+   "new": "        _chat_model_stand_in = None",
+   "tests": [
+    "tests/test_chat_model_stand_in_288.py"
+   ],
+   "why": "a kept agent is built again after the stand-in"
+  },
+  {
+   "id": "email-agent-registered",
+   "file": "jav/domains/email/email_tasks.py",
+   "old": "chat_model_cache(get_agent.cache_clear)  # 288: a stand-in of the GPT model reaches the kept agent too",
+   "new": "pass",
+   "tests": [
+    "tests/test_chat_model_stand_in_288.py"
+   ],
+   "why": "the email tasks' kept agent names its clearer"
   }
  ]
 }
