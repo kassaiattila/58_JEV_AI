@@ -13,6 +13,8 @@ from __future__ import annotations
 import errno
 import json
 import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -100,6 +102,20 @@ def test_a_backup_in_the_same_second_never_takes_a_freed_number(db, monkeypatch)
     names = ["20261202-010203-10", "20261202-010203-9", "20261202-010203", "20261202-010202"]
     assert sorted(names, key=lambda n: backup._order(Path(n))) == [
         "20261202-010202", "20261202-010203", "20261202-010203-9", "20261202-010203-10"]
+
+
+def test_the_daily_backup_keeps_its_own_kinds_newest_good_copy(db) -> None:
+    folder = _plugin(db)
+    nas = db / "nas"
+    daily = _back_up(db, folder, copy_to=nas, kind="scheduled")
+    manual = _back_up(db, folder, copy_to=nas)  # newer, but another kind's: the manual pruning decides about it
+    _gone(folder)
+    later = _back_up(db, folder, copy_to=nas, kind="scheduled")
+    kept = Path(daily["dir"]).name
+    assert later["warnings"][0]["last_good"] == kept
+    assert later["removed"] == [] and later["copy"]["removed"] == []  # keep=1, but the daily good copy stays
+    names = sorted([kept, Path(manual["dir"]).name, Path(later["dir"]).name])
+    assert _names(db / "local") == _names(nas) == names
 
 
 def _failed_backup(root: Path, name: str, kind: str = "manual") -> None:
@@ -191,6 +207,9 @@ def test_the_cap_never_removes_a_backup_whose_manifest_cannot_be_read(db) -> Non
     _manifests(root, {"20200101-000000": None, **{f"20200101-00000{i}": {"ok": False, "kind": "manual"} for i in (1, 2, 3, 4)}})
     assert backup._prune_failed(root, "manual") == ["20200101-000001"]
     assert (root / "20200101-000000").is_dir()  # perhaps a good backup read at a bad moment: kept
+    _manifests(root, {"20200101-000009": {"ok": True, "kind": "manual"}})
+    assert backup._prune(root, 1, "manual") == []  # nor is it pruned as a good one: it is not known to be good
+    assert (root / "20200101-000000").is_dir()
 
 
 def test_the_check_names_each_folders_problem_before_any_backup(db, monkeypatch) -> None:
@@ -286,6 +305,57 @@ def test_a_further_archive_that_fails_its_own_check_fails_the_backup(db, monkeyp
     assert entry["folder"] == str(folder) and "part" not in entry  # a fault of the backup's place, not of the folder
 
 
+def _unresolvable(monkeypatch, place: Path) -> None:
+    real = Path.resolve
+
+    def resolve(self, *args, **kwargs):
+        if self == place:
+            raise OSError(121, "The semaphore timeout period has expired", str(place))
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "resolve", resolve)
+
+
+def test_a_backup_place_that_does_not_answer_is_not_blamed_on_the_folder(db, monkeypatch) -> None:
+    folder = _plugin(db)
+    nas = db / "nas"
+    _unresolvable(monkeypatch, nas)
+    [c] = backup.check_extra_docs([folder], held=[nas])
+    assert c["ok"] and c["files"] == 1
+    [c] = backup.check_extra_docs([db], held=[nas])  # compared as written: still under the folder
+    assert c["code"] == "holds_backups"
+
+
+def test_a_read_error_whose_path_cannot_be_resolved_only_leaves_the_folder_out(db, monkeypatch) -> None:
+    folder = _plugin(db)
+    lost = folder / "plan.md"
+    real = backup._zip
+
+    def dropped(members, target, source):
+        if target.name.startswith("extra-docs-"):
+            raise OSError(64, "The specified network name is no longer available", str(lost))
+        return real(members, target, source)
+
+    monkeypatch.setattr(backup, "_zip", dropped)
+    _unresolvable(monkeypatch, lost)
+    m = _back_up(db, folder)
+    assert m["ok"] and Path(m["dir"]).is_dir() and m["warnings"][0]["code"] == "unreadable"
+
+
+def test_back_up_now_takes_the_settings_as_they_are_now(db, monkeypatch, tmp_path) -> None:
+    from jav.service import api
+
+    folder = _plugin(db)
+    monkeypatch.setenv(KEY, str(db / "gone"))  # what the service read at its start
+    monkeypatch.setenv(backup.COPY_TO_ENV, str(db / "old-nas"))
+    _settings(tmp_path, monkeypatch, f"{KEY}={folder}\n{backup.COPY_TO_ENV}={db / 'nas'}\n")
+    seen = {}
+    monkeypatch.setattr(backup, "backup", lambda **kw: seen.update(kw) or {"ok": True, "copy": None, "files": [], "dir": "x"})
+    c = TestClient(api.create_app(store_path=db / "s.sqlite"), base_url="http://127.0.0.1:8930")
+    assert c.post("/api/system/backup", headers={"X-Actor": "invented.person"}, json={}).status_code == 200
+    assert (seen["extra_docs"], seen["copy_to"], seen["kind"]) == ([folder], db / "nas", "manual")
+
+
 def test_a_folder_that_cannot_be_listed_is_unreadable(db, monkeypatch) -> None:
     folder = _plugin(db)
 
@@ -312,6 +382,31 @@ def test_the_check_reads_the_local_settings_file_as_it_is_now(db, monkeypatch, t
     assert backup.configured_extra_docs(fresh=True) == [started]  # the real environment wins, as at a process's start
     monkeypatch.setenv(KEY, f'"{db / "a"}"{os.pathsep} "{db / "b"}" ')
     assert backup.configured_extra_docs() == [db / "a", db / "b"]  # each folder read without its quotes
+    monkeypatch.setenv(KEY, f"'{db / 'a'}'{os.pathsep}'{db / 'b'}'")
+    assert backup.configured_extra_docs() == [db / "a", db / "b"]  # single quotes too
+
+
+PROBE = """import json, os
+from jav.core import config
+print(json.dumps({"loaded": os.environ.get("JAV_BACKUP_EXTRA_DOCS"),
+                  "file_is_real": "JAV_BACKUP_EXTRA_DOCS" in config.REAL_ENV_KEYS,
+                  "real_is_real": "JAV_REAL_NAME_286" in config.REAL_ENV_KEYS}))
+"""
+
+
+def test_a_name_the_settings_file_loads_is_not_counted_as_the_real_environments(tmp_path) -> None:
+    """The snapshot of the real environment is taken before the settings file is loaded, in a process of its own."""
+    settings = tmp_path / "invented.env"
+    settings.write_text(f"{KEY}={tmp_path / 'invented'}\n", encoding="utf-8")
+    start = tmp_path / "start.json"
+    start.write_text(json.dumps({"env": str(settings)}), encoding="utf-8")
+    env = {k: v for k, v in os.environ.items() if k not in (KEY, config.START_ENV)}
+    env.update({config.START_ENV: str(start), "JAV_REAL_NAME_286": "set", "PYTHONPATH": str(config.PROJECT_ROOT)})
+    done = subprocess.run([sys.executable, "-c", PROBE], capture_output=True, text=True, env=env,
+                          cwd=str(config.PROJECT_ROOT), timeout=300)
+    assert done.returncode == 0, done.stderr
+    seen = json.loads(done.stdout.strip().splitlines()[-1])
+    assert seen == {"loaded": str(tmp_path / "invented"), "file_is_real": False, "real_is_real": True}
 
 
 def test_the_settings_file_read_is_the_one_the_processes_load(monkeypatch) -> None:
@@ -361,7 +456,8 @@ def test_a_failed_copy_or_backup_outranks_a_warning_in_the_exit_code(db, monkeyp
     blocked = db / "not-a-folder"
     blocked.write_text("a file where the second location should be", encoding="utf-8")
     assert main(["backup", "--out", str(db / "local"), "--with-docs", "--copy-to", str(blocked)]) == 2
-    assert "warning: " in capsys.readouterr().out
+    lines = capsys.readouterr().out.splitlines()
+    assert f"warning: {db / 'gone'} was left out: the folder is missing" in lines  # no kept copy to name
     monkeypatch.setattr(backup, "_integrity", lambda conn: "*** in database main ***")
     assert main(["backup", "--out", str(db / "local"), "--with-docs"]) == 1
 

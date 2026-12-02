@@ -463,8 +463,8 @@
   {
    "id": "known-failed-needs-a-read",
    "file": "jav/runtime/backup.py",
-   "old": "    except (OSError, ValueError):\n        return False\n    return isinstance(manifest, dict)",
-   "new": "    except (OSError, ValueError):\n        return True\n    return isinstance(manifest, dict)",
+   "old": "    return manifest is not None and manifest.get(\"ok\") is False\n",
+   "new": "    return manifest is None or manifest.get(\"ok\") is False\n",
    "tests": [
     "tests/test_backup_extra_286.py"
    ],
@@ -629,6 +629,87 @@
     "tests/test_backup_extra_286.py"
    ],
    "why": "the check reads the settings file the processes load"
+  },
+  {
+   "id": "snapshot-before-the-settings-load",
+   "file": "jav/core/config.py",
+   "old": "REAL_ENV_KEYS: frozenset[str] = frozenset(os.environ)\nload_dotenv(ENV_FILE, override=False)\n",
+   "new": "load_dotenv(ENV_FILE, override=False)\nREAL_ENV_KEYS: frozenset[str] = frozenset(os.environ)\n",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "the real environment's names are taken before the settings file is loaded"
+  },
+  {
+   "id": "within-never-raises",
+   "file": "jav/runtime/backup.py",
+   "old": "    except (OSError, ValueError):\n        try:\n            return Path(os.path.abspath(path))",
+   "new": "    except ValueError:\n        try:\n            return Path(os.path.abspath(path))",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "a place that does not answer is never blamed on the folder, nor loses the backup"
+  },
+  {
+   "id": "within-compares-as-written",
+   "file": "jav/runtime/backup.py",
+   "old": "            return Path(os.path.abspath(path)).is_relative_to(Path(os.path.abspath(folder)))",
+   "new": "            return False",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "an unresolvable place is still compared as written"
+  },
+  {
+   "id": "back-up-now-reads-the-folders-fresh",
+   "file": "jav/runtime/backup.py",
+   "old": "extra_docs=[] if config is not None else configured_extra_docs(fresh=True))",
+   "new": "extra_docs=[] if config is not None else None)",
+   "tests": [
+    "tests/test_backup_extra_286.py",
+    "tests/test_backup_extra_docs_285.py"
+   ],
+   "why": "back up now takes the further folders as they are set now"
+  },
+  {
+   "id": "back-up-now-reads-the-copy-place-fresh",
+   "file": "jav/runtime/backup.py",
+   "old": "copy_to = c.get(\"copy_to\") if config is not None else configured_copy_to(fresh=True)",
+   "new": "copy_to = c.get(\"copy_to\") if config is not None else configured_copy_to()",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "back up now takes the second location as it is set now"
+  },
+  {
+   "id": "local-last-good-of-the-kind",
+   "file": "jav/runtime/backup.py",
+   "old": "_last_good(root, w[\"folder\"], exclude=dest.name, kind=kind)",
+   "new": "_last_good(root, w[\"folder\"], exclude=dest.name, kind=\"manual\")",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "the daily backup keeps its own kind's copy"
+  },
+  {
+   "id": "copy-last-good-of-the-kind",
+   "file": "jav/runtime/backup.py",
+   "old": "_last_good(target_root, f, exclude=target.name, kind=kind)",
+   "new": "_last_good(target_root, f, exclude=target.name, kind=\"manual\")",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "the second location keeps the daily backup's own kind's copy"
+  },
+  {
+   "id": "unreadable-manifest-not-good",
+   "file": "jav/runtime/backup.py",
+   "old": "    return manifest is None or manifest.get(\"ok\") is False\n",
+   "new": "    return manifest is not None and manifest.get(\"ok\") is False\n",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "a backup whose manifest cannot be read is not pruned as a good one"
   }
  ]
 }

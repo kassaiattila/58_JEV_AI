@@ -45,11 +45,13 @@ variable, so a machine-specific path stays out of the tracked config.
 286 (the owner's decisions of 2026-12-01): a further folder that is missing, is a file, holds the backups, cannot be
 read whole or holds a linked sub-folder is a warning of the backup, never its failure: the backup is done with the
 warning named (`warnings`, with a code the UI translates), older backups are pruned as usual, here and at the second
-location, but the newest backup that holds a good copy of that folder is always kept (`last_good`). A failed backup
-(the store, the internal documents, the local settings or the sources) is kept for looking into it, but only the
-newest `FAILED_KEEP` of a kind: older failed ones are removed, after a failed backup too. `check_extra_docs` checks the
-further folders without backing anything up, reading the local settings file afresh (the daily backup is a process of
-its own and reads it at its start, while the service keeps what it read at its own).
+location, but the newest good backup of the same kind that holds a good copy of that folder is always kept
+(`last_good`). A failed backup (the store, the internal documents, the local settings or the sources, or a further
+folder's archive that the backup's own place could not write or that fails its own check) is kept for looking into it,
+but only the newest `FAILED_KEEP` of a kind whose manifest says so: older failed ones are removed, after a failed
+backup too. `check_extra_docs` checks the further folders without backing anything up, reading the local settings file
+afresh (the daily backup is a process of its own and reads it at its start, while the service keeps what it read at
+its own); a name the real environment sets wins over the file, as at a process's start.
 """
 
 from __future__ import annotations
@@ -215,10 +217,13 @@ def scheduled(*, config: dict[str, Any] | None = None, kind: str = "scheduled") 
     (no second location and no further folder from it). 160: `kind="manual"` makes a person's "back up now" with the
     same settings, counted with the manual backups."""
     c = config if config is not None else cfg.load("service").get("backup", {})
-    copy_to = c.get("copy_to") if config is not None else configured_copy_to()
+    # 286 (review): the second location and the further folders as the local settings are now, as the card's check
+    # shows them: a person's "back up now" in the long-running service takes a corrected line without a restart (the
+    # daily backup, a process of its own, reads the same at its start)
+    copy_to = c.get("copy_to") if config is not None else configured_copy_to(fresh=True)
     return backup(keep=int(c.get("keep", KEEP)), copy_to=Path(copy_to) if copy_to else None, with_burr=bool(c.get("with_burr")),
                   with_docs=bool(c.get("with_docs")), with_env=bool(c.get("with_env")), kind=kind,
-                  extra_docs=[] if config is not None else None)
+                  extra_docs=[] if config is not None else configured_extra_docs(fresh=True))
 
 
 def status(root: Path | None = None) -> dict[str, Any] | None:
@@ -423,12 +428,7 @@ def _last_good(root: Path, folder: str, *, exclude: str, kind: str) -> str | Non
     for candidate in sorted((p for p in root.iterdir() if p.is_dir() and _STAMP.match(p.name) and p.name != exclude
                              and not _failed(p) and _kind(p) == kind),
                             key=_order, reverse=True):
-        try:
-            manifest = json.loads((candidate / "manifest.json").read_text(encoding="utf-8"))
-        except (OSError, ValueError) as exc:  # no manifest or an unreadable one: it proves no good copy
-            log.warning("backup: the manifest of %s could not be read: %s", candidate, exc)
-            continue
-        entries = manifest.get("files") if isinstance(manifest, dict) else None
+        entries = (_manifest(candidate) or {}).get("files")  # a good backup's manifest; an old one without: no copy
         if isinstance(entries, list) and any(isinstance(e, dict) and e.get("integrity") == "ok"
                                              and (e.get("folder") == folder or e.get("source") == named) for e in entries):
             return candidate.name
@@ -436,8 +436,16 @@ def _last_good(root: Path, folder: str, *, exclude: str, kind: str) -> str | Non
 
 
 def _within(path: Path, folder: Path) -> bool:
-    """285: `path` is `folder` or lies under it."""
-    return path.resolve().is_relative_to(folder.resolve())
+    """285: `path` is `folder` or lies under it. 286 (review): never raises: a path that cannot be resolved (a network
+    share that does not answer) is compared as written, so one place's error is never blamed on another, and an error
+    handler asking this cannot lose the backup."""
+    try:
+        return path.resolve().is_relative_to(folder.resolve())
+    except (OSError, ValueError):
+        try:
+            return Path(os.path.abspath(path)).is_relative_to(Path(os.path.abspath(folder)))
+        except (OSError, ValueError):
+            return False
 
 
 class LinkedFolderError(OSError):
@@ -656,10 +664,7 @@ KINDS = ("manual", "scheduled")  # 160 (review R-6): each kind keeps its own cou
 def _kind(backup_dir: Path) -> str:
     """The backup's kind from its manifest; one made before the kinds (160) counts as scheduled when its folder name
     gives the scheduled time (`backup.schedule`, e.g. 12:00 → 1200xx), otherwise as manual."""
-    try:
-        kind = json.loads((backup_dir / "manifest.json").read_text(encoding="utf-8")).get("kind")
-    except (OSError, ValueError):
-        kind = None
+    kind = (_manifest(backup_dir) or {}).get("kind")
     if kind in KINDS:
         return kind
     at = str(cfg.load("service").get("backup", {}).get("schedule") or "").replace(":", "")
@@ -710,25 +715,32 @@ def _prune_failed(root: Path, kind: str) -> list[str]:
     return removed
 
 
+def _manifest(backup_dir: Path) -> dict[str, Any] | None:
+    """286 (review): a backup folder's manifest, read once for each question asked of it: {} when the folder has none
+    (an old backup), None when it cannot be read or is not an object."""
+    path = backup_dir / "manifest.json"
+    if not path.is_file():
+        return {}
+    try:
+        manifest = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        log.warning("backup: the manifest of %s could not be read: %s", backup_dir, exc)
+        return None
+    return manifest if isinstance(manifest, dict) else None
+
+
 def _known_failed(backup_dir: Path) -> bool:
     """286 (review F2): the backup's manifest was read and says it failed. Only such a backup may be removed by the cap
     on failed backups; one whose manifest cannot be read (a moment's error on a network place) is kept."""
-    try:
-        manifest = json.loads((backup_dir / "manifest.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return False
-    return isinstance(manifest, dict) and manifest.get("ok") is False
+    manifest = _manifest(backup_dir)
+    return manifest is not None and manifest.get("ok") is False
 
 
 def _failed(backup_dir: Path) -> bool:
-    """The backup's manifest says the integrity check failed (an old folder without a manifest: not failed)."""
-    m = backup_dir / "manifest.json"
-    if not m.is_file():
-        return False
-    try:
-        return json.loads(m.read_text(encoding="utf-8")).get("ok") is False
-    except (OSError, ValueError):
-        return True  # unreadable manifest: not necessarily a good backup, so it does not count
+    """The backup's manifest says the integrity check failed (an old folder without a manifest: not failed); one that
+    cannot be read is not necessarily a good backup, so it does not count as one."""
+    manifest = _manifest(backup_dir)
+    return manifest is None or manifest.get("ok") is False
 
 
 __all__ = ["DOCS_ARCHIVE", "ENV_ARCHIVE", "KEEP", "KINDS", "backup", "configured_keep", "default_root", "env_files",

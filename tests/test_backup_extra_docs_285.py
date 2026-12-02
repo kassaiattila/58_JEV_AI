@@ -141,7 +141,9 @@ def test_the_daily_backup_takes_the_folders_from_the_local_settings(db, monkeypa
     monkeypatch.setattr(doc_scope, "internal_doc_files", lambda root: [])
     monkeypatch.delenv(backup.COPY_TO_ENV, raising=False)  # never the machine's second location
     monkeypatch.setattr(backup.cfg, "load", lambda name: {"backup": {"keep": 2, "with_docs": True}})
-    monkeypatch.setenv(backup.EXTRA_DOCS_ENV, str(_folder(db / "plugin", {"plan.md": "invented"})))
+    settings = db / "local-settings.env"  # 286: read as the file is now
+    settings.write_text(f"{backup.EXTRA_DOCS_ENV}={_folder(db / 'plugin', {'plan.md': 'invented'})}\n", encoding="utf-8")
+    monkeypatch.setattr(backup, "local_settings_file", lambda: settings)
     for kind in ("scheduled", "manual"):
         m = backup.scheduled(kind=kind)
         assert m["ok"] and _entry(m, 1)["integrity"] == "ok" and _entry(m, 1)["entries"] == 1
