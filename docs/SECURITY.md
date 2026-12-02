@@ -100,7 +100,7 @@ The system encrypts nothing. Disk encryption (BitLocker) is a machine setting th
 
 | Location | What it holds | How much is kept |
 |---|---|---|
-| Store | extracted data from documents and emails, the documents' word layer, corrections, to-dos, runs, the call log | indefinitely |
+| Store | extracted data from documents and emails, the documents' word layer, corrections, to-dos, runs, the call log (a run id carries a 12-character tag of a document's or a message's name, never the name itself) | indefinitely |
 | Flow-state store | the full processing state of each item, including the text that was read | for finished items, only the last save (thinning) |
 | Runs folder | raw runs; the JEV and OpenAI Decisions caches (`runs/cache/decisions/`; with the requests, so excerpts of document and email text); the OCR cache (recognised text) | indefinitely |
 | Service log | errors with stack traces, which may include file names and paths; for some operations, the requester's name. Keys, tokens and passwords from the environment and the local key file are masked (since 2026-09-30) | rotates every 5 MB; 5 old copies are kept |
@@ -155,7 +155,7 @@ The repository is private and has a single maintainer. Report security issues di
 | folder restriction | `checked_path()` (`resolve(strict=True)`), `allowed_roots()`, 403 `forbidden_path` | `restrict_paths` (false), `allowed_roots`, `allow_legacy_data_root`, `JAV_API_ROOTS` | `tests/test_api.py::test_folder_outside_allowed_roots_is_refused`, `::test_any_existing_folder_is_accepted_without_restriction` |
 | endpoint list | `create_app()`: `docs_url=None`, `redoc_url=None`; `/api/openapi.json` stays | – | `tests/test_security_headers_071.py::test_interactive_docs_are_off_machine_list_stays` |
 | security headers | `_SecurityHeaders` (outermost layer): `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Cross-Origin-Opener-Policy` and `Cross-Origin-Resource-Policy: same-origin`; CSP: `UI_CSP` (UI), `API_CSP` (`default-src 'none'`), `DOCUMENT_CSP` (PDF: only `frame-ancestors 'none'`); `Cache-Control: no-store` under `/api/` | – | `tests/test_security_headers_071.py` |
-| version | `jav/core/version.py` (`VERSION` from `pyproject.toml`, `commit_info()`); `/api/health`: `version`, `commit`, `dirty`, `started_at`, `ui_build` (the first 12 hex digits of the SHA-256 of `ui/dist/index.html`; no path or content) | – | `tests/test_version_071.py`, `tests/test_version_banner_091.py` |
+| version | `jav/core/version.py` (`VERSION` from `pyproject.toml`, `commit_info()`); `/api/health`: `version`, `commit`, `dirty`, `started_at`, `ui_build` (the first 12 hex digits of the SHA-256 of `ui/dist/index.html`; no path or content), `ui_build_stale` (null, or that the build is missing or older than a source, naming that source's path under `ui/` and the two times) | – | `tests/test_version_071.py`, `tests/test_version_banner_091.py`, `tests/test_ui_build_287.py` |
 
 **Input, AI calls, approval:**
 

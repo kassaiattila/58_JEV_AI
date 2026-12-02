@@ -8,16 +8,23 @@
   this at start-up, so the health endpoint shows the code that actually runs in the process.
 - `ui_build` (091): a fingerprint of the UI build the service hands out now; with the commit it lets a long-open
   browser tab notice that a newer version is running.
+- `ui_sources_newest`, `ui_build_stale` (287): whether that build is older than the UI's sources. Restarting the
+  service does not build the UI, so after a release that changed the UI the old build went on being served unnoticed
+  (in 2026-11/12 for four releases); the health endpoint, the start script and the start-up check now say so.
 """
 
 from __future__ import annotations
 
 import hashlib
+import logging
 import subprocess
+import time
 import tomllib
 from pathlib import Path
 
 from jav.core.config import PROJECT_ROOT
+
+log = logging.getLogger(__name__)
 
 VERSION: str = tomllib.loads((PROJECT_ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
 
@@ -47,4 +54,47 @@ def ui_build(dist: Path) -> str | None:
         return None
 
 
-__all__ = ["VERSION", "commit_info", "ui_build"]
+# 287: what the UI build is made from (`npm run build`: type check and Vite); the lint settings are not among them
+UI_SOURCES = ("src", "public", "index.html", "package.json", "package-lock.json", "vite.config.ts", "tsconfig.json")
+BUILD_HINT = "build it: cd ui; npm run build (served at once, no restart needed)"
+
+
+def ui_sources_newest(ui_root: Path) -> tuple[float, str] | None:
+    """287: the newest modification time among the UI's sources and that file's path under `ui_root`; None without
+    any. A merge or checkout gives the files it changes the time of that moment, so a build made before it is older."""
+    newest: tuple[float, str] | None = None
+    for name in UI_SOURCES:
+        top = ui_root / name
+        for path in (top.rglob("*") if top.is_dir() else [top]):
+            try:
+                st = path.stat()
+            except FileNotFoundError:
+                continue  # not there (no `public/`), or gone meanwhile
+            except OSError as exc:  # its time is unknown: said, and the others still count
+                log.warning("version: the UI source %s could not be read (%s: %s)", path, type(exc).__name__, exc)
+                continue
+            if path.is_file() and (newest is None or st.st_mtime > newest[0]):
+                newest = (st.st_mtime, path.relative_to(ui_root).as_posix())
+    return newest
+
+
+def ui_build_stale(dist: Path, newest: tuple[float, str] | None) -> str | None:
+    """287: why the UI build in `dist` is not current, or None: there is none, or it is older than `newest` (the
+    sources' newest file, from `ui_sources_newest`)."""
+    try:
+        built = (dist / "index.html").stat().st_mtime
+    except FileNotFoundError:
+        return f"there is no UI build ({dist.name}/index.html); {BUILD_HINT}"
+    except OSError as exc:
+        return f"the UI build ({dist.name}/index.html) could not be read ({type(exc).__name__}: {exc}); {BUILD_HINT}"
+    if newest is not None and newest[0] > built:
+        return (f"the UI build ({_stamp(built)}) is older than its source {newest[1]} ({_stamp(newest[0])}); "
+                f"{BUILD_HINT}")
+    return None
+
+
+def _stamp(seconds: float) -> str:
+    return time.strftime("%Y-%m-%d %H:%M", time.localtime(seconds))
+
+
+__all__ = ["BUILD_HINT", "UI_SOURCES", "VERSION", "commit_info", "ui_build", "ui_build_stale", "ui_sources_newest"]

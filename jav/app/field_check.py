@@ -26,7 +26,6 @@ Layer: application; it names no process and no business (the catalogue and the c
 
 from __future__ import annotations
 
-import hashlib
 import json
 import time
 from datetime import date
@@ -39,6 +38,7 @@ from jav.core import activity_kinds, decisions, identity, store, trace
 from jav.core.clock import utc_stamp as _now
 from jav.core.process import kinds
 from jav.core.user_messages import explained
+from jav.core.digest import text_sha256
 
 __all__ = ["CAPABILITY", "KEPT", "POINT", "CheckedResult", "Claim", "FieldCheck", "FieldCheckError", "freeze", "keep", "placement",
            "register", "reopen", "view"]
@@ -157,7 +157,7 @@ trace.register(trace.Point(
 
 def _claim_key(from_step: str, claim: Claim) -> str:
     text = json.dumps({"from": from_step, **claim.model_dump(mode="json")}, sort_keys=True, ensure_ascii=False)
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+    return text_sha256(text)
 
 
 def _offered(ctx: Any) -> list[tuple[str, Claim]]:
@@ -322,7 +322,7 @@ def freeze(case_id: str, step: str, *, cover_start: str | date, expected_state: 
         checked = assessed_units.checked_input_in(c, case_id, step, params.catalogue, product=params.product,
                                                   cover_start=cover_start)
         content = checked.model_dump(mode="json")
-        fingerprint = hashlib.sha256(json.dumps(content, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
+        fingerprint = text_sha256(json.dumps(content, sort_keys=True, ensure_ascii=False))
         n = package_release.approve_own(c, case_id, event="field_check", content=content, fingerprint=fingerprint, locks=[], actor=actor,
                                         files=lambda _c, _n: None, details={"units": len(checked.units),
                                                                              "cover_start": str(checked.cover_start)},

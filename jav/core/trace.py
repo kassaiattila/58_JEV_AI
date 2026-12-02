@@ -24,13 +24,12 @@ fingerprint (`effective_sha256`), and `replay` reads exactly that.
 A person's decision has its own journal (`jav.core.decisions`); this trace is the machine's. Measurements and replays
 write into their own copy of the store, so they never grow the live trace.
 
-Layer: shared core; it imports only the store, the config loader and the calculation snapshot. The owners register their points.
+Layer: shared core; it imports only the store, the config loader, the calculation snapshot and the shared text digest. The owners register their points.
 """
 
 from __future__ import annotations
 
 import fnmatch
-import hashlib
 import json
 import sqlite3
 from collections.abc import Callable, Iterable, Mapping
@@ -39,6 +38,7 @@ from typing import Any
 
 from jav.core import cfg, rulebook, store
 from jav.core.clock import utc_stamp as _now
+from jav.core.digest import text_sha256
 
 store.register_schema("trace", """
 CREATE TABLE IF NOT EXISTS decision_trace (
@@ -193,7 +193,7 @@ def record_in(c: sqlite3.Connection, code: str, *, subject: tuple[str, str], inp
     cur = c.execute(
         "INSERT INTO decision_trace(point, subject_kind, subject_id, run_id, case_id, inputs, inputs_sha, outcome, rules,"
         " snapshot_id, at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-        (code, subject[0], subject[1], run_id, case_id, text, hashlib.sha256(text.encode("utf-8")).hexdigest(),
+        (code, subject[0], subject[1], run_id, case_id, text, text_sha256(text),
          _json(outcome), _json(_rules(p, keys, snapshot, c)), rulebook.store_in(c, snapshot), _now()))
     return int(cur.lastrowid)
 

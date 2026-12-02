@@ -93,6 +93,7 @@ SOURCES_DIR = "sources"
 NATIVE_ARCHIVE = "native-artifacts.zip"
 _STAMP = re.compile(r"^\d{8}-\d{6}(-\d+)?$")
 PART_STALE_S = 3600  # 272 (K5): a `.part` copy older than this was left by a stopped run
+REMOVING = ".removing"  # 287: an old backup is renamed to `<stamp>.removing` before it is removed
 log = logging.getLogger("jav.runtime.backup")
 
 
@@ -181,16 +182,25 @@ def _local_setting(key: str) -> str:
     nothing when the file does not name it (review F4: never what this process loaded at its own start)."""
     if key in config.REAL_ENV_KEYS:
         return os.environ.get(key, "")
-    from dotenv import dotenv_values
-
-    path = local_settings_file()
-    try:
-        values = dotenv_values(path) if path.is_file() else {}
-    except (OSError, ValueError) as exc:  # T-backup-uto-286: unreadable now (a permission, a byte that is not UTF-8)
+    path, values, exc = _read_settings()
+    if exc is not None:  # T-backup-uto-286: unreadable now (a permission, a byte that is not UTF-8)
         log.warning("backup: the local settings file %s could not be read (%s: %s); this process's own value is used",
                     path, type(exc).__name__, exc)
         return os.environ.get(key, "")
     return values.get(key) or ""
+
+
+def _read_settings() -> tuple[Path, dict[str, str | None], OSError | ValueError | None]:
+    """287 (T-backup-uto2-286): the local settings file as it is now, read once for both questions asked of it (a
+    setting's value, and why the file cannot be loaded): its path, its values ({} without the file) and the error that
+    stopped the read (None: it was read)."""
+    from dotenv import dotenv_values
+
+    path = local_settings_file()
+    try:
+        return path, (dict(dotenv_values(path)) if path.is_file() else {}), None
+    except (OSError, ValueError) as exc:
+        return path, {}, exc
 
 
 def further_folders_taken() -> bool:
@@ -311,7 +321,9 @@ def _local(root: Path, *, with_burr: bool, keep: int, docs_root: Path | None = N
                                           if x["integrity"] != "ok" and x.get("part") != FURTHER)
         (dest / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
     except BaseException:
-        shutil.rmtree(dest, ignore_errors=True)  # 066: remove a half-finished backup (it would not count for retention)
+        # 066: remove a half-finished backup (it would not count for retention); 287: renamed first, so a removal that
+        # stops half way leaves no stamp-named folder without its manifest (one that counted as a good backup)
+        _remove(dest)
         raise
     stuck: list[str] = []  # release review F2: the old backups the pruning could not remove, recorded, never silent
     if manifest["ok"]:
@@ -709,6 +721,7 @@ def _prune(root: Path, keep: int, kind: str = "manual", *, protect: Collection[s
     copy of a further folder the latest backup left out) stays too."""
     dirs = sorted((p for p in root.iterdir() if p.is_dir() and _STAMP.match(p.name) and not _failed(p) and _kind(p) == kind),
                   key=_order)
+    stuck = [] if stuck is None else stuck  # 287: what this run could not remove, so the sweep does not try it twice
     removed = []
     for old in dirs[:-keep]:
         if old.name in protect:
@@ -716,12 +729,6 @@ def _prune(root: Path, keep: int, kind: str = "manual", *, protect: Collection[s
         if _remove(old, stuck):
             removed.append(old.name)
     removed += _prune_failed(root, kind, stuck=stuck)
-    # 272 (K5, the rest of CORE-03): a copy a stopped run left half way (no clean-up ran); an hour old, so not one that
-    # may still be running
-    for part in sorted(p for p in root.iterdir() if p.is_dir() and p.name.endswith(".part") and _STAMP.match(p.name[:-5])):
-        if time.time() - part.stat().st_mtime > PART_STALE_S:
-            shutil.rmtree(part, ignore_errors=True)
-            removed.append(part.name)
     return removed
 
 
@@ -730,23 +737,78 @@ def _prune_failed(root: Path, kind: str, *, stuck: list[str] | None = None) -> l
     so a lasting fault cannot fill the disk; the good backups, and one whose manifest cannot be read, are not touched."""
     failed = sorted((p for p in root.iterdir() if p.is_dir() and _STAMP.match(p.name) and _known_failed(p)
                      and _kind(p) == kind), key=_order)
+    stuck = [] if stuck is None else stuck
     removed = []
     for old in failed[:-FAILED_KEEP]:
         if _remove(old, stuck):
             removed.append(old.name)
+    return removed + _leftovers(root, stuck)
+
+
+def _leftovers(root: Path, stuck: list[str] | None) -> list[str]:
+    """What stopped runs left beside the backups, swept after every backup (a failed one too) and at the second
+    location: 272 (K5, the rest of CORE-03) a copy left half way (`<stamp>.part`, an hour old, so not one that may still
+    be running); 287 (T-backup-uto2-286) a removal left half way (`<stamp>.removing`). One gone meanwhile is skipped;
+    one that cannot be removed yet stays for a later run, named in `stuck` (it was counted as removed before 287)."""
+    removed = []
+    for path in sorted(root.iterdir()):
+        name = path.name
+        if name.endswith(".part") and _STAMP.match(name[:-5]):
+            try:
+                if not path.is_dir() or time.time() - path.stat().st_mtime <= PART_STALE_S:
+                    continue
+            except FileNotFoundError:
+                continue  # removed meanwhile (another run)
+            except OSError as exc:
+                log.warning("backup: the leftover %s could not be looked at, a later backup tries again: %s: %s", path,
+                            type(exc).__name__, exc)
+                if stuck is not None:
+                    stuck.append(name)
+                continue
+        elif not (name.endswith(REMOVING) and _STAMP.match(name[:-len(REMOVING)]) and path.is_dir()):
+            continue
+        if stuck is not None and name in stuck:
+            continue  # this run already tried it
+        if _sweep(path, stuck):
+            removed.append(name)
     return removed
 
 
 def _remove(old: Path, stuck: list[str] | None = None) -> bool:
     """T-backup-uto-286: one pruned backup removed; one that cannot be (a file open in it) stays, with a warning, and
     never fails the backup or its copy, nor hides a failed backup's own error. Release review F2: its name goes into
-    `stuck`, so the manifest, the copy's result and the command say it."""
+    `stuck`, so the manifest, the copy's result and the command say it. 287 (T-backup-uto2-286): renamed first to
+    `<stamp>.removing`, which is no backup's name: Windows refuses to rename a folder with a file open in it, so such a
+    backup stays whole, and a removal that stops half way leaves a remnant that never counts as a good backup (it once
+    could, with its manifest gone) and that a later run sweeps."""
+    gone = old.with_name(old.name + REMOVING)
     try:
-        shutil.rmtree(old)
+        old.rename(gone)
     except OSError as exc:
         log.warning("backup: the old backup %s could not be removed, it stays: %s: %s", old, type(exc).__name__, exc)
         if stuck is not None:
             stuck.append(old.name)
+        return False
+    _sweep(gone, stuck)
+    return True
+
+
+def _sweep(path: Path, stuck: list[str] | None) -> bool:
+    """287: a leftover removed (a renamed old backup, a stale `.part` copy); one that cannot be removed yet stays for a
+    later run, with a warning, and its name goes into `stuck`."""
+    try:
+        shutil.rmtree(path)
+    except OSError as exc:
+        try:
+            gone = not path.exists() and path.parent.is_dir()
+        except OSError:
+            gone = False
+        if gone:
+            return True  # another run removed it meanwhile (a second location out of reach is no removal)
+        log.warning("backup: the leftover %s could not be removed yet, a later backup tries again: %s: %s", path,
+                    type(exc).__name__, exc)
+        if stuck is not None:
+            stuck.append(path.name)
         return False
     return True
 
@@ -755,15 +817,8 @@ def settings_problem() -> str | None:
     """Release review F1: why the local settings file cannot be read now, or None. Every process starting now, the
     daily backup's included, would stop at loading it (`jav.core.config`), so the running service says it beside the
     backup's status."""
-    from dotenv import dotenv_values
-
-    path = local_settings_file()
-    try:
-        if path.is_file():
-            dotenv_values(path)
-    except (OSError, ValueError) as exc:
-        return f"{path}: {type(exc).__name__}: {exc}"
-    return None
+    path, _values, exc = _read_settings()
+    return None if exc is None else f"{path}: {type(exc).__name__}: {exc}"
 
 
 def _manifest(backup_dir: Path) -> dict[str, Any] | None:

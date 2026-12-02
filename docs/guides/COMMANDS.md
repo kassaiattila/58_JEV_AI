@@ -9,7 +9,7 @@ listed there.
 Activated venv: `.\.venv\Scripts\Activate.ps1`; without it: `.venv\Scripts\python.exe`. Installation: [docs/guides/SETUP.md](SETUP.md).
 
 ```powershell
-python -m jav.cli preflight [--skip-pytest]      # session start: tests (Python in parallel, the UI beside it) + contract lint + engine matrix + configs + handoff + git + data guard + merge gate + the active Python environment + the backup's further folders + language guard + Ruff limit + state snapshot
+python -m jav.cli preflight [--skip-pytest]      # session start: tests (Python in parallel, the UI beside it) + contract lint + engine matrix + configs + handoff + git + data guard + merge gate + the active Python environment + the backup's further folders + whether the UI build is as new as its sources + language guard + Ruff limit + state snapshot
 python -m jav.cli test-worktree [--no-ui] [--part K/N] [--ui-part K/N]   # the full test suite in a separate git worktree with the uncommitted changes (run it in the background; on a machine short of memory in parts, one after another, e.g. --part 1/8 ... 8/8 and --ui-part 1/3 ... 3/3; logs: runs/test-worktree/)
 python scripts/hooks/handoff_guard.py autopilot on --plan <plan> [--session <id>] | off | status   # the autopilot (`CLAUDE.md` §2.7); it belongs to one session
 pytest tests/                                     # offline tests; a single test: pytest tests/test_emails.py -k next_flow
@@ -27,7 +27,7 @@ python -m jav.cli duplicates [--write] | own-tax [--write] | reconcile [--golden
 python -m jav.cli reconcile-ai <package> [--engine jev|decisions|gpt|both (default: the application's engine, with GPT beside a judgement service)] [--jev-budget-usd X] [--budget-usd Y] [--redo | --stale] [--incoming] | --evaluate | --golden   # AI proposals for a package's lines (without a budget: free estimate; only the new lines, the kind once per partner; incoming money its own kinds) | their hits against a person's decisions (free) | the incoming kinds on invented lines (with a budget)
 python -m jav.cli fx-rates [--fetch FROM TO] [--currency C]             # stored MNB exchange rates (counts) | fetch a span (free; only dates and codes leave)
 python -m jav.cli statement-table <file.xlsx|file.csv|file.pdf|folder>  # a bank statement export read by code (free): its accounts and checks (a CIB PDF or text statement, a camt.053 XML too)
-.\scripts\dev.ps1 start|status|stop                     # UI + local service (serve, 127.0.0.1:8930) + the configured workers (one by default)
+.\scripts\dev.ps1 start|status|stop                     # UI + local service (serve, 127.0.0.1:8930) + the configured workers (one by default); start warns when the UI build is older than its sources (cd ui; npm run build)
 cd ui; npm run build | npm test | npm run lint | npm run dev   # UI (ui/): build into ui/dist, vitest, ESLint, dev server :5173
 python -m jav.cli ocr [<pdf>] [--force] [--psm N] [--limit N] [--engine native|azure_di --azure-budget-usd X] | --fetch-langs | --check-azure   # without a PDF: status of the OCR engines | the pinned language packs a fresh clone lacks | Azure live only under its budget; the free check of the Azure endpoint and key
 python -m jav.cli store | eval-report [runs/*.jsonl] [--out f] | admin [--write] | configs | flows [--check] | docs

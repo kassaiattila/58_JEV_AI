@@ -1,0 +1,410 @@
+{
+ "meta": {
+  "stage": "287",
+  "branch": "release-guard-287",
+  "note": "Plan 287 stage A: the UI build's freshness, the backup's leftovers, run ids without names, dev tools."
+ },
+ "breakages": [
+  {
+   "id": "ui-newest-takes-the-newest",
+   "file": "jav/core/version.py",
+   "old": "            if path.is_file() and (newest is None or st.st_mtime > newest[0]):",
+   "new": "            if path.is_file() and newest is None:",
+   "tests": [
+    "tests/test_ui_build_287.py"
+   ],
+   "why": "the newest source is found, not the first"
+  },
+  {
+   "id": "ui-sources-recurse",
+   "file": "jav/core/version.py",
+   "old": "        for path in (top.rglob(\"*\") if top.is_dir() else [top]):",
+   "new": "        for path in (top.glob(\"*\") if top.is_dir() else [top]):",
+   "tests": [
+    "tests/test_ui_build_287.py"
+   ],
+   "why": "sources in subfolders count"
+  },
+  {
+   "id": "ui-sources-include-the-package",
+   "file": "jav/core/version.py",
+   "old": "\"index.html\", \"package.json\", \"package-lock.json\"",
+   "new": "\"index.html\", \"package-lock.json\"",
+   "tests": [
+    "tests/test_ui_build_287.py"
+   ],
+   "why": "a version bump in the package descriptor is a source"
+  },
+  {
+   "id": "ui-sources-only-files",
+   "file": "jav/core/version.py",
+   "old": "            if path.is_file() and (newest",
+   "new": "            if (newest",
+   "tests": [
+    "tests/test_ui_build_287.py"
+   ],
+   "why": "a folder's own time is not a source's"
+  },
+  {
+   "id": "ui-stale-strictly-older",
+   "file": "jav/core/version.py",
+   "old": "    if newest is not None and newest[0] > built:",
+   "new": "    if newest is not None and newest[0] >= built:",
+   "tests": [
+    "tests/test_ui_build_287.py"
+   ],
+   "why": "a build made at the same moment is current"
+  },
+  {
+   "id": "ui-missing-build-named",
+   "file": "jav/core/version.py",
+   "old": "        return f\"there is no UI build ({dist.name}/index.html); {BUILD_HINT}\"",
+   "new": "        return None",
+   "tests": [
+    "tests/test_ui_build_287.py"
+   ],
+   "why": "a missing build is named"
+  },
+  {
+   "id": "ui-stale-names-the-fix",
+   "file": "jav/core/version.py",
+   "old": "                f\"{BUILD_HINT}\")",
+   "new": "                \"\")",
+   "tests": [
+    "tests/test_ui_build_287.py"
+   ],
+   "why": "the stale message says how to fix it"
+  },
+  {
+   "id": "health-says-stale",
+   "file": "jav/service/api.py",
+   "old": "\"ui_build_stale\": version.ui_build_stale(UI_DIST, ui_newest),",
+   "new": "\"ui_build_stale\": None,",
+   "tests": [
+    "tests/test_ui_build_287.py"
+   ],
+   "why": "the health endpoint names a stale build"
+  },
+  {
+   "id": "health-sources-at-start",
+   "file": "jav/service/api.py",
+   "old": "\"ui_build_stale\": version.ui_build_stale(UI_DIST, ui_newest),",
+   "new": "\"ui_build_stale\": version.ui_build_stale(UI_DIST, version.ui_sources_newest(UI_DIST.parent)),",
+   "tests": [
+    "tests/test_ui_build_287.py"
+   ],
+   "why": "the sources are those the service started with"
+  },
+  {
+   "id": "preflight-reports-the-ui-build",
+   "file": "jav/devtools/preflight.py",
+   "old": "    results.append((\"UI build\", ok, msg))\n",
+   "new": "",
+   "tests": [
+    "tests/test_preflight_python_env_281.py"
+   ],
+   "why": "the start-up check shows the UI build line"
+  },
+  {
+   "id": "preflight-no-build-said",
+   "file": "jav/devtools/preflight.py",
+   "old": "        return True, \"no UI build in this folder (ui/dist); the service serves none from here\"",
+   "new": "        return True, \"the UI build is as new as its sources\"",
+   "tests": [
+    "tests/test_ui_build_287.py"
+   ],
+   "why": "a folder without a build is said"
+  },
+  {
+   "id": "preflight-never-fails",
+   "file": "jav/devtools/preflight.py",
+   "old": "    return True, stale or \"the UI build is as new as its sources\"",
+   "new": "    return stale is None, stale or \"the UI build is as new as its sources\"",
+   "tests": [
+    "tests/test_ui_build_287.py"
+   ],
+   "why": "the UI build line is a notice"
+  },
+  {
+   "id": "start-warns",
+   "file": "scripts/dev.ps1",
+   "old": "    if ($stale) { Write-Output \"warning: $stale\" }\n",
+   "new": "",
+   "tests": [
+    "tests/test_ui_build_287.py"
+   ],
+   "why": "the start script prints a stale build as a warning"
+  },
+  {
+   "id": "release-builds-the-ui",
+   "file": ".claude/skills/jav-release/SKILL.md",
+   "old": "- Build the UI in the main checkout: `cd ui; npm run build`.",
+   "new": "- (no build step)",
+   "tests": [
+    "tests/test_ui_build_287.py"
+   ],
+   "why": "the release step builds the UI"
+  },
+  {
+   "id": "removal-renames-first",
+   "file": "jav/runtime/backup.py",
+   "old": "        old.rename(gone)",
+   "new": "        shutil.rmtree(old)",
+   "tests": [
+    "tests/test_backup_leftovers_287.py",
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "an old backup is renamed before it is removed"
+  },
+  {
+   "id": "remnants-swept",
+   "file": "jav/runtime/backup.py",
+   "old": "        elif not (name.endswith(REMOVING) and",
+   "new": "        elif not (name.endswith(\".never\") and",
+   "tests": [
+    "tests/test_backup_leftovers_287.py"
+   ],
+   "why": "a removal's remnant is swept"
+  },
+  {
+   "id": "remnants-only-stamp-named",
+   "file": "jav/runtime/backup.py",
+   "old": "name.endswith(REMOVING) and _STAMP.match(name[:-len(REMOVING)]) and path.is_dir()",
+   "new": "name.endswith(REMOVING) and path.is_dir()",
+   "tests": [
+    "tests/test_backup_leftovers_287.py"
+   ],
+   "why": "only a backup's remnant is swept"
+  },
+  {
+   "id": "remnants-only-folders",
+   "file": "jav/runtime/backup.py",
+   "old": "_STAMP.match(name[:-len(REMOVING)]) and path.is_dir())",
+   "new": "_STAMP.match(name[:-len(REMOVING)]))",
+   "tests": [
+    "tests/test_backup_leftovers_287.py"
+   ],
+   "why": "a file of that name is not a remnant"
+  },
+  {
+   "id": "part-gone-meanwhile-skipped",
+   "file": "jav/runtime/backup.py",
+   "old": "            except FileNotFoundError:\n                continue  # removed meanwhile (another run)",
+   "new": "            except FileExistsError:\n                continue  # removed meanwhile (another run)",
+   "tests": [
+    "tests/test_backup_leftovers_287.py"
+   ],
+   "why": "a copy gone while it is looked at is skipped"
+  },
+  {
+   "id": "part-stays-while-fresh",
+   "file": "jav/runtime/backup.py",
+   "old": "time.time() - path.stat().st_mtime <= PART_STALE_S",
+   "new": "time.time() - path.stat().st_mtime < 0",
+   "tests": [
+    "tests/test_backup_copy_part_265.py"
+   ],
+   "why": "a fresh copy may still be running"
+  },
+  {
+   "id": "tried-once-a-run",
+   "file": "jav/runtime/backup.py",
+   "old": "        if stuck is not None and name in stuck:\n            continue  # this run already tried it\n",
+   "new": "",
+   "tests": [
+    "tests/test_backup_leftovers_287.py"
+   ],
+   "why": "a leftover is tried once a run"
+  },
+  {
+   "id": "sweep-records-what-stays",
+   "file": "jav/runtime/backup.py",
+   "old": "            stuck.append(path.name)",
+   "new": "            pass",
+   "tests": [
+    "tests/test_backup_leftovers_287.py"
+   ],
+   "why": "a leftover that cannot be removed is named"
+  },
+  {
+   "id": "sweep-gone-is-removed",
+   "file": "jav/runtime/backup.py",
+   "old": "        if gone:\n            return True",
+   "new": "        if False:\n            return True",
+   "tests": [
+    "tests/test_backup_leftovers_287.py"
+   ],
+   "why": "a leftover another run removed counts as removed"
+  },
+  {
+   "id": "sweep-warns",
+   "file": "jav/runtime/backup.py",
+   "old": "        log.warning(\"backup: the leftover %s could not be removed yet, a later backup tries again: %s: %s\", path,\n                    type(exc).__name__, exc)\n",
+   "new": "",
+   "tests": [
+    "tests/test_backup_leftovers_287.py"
+   ],
+   "why": "a leftover that stays is logged"
+  },
+  {
+   "id": "leftovers-after-every-backup",
+   "file": "jav/runtime/backup.py",
+   "old": "    return removed + _leftovers(root, stuck)",
+   "new": "    return removed",
+   "tests": [
+    "tests/test_backup_leftovers_287.py"
+   ],
+   "why": "the leftovers are swept after a failed backup too"
+  },
+  {
+   "id": "settings-read-once-gives-values",
+   "file": "jav/runtime/backup.py",
+   "old": "        return path, (dict(dotenv_values(path)) if path.is_file() else {}), None",
+   "new": "        return path, {}, None",
+   "tests": [
+    "tests/test_backup_leftovers_287.py"
+   ],
+   "why": "the shared reader gives the file's values"
+  },
+  {
+   "id": "detect-run-id-tagged",
+   "file": "jav/flows/flow_detect.py",
+   "old": "f\"detect-{digest.name_tag(Path(source_path).name)}-",
+   "new": "f\"detect-{Path(source_path).stem[:24]}-",
+   "tests": [
+    "tests/test_run_ids_287.py"
+   ],
+   "why": "the type recognition's run id carries no file name"
+  },
+  {
+   "id": "email-run-id-tagged",
+   "file": "jav/domains/email/flow_email.py",
+   "old": "f\"email-{digest.name_tag(named)}-",
+   "new": "f\"email-{named}-",
+   "tests": [
+    "tests/test_run_ids_287.py"
+   ],
+   "why": "the email flow's run id carries no folder name or message id"
+  },
+  {
+   "id": "name-tag-hashes",
+   "file": "jav/core/digest.py",
+   "old": "    return text_sha256(name)[:12]",
+   "new": "    return name[:12]",
+   "tests": [
+    "tests/test_run_ids_287.py"
+   ],
+   "why": "a name tag says nothing of the name"
+  },
+  {
+   "id": "lang-guard-sees-new-files",
+   "file": "jav/devtools/lang_guard.py",
+   "old": "\"--cached\", \"--others\", \"--exclude-standard\"]",
+   "new": "\"--cached\"]",
+   "tests": [
+    "tests/test_lang_guard_073.py"
+   ],
+   "why": "a new file is scanned before it is added"
+  },
+  {
+   "id": "lang-guard-skips-ignored",
+   "file": "jav/devtools/lang_guard.py",
+   "old": "\"--cached\", \"--others\", \"--exclude-standard\"]",
+   "new": "\"--cached\", \"--others\"]",
+   "tests": [
+    "tests/test_lang_guard_073.py"
+   ],
+   "why": "an ignored file is never scanned"
+  },
+  {
+   "id": "start-says-an-unreadable-answer",
+   "file": "scripts/dev.ps1",
+   "old": "    catch { Write-Output \"warning: the UI build check could not read the health answer: $($_.Exception.Message)\"; return }",
+   "new": "    catch { return }",
+   "tests": [
+    "tests/test_ui_build_287.py"
+   ],
+   "why": "an answer the start script cannot read is said"
+  },
+  {
+   "id": "start-checks-the-build",
+   "file": "scripts/dev.ps1",
+   "old": "                Show-UiBuildState $r.Content\n",
+   "new": "",
+   "tests": [
+    "tests/test_ui_build_287.py"
+   ],
+   "why": "the start script runs the check"
+  },
+  {
+   "id": "unreadable-source-logged",
+   "file": "jav/core/version.py",
+   "old": "                log.warning(\"version: the UI source %s could not be read (%s: %s)\", path, type(exc).__name__, exc)\n",
+   "new": "",
+   "tests": [
+    "tests/test_ui_build_287.py"
+   ],
+   "why": "a source that cannot be read is said"
+  },
+  {
+   "id": "unreadable-build-said",
+   "file": "jav/core/version.py",
+   "old": "    except FileNotFoundError:\n        return f\"there is no UI build",
+   "new": "    except OSError:\n        return f\"there is no UI build",
+   "tests": [
+    "tests/test_ui_build_287.py"
+   ],
+   "why": "a build that cannot be read is not called missing"
+  },
+  {
+   "id": "stale-copy-unreadable-named",
+   "file": "jav/runtime/backup.py",
+   "old": "                if stuck is not None:\n                    stuck.append(name)\n",
+   "new": "",
+   "tests": [
+    "tests/test_backup_leftovers_287.py"
+   ],
+   "why": "a stale copy whose time cannot be read is named"
+  },
+  {
+   "id": "out-of-reach-is-no-removal",
+   "file": "jav/runtime/backup.py",
+   "old": "            gone = not path.exists() and path.parent.is_dir()",
+   "new": "            gone = not path.exists()",
+   "tests": [
+    "tests/test_backup_leftovers_287.py"
+   ],
+   "why": "a lost second location is no removal"
+  },
+  {
+   "id": "half-finished-backup-renamed",
+   "file": "jav/runtime/backup.py",
+   "old": "        _remove(dest)\n        raise",
+   "new": "        shutil.rmtree(dest, ignore_errors=True)\n        raise",
+   "tests": [
+    "tests/test_backup_leftovers_287.py"
+   ],
+   "why": "a half-finished backup leaves no stamp-named folder"
+  },
+  {
+   "id": "command-words-a-leftover",
+   "file": "jav/cli/maintenance_cli.py",
+   "old": "            if name.endswith((backup.REMOVING, \".part\")):",
+   "new": "            if False:",
+   "tests": [
+    "tests/test_backup_leftovers_287.py"
+   ],
+   "why": "a leftover is worded as one"
+  },
+  {
+   "id": "release-stops-on-a-stale-build",
+   "file": ".claude/skills/jav-release/SKILL.md",
+   "old": "a drift, or a `ui_build_stale` (or the UI build failed), do not push",
+   "new": "or a drift, do not push",
+   "tests": [
+    "tests/test_ui_build_287.py"
+   ],
+   "why": "a stale build stops the push"
+  }
+ ]
+}

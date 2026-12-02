@@ -51,6 +51,14 @@ function Start-Tracked([string]$Name, [string[]]$CliArgs) {
     Write-Output "$Name started (pid $($proc.Id)), log: $out"
 }
 
+function Show-UiBuildState([string]$Content) {
+    # 287: restarting does not build the UI; an old build would go on being served unnoticed, so a stale one is said,
+    # and so is a health answer this check cannot read (the start goes on: the service answers)
+    try { $stale = ($Content | ConvertFrom-Json).ui_build_stale }
+    catch { Write-Output "warning: the UI build check could not read the health answer: $($_.Exception.Message)"; return }
+    if ($stale) { Write-Output "warning: $stale" }
+}
+
 function Wait-Api([int]$TimeoutSec) {
     # 278: "started" is said only once the service answers; a service that stopped at start-up says why (on a new
     # machine the usual reasons are a taken port or a missing package) instead of leaving it to the log files; the
@@ -68,7 +76,12 @@ function Wait-Api([int]$TimeoutSec) {
         }
         try {
             $r = Invoke-WebRequest -Uri "http://127.0.0.1:$Port/api/health" -UseBasicParsing -TimeoutSec 2
-            if ($r.StatusCode -eq 200) { Write-Output "api answers: http://127.0.0.1:$Port/"; $script:ApiUp = $true; return }
+            if ($r.StatusCode -eq 200) {
+                Write-Output "api answers: http://127.0.0.1:$Port/"
+                Show-UiBuildState $r.Content
+                $script:ApiUp = $true
+                return
+            }
         } catch {
             # not listening yet: it is still loading its code
         }

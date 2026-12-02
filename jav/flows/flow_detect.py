@@ -22,7 +22,7 @@ from burr.integrations.pydantic import PydanticTypingSystem
 from pydantic import BaseModel, Field
 
 from jav.ai import engine as engines, policy
-from jav.core import store, trace
+from jav.core import digest, store, trace
 from jav.ai.detect import DetectResult
 from jav.ai.detect_detail import DetailResult
 from jav.ai.engine import with_engine
@@ -428,7 +428,8 @@ def build_app(source_path: str, *, tracker: bool = False, use_cache: bool = True
     `source_path`. `engine` (265): the AI engine; one without a judgement service (086: until 265 `jev=False`) has the
     type recognised by GPT, and no service is asked."""
     e = engines.get(engine)
-    run_id = run_id or f"detect-{Path(source_path).stem[:24]}-{uuid.uuid4().hex[:8]}"
+    # 287: the document's name never goes into the run id (a real document's name reached the output and the call log)
+    run_id = run_id or f"detect-{digest.name_tag(Path(source_path).name)}-{uuid.uuid4().hex[:8]}"
     initial = DetectState(source_path=source_path, read_path=read_path, run_id=run_id, use_cache=use_cache, engine=e.id)
     b = (
         ApplicationBuilder()
