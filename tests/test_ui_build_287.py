@@ -45,6 +45,8 @@ def test_the_newest_source_is_found_among_what_the_build_is_made_from(tmp_path) 
         path.write_text("x", encoding="utf-8")
         os.utime(path, (now + DAY, now + DAY))
     assert version.ui_sources_newest(ui) == (now, "src/views/Page.tsx")
+    os.utime(ui / "src" / "views", (now + DAY, now + DAY))  # a folder's own time (a file removed from it) is not a source's
+    assert version.ui_sources_newest(ui) == (now, "src/views/Page.tsx")
     os.utime(ui / "package.json", (now + 5, now + 5))  # a version bump is a source too
     assert version.ui_sources_newest(ui) == (now + 5, "package.json")
     assert version.ui_sources_newest(tmp_path / "none") is None
