@@ -425,11 +425,15 @@ def create_app(*, store_path: Path | None = None) -> FastAPI:
             drift_seen.update(at=now, value=cfg.drift())
         return drift_seen["value"]
 
+    ui_newest = version.ui_sources_newest(UI_DIST.parent)  # 287: the sources of the code this service runs
+
     @app.get(r + "/health")
     def health() -> dict[str, Any]:
         # 091: the UI build is read on every request (a new build is served at once, even without a restart)
         return {"ok": True, "api_version": API_VERSION, "service_config": cfg.version("service"), **running,
                 "ui_build": version.ui_build(UI_DIST),
+                # 287: why that build is not current (None: it is); restarting does not build the UI
+                "ui_build_stale": version.ui_build_stale(UI_DIST, ui_newest),
                 # 231 (an incident of 2026-10-25): what the config folder holds differently from the configs this
                 # service froze at start-up (None: it froze none); a mismatch names the files
                 "config_drift": _drift(),

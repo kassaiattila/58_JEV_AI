@@ -39,8 +39,11 @@ the `jav-review-gate` skill (the reviews and the merge into `main`). This skill 
 
 - `python -m jav.cli backup --with-docs` before the restart. If the backup fails (exit 1, or 2: the copy failed), do
   not restart; exit 3 means it is done but a further folder was left out (`backup --check` says which).
+- Build the UI in the main checkout: `cd ui; npm run build`. Restarting does not build it, so without this step the
+  old build goes on being served (as happened for four releases in 2026-11/12).
 - `.\scripts\dev.ps1 stop`, then `start`: the service and the worker freeze their code and configs at start-up, so
-  new code takes effect only after a restart. Check `/api/health`: the version, the commit and `config_drift`.
+  new code takes effect only after a restart. Check `/api/health`: the version, the commit, `config_drift`, and
+  `ui_build_stale` (empty when the build is as new as its sources; `start` prints it as a warning).
   If it shows another version or commit, or a drift, do not push: find the cause and restart again; still wrong
   after three attempts, stop for the owner (`CLAUDE.md` §2.7).
 

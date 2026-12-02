@@ -307,6 +307,18 @@ def handoff_status() -> tuple[bool, str]:
     return True, f"{rel} (fresh; next number: {num + 1:03d})"
 
 
+def ui_build_status(ui_root: Path | None = None) -> tuple[bool, str]:
+    """287 (T-kiadas-felulet-build-286): whether the UI build is as new as the UI's sources. A notice, never a failure
+    of the check: a worktree needs no build, and the release step builds it (the `jav-release` skill)."""
+    from jav.core import version
+
+    ui = ui_root or UI_DIR
+    if not (ui / "dist").is_dir():
+        return True, "no UI build in this folder (ui/dist); the service serves none from here"
+    stale = version.ui_build_stale(ui / "dist", version.ui_sources_newest(ui))
+    return True, stale or "the UI build is as new as its sources"
+
+
 def backup_folders_status() -> tuple[bool, str]:
     """286: the backup's further folders (`JAV_BACKUP_EXTRA_DOCS`) checked as the next daily backup will take them. A
     notice, never a failure of the check: a folder left out is the backup's warning, not a fault of the code."""
@@ -489,6 +501,9 @@ def preflight(*, skip_pytest: bool = False) -> int:
 
     ok, msg = backup_folders_status()
     results.append(("backup folders", ok, msg))
+
+    ok, msg = ui_build_status()
+    results.append(("UI build", ok, msg))
 
     ok, msg = merge_gate_status()
     results.append(("merge gate", ok, msg))

@@ -68,7 +68,14 @@ function Wait-Api([int]$TimeoutSec) {
         }
         try {
             $r = Invoke-WebRequest -Uri "http://127.0.0.1:$Port/api/health" -UseBasicParsing -TimeoutSec 2
-            if ($r.StatusCode -eq 200) { Write-Output "api answers: http://127.0.0.1:$Port/"; $script:ApiUp = $true; return }
+            if ($r.StatusCode -eq 200) {
+                Write-Output "api answers: http://127.0.0.1:$Port/"
+                # 287: restarting does not build the UI; an old build would go on being served unnoticed
+                try { $stale = ($r.Content | ConvertFrom-Json).ui_build_stale } catch { $stale = $null }
+                if ($stale) { Write-Output "warning: $stale" }
+                $script:ApiUp = $true
+                return
+            }
         } catch {
             # not listening yet: it is still loading its code
         }

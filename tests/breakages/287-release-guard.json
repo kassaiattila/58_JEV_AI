@@ -1,0 +1,149 @@
+{
+ "meta": {
+  "stage": "287",
+  "branch": "release-guard-287",
+  "note": "Plan 287 stage A: the UI build's freshness, the backup's leftovers, run ids without names, dev tools."
+ },
+ "breakages": [
+  {
+   "id": "ui-newest-takes-the-newest",
+   "file": "jav/core/version.py",
+   "old": "            if path.is_file() and (newest is None or st.st_mtime > newest[0]):",
+   "new": "            if path.is_file() and newest is None:",
+   "tests": [
+    "tests/test_ui_build_287.py"
+   ],
+   "why": "the newest source is found, not the first"
+  },
+  {
+   "id": "ui-sources-recurse",
+   "file": "jav/core/version.py",
+   "old": "        for path in (top.rglob(\"*\") if top.is_dir() else [top]):",
+   "new": "        for path in (top.glob(\"*\") if top.is_dir() else [top]):",
+   "tests": [
+    "tests/test_ui_build_287.py"
+   ],
+   "why": "sources in subfolders count"
+  },
+  {
+   "id": "ui-sources-include-the-package",
+   "file": "jav/core/version.py",
+   "old": "\"index.html\", \"package.json\", \"package-lock.json\"",
+   "new": "\"index.html\", \"package-lock.json\"",
+   "tests": [
+    "tests/test_ui_build_287.py"
+   ],
+   "why": "a version bump in the package descriptor is a source"
+  },
+  {
+   "id": "ui-sources-only-files",
+   "file": "jav/core/version.py",
+   "old": "            if path.is_file() and (newest",
+   "new": "            if (newest",
+   "tests": [
+    "tests/test_ui_build_287.py"
+   ],
+   "why": "a folder's own time is not a source's"
+  },
+  {
+   "id": "ui-stale-strictly-older",
+   "file": "jav/core/version.py",
+   "old": "    if newest is not None and newest[0] > built:",
+   "new": "    if newest is not None and newest[0] >= built:",
+   "tests": [
+    "tests/test_ui_build_287.py"
+   ],
+   "why": "a build made at the same moment is current"
+  },
+  {
+   "id": "ui-missing-build-named",
+   "file": "jav/core/version.py",
+   "old": "        return f\"there is no UI build ({dist.name}/index.html); {BUILD_HINT}\"",
+   "new": "        return None",
+   "tests": [
+    "tests/test_ui_build_287.py"
+   ],
+   "why": "a missing build is named"
+  },
+  {
+   "id": "ui-stale-names-the-fix",
+   "file": "jav/core/version.py",
+   "old": "                f\"{BUILD_HINT}\")",
+   "new": "                \"\")",
+   "tests": [
+    "tests/test_ui_build_287.py"
+   ],
+   "why": "the stale message says how to fix it"
+  },
+  {
+   "id": "health-says-stale",
+   "file": "jav/service/api.py",
+   "old": "\"ui_build_stale\": version.ui_build_stale(UI_DIST, ui_newest),",
+   "new": "\"ui_build_stale\": None,",
+   "tests": [
+    "tests/test_ui_build_287.py"
+   ],
+   "why": "the health endpoint names a stale build"
+  },
+  {
+   "id": "health-sources-at-start",
+   "file": "jav/service/api.py",
+   "old": "\"ui_build_stale\": version.ui_build_stale(UI_DIST, ui_newest),",
+   "new": "\"ui_build_stale\": version.ui_build_stale(UI_DIST, version.ui_sources_newest(UI_DIST.parent)),",
+   "tests": [
+    "tests/test_ui_build_287.py"
+   ],
+   "why": "the sources are those the service started with"
+  },
+  {
+   "id": "preflight-reports-the-ui-build",
+   "file": "jav/devtools/preflight.py",
+   "old": "    results.append((\"UI build\", ok, msg))\n",
+   "new": "",
+   "tests": [
+    "tests/test_preflight_python_env_281.py"
+   ],
+   "why": "the start-up check shows the UI build line"
+  },
+  {
+   "id": "preflight-no-build-said",
+   "file": "jav/devtools/preflight.py",
+   "old": "        return True, \"no UI build in this folder (ui/dist); the service serves none from here\"",
+   "new": "        return True, \"the UI build is as new as its sources\"",
+   "tests": [
+    "tests/test_ui_build_287.py"
+   ],
+   "why": "a folder without a build is said"
+  },
+  {
+   "id": "preflight-never-fails",
+   "file": "jav/devtools/preflight.py",
+   "old": "    return True, stale or \"the UI build is as new as its sources\"",
+   "new": "    return stale is None, stale or \"the UI build is as new as its sources\"",
+   "tests": [
+    "tests/test_ui_build_287.py"
+   ],
+   "why": "the UI build line is a notice"
+  },
+  {
+   "id": "start-warns",
+   "file": "scripts/dev.ps1",
+   "old": "                if ($stale) { Write-Output \"warning: $stale\" }\n",
+   "new": "",
+   "tests": [
+    "tests/test_ui_build_287.py"
+   ],
+   "why": "the start script prints a stale build as a warning"
+  },
+  {
+   "id": "release-builds-the-ui",
+   "file": ".claude/skills/jav-release/SKILL.md",
+   "old": "- Build the UI in the main checkout: `cd ui; npm run build`.",
+   "new": "- (no build step)",
+   "tests": [
+    "tests/test_ui_build_287.py"
+   ],
+   "why": "the release step builds the UI"
+  }
+ ]
+}
