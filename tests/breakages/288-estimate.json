@@ -344,6 +344,26 @@
     "tests/test_measure_estimate_288.py"
    ],
    "why": "the estimate command takes no budget"
+  },
+  {
+   "id": "native-copied",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "        shutil.copytree(native, target.with_name(NATIVE_DIR), dirs_exist_ok=True)",
+   "new": "        pass",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "the native evidence goes with the store's copy"
+  },
+  {
+   "id": "native-removed",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "            shutil.rmtree(native)",
+   "new": "            pass",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "the copied native evidence is removed"
   }
  ]
 }

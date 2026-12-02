@@ -32,6 +32,7 @@ import json
 import logging
 import os
 import re
+import shutil
 import sqlite3
 import time
 import traceback
@@ -59,6 +60,7 @@ CENT = Decimal("0.01")
 MICRO = Decimal("0.000001")
 _DIGEST = re.compile(r":[0-9a-f]{8,}.*$")
 STORE_COPY = "estimate-store.sqlite"
+NATIVE_DIR = "native"  # the native readings' evidence beside a store (`jav/documents/native_results.py`)
 WITHHELD_NOTE = ("An estimate: the provider keys are withheld on purpose and every live call is answered by a stand-in, so "
                  "a note below that a key is missing is this estimate's own doing.")
 
@@ -236,8 +238,12 @@ def output_history(conn: sqlite3.Connection) -> dict[str, tuple[Decimal, int]]:
 
 
 def _copy_store(source: Path, target: Path) -> None:
+    """The store and the native readings' evidence beside it (`native/`: a reading the store names is read from the
+    store's own folder, so a copy without it breaks the sets that read documents natively)."""
     with closing(sqlite3.connect(str(source), timeout=30)) as s, closing(sqlite3.connect(str(target))) as d:
         s.backup(d)
+    if (native := source.parent / NATIVE_DIR).is_dir():
+        shutil.copytree(native, target.with_name(NATIVE_DIR), dirs_exist_ok=True)
 
 
 def _remove_copy(copy: Path) -> None:
@@ -247,6 +253,12 @@ def _remove_copy(copy: Path) -> None:
         except OSError as exc:
             log.warning("estimate: the store copy %s could not be removed (%s: %s); remove it by hand, it holds "
                         "personal data", path, type(exc).__name__, exc)
+    if (native := copy.with_name(NATIVE_DIR)).is_dir():
+        try:
+            shutil.rmtree(native)
+        except OSError as exc:
+            log.warning("estimate: the copied native evidence %s could not be removed (%s: %s); remove it by hand, it "
+                        "holds personal data", native, type(exc).__name__, exc)
     holders = copy.with_name(calls.HOLDER_DIR)
     if holders.is_dir() and not any(holders.iterdir()):
         try:

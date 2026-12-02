@@ -128,6 +128,23 @@ def test_the_history_of_a_kind_of_call_prices_its_output(work) -> None:
     assert g["upper_usd"] == (chars * Decimal("0.6") * price_in + Decimal(300) * price_out).quantize(Decimal("0.000001"))
 
 
+def test_the_native_evidence_beside_the_store_goes_with_its_copy(work) -> None:
+    source, cache, out = work
+    (source.parent / "native" / "readings" / "r1").mkdir(parents=True)
+    (source.parent / "native" / "readings" / "r1" / "bundle.json").write_text("{}", encoding="utf-8")
+
+    def measure(options):
+        SEEN["native"] = (store.current_path().parent / "native" / "readings" / "r1" / "bundle.json").is_file()
+        return goldens.Outcome(cases=1)
+
+    reads = goldens.Golden(key="rules:native", layer="rules", owner="rule_proposal", what="reads native evidence",
+                           engines=("jev",), count=lambda: 1, measure=measure, module=__name__)
+    estimate_round([reads], store_path=source, cache_dir=cache, out=out)
+    assert SEEN["native"] is True
+    assert not (out / "native").exists()  # removed with the copy
+    assert (source.parent / "native" / "readings" / "r1" / "bundle.json").is_file()  # the source's stays
+
+
 def test_a_set_that_breaks_is_named_and_the_others_go_on(work) -> None:
     source, cache, out = work
     broken = _set("rules:broken", jev_states=[], gpt_prompts=[], fail=True)
