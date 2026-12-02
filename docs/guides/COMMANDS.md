@@ -9,7 +9,7 @@ listed there.
 Activated venv: `.\.venv\Scripts\Activate.ps1`; without it: `.venv\Scripts\python.exe`. Installation: [docs/guides/SETUP.md](SETUP.md).
 
 ```powershell
-python -m jav.cli preflight [--skip-pytest]      # session start: tests (Python in parallel, the UI beside it) + contract lint + engine matrix + configs + handoff + git + data guard + merge gate + the active Python environment + language guard + Ruff limit + state snapshot
+python -m jav.cli preflight [--skip-pytest]      # session start: tests (Python in parallel, the UI beside it) + contract lint + engine matrix + configs + handoff + git + data guard + merge gate + the active Python environment + the backup's further folders + language guard + Ruff limit + state snapshot
 python -m jav.cli test-worktree [--no-ui] [--part K/N] [--ui-part K/N]   # the full test suite in a separate git worktree with the uncommitted changes (run it in the background; on a machine short of memory in parts, one after another, e.g. --part 1/8 ... 8/8 and --ui-part 1/3 ... 3/3; logs: runs/test-worktree/)
 python scripts/hooks/handoff_guard.py autopilot on --plan <plan> [--session <id>] | off | status   # the autopilot (`CLAUDE.md` §2.7); it belongs to one session
 pytest tests/                                     # offline tests; a single test: pytest tests/test_emails.py -k next_flow
@@ -34,7 +34,7 @@ python -m jav.cli store | eval-report [runs/*.jsonl] [--out f] | admin [--write]
 python -m jav.cli snapshot [--id S | --run R | --diff A B | --restore SHA --out F]   # calculation snapshots: the code and the rules a run, item, case or approval was computed with
 python -m jav.cli trace [--points | --point P | --subject KIND:ID | --run R | --case C] [--last N]   # the decision trace: which rule decided, with what, in which version
 python -m jav.cli rules-preview <file> --candidate F | --ref REF [--store COPY] [--replay BACKUP --work W --out-dir D]   # a rule file's proposed version tried on the traced decisions (free)
-python -m jav.cli backup [--with-docs] [--with-burr] [--copy-to <dir>] | --check | burr-prune [--no-vacuum]   # store backup (daily: --scheduled; exit 3: done, a further folder left out) | check the further folders, backing nothing up | thin out the Burr state store
+python -m jav.cli backup [--with-docs] [--with-burr] [--copy-to <dir>] | backup --check | burr-prune [--no-vacuum]   # store backup (daily: --scheduled; exit 3: done, a further folder left out) | check the further folders, backing nothing up | thin out the Burr state store
 python -m jav.cli hooks-install | data-guard [--all]        # data guard: enable the git hooks (once per clone) | scan the tracked tree
 python -m jav.cli stage-metrics [--stages A,B] [--slices A=N] [--out F]   # each stage's duration, active time, conflicts and later fixes, from main's merges (free)
 python -m jav.devtools.merge_gate status <branch> | verdict-line <branch> | audit | override --sha S --decision "DECISIONS NNN" --reason R   # the merge gate (DEVELOPMENT §1); the review steps: jav-review-gate skill

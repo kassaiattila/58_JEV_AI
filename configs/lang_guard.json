@@ -1,9 +1,14 @@
 {
   "meta": {
     "name": "lang_guard",
-    "version": "1.0.188",
+    "version": "1.0.189",
     "description": "Language guard (jav/devtools/lang_guard.py): a ratchet on the number of lines with Hungarian letters per tracked file. A file may not exceed its baseline entry; a file without an entry may not contain any. The baseline only shrinks (lang-guard --update); raising an entry needs lang-guard --accept <path> (document vocabulary, test data). allow: patterns that are never counted (UI translation files).",
     "changelog": [
+      {
+        "version": "1.0.189",
+        "date": "2026-12-02",
+        "note": "Accept the Hungarian interface message quoted in italics in the user guide's new troubleshooting row for the backup card's third further-folder message (docs/guides/USER_GUIDE.md), as in the rest of the guide. All other file limits are unchanged."
+      },
       {
         "version": "1.0.188",
         "date": "2026-12-02",
@@ -1108,7 +1113,7 @@
     "docs/architecture/review-and-types.md": 6,
     "docs/architecture/work-as-packs.md": 1,
     "docs/guides/DOCUMENTATION.md": 6,
-    "docs/guides/USER_GUIDE.md": 311,
+    "docs/guides/USER_GUIDE.md": 312,
     "jav/ai/candidates.py": 15,
     "jav/ai/detect.py": 1,
     "jav/ai/detect_detail.py": 2,

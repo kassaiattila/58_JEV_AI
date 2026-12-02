@@ -356,6 +356,86 @@ def test_back_up_now_takes_the_settings_as_they_are_now(db, monkeypatch, tmp_pat
     assert (seen["extra_docs"], seen["copy_to"], seen["kind"]) == ([folder], db / "nas", "manual")
 
 
+def test_a_settings_file_that_cannot_be_read_now_leaves_the_processs_own_value(db, monkeypatch, tmp_path) -> None:
+    """T-backup-uto-286: a settings file edited into one that cannot be read (a byte that is not UTF-8) breaks neither
+    the backup card's status nor "back up now": this process's own value is used, with a warning in the log."""
+    from jav.service import api
+
+    folder = _plugin(db)
+    monkeypatch.setenv(KEY, str(folder))  # what the service read at its start
+    broken = tmp_path / "local-settings.env"
+    broken.write_bytes(KEY.encode("ascii") + b"=\xff\xfe not text\n")
+    monkeypatch.setattr(backup, "local_settings_file", lambda: broken)
+    assert backup.configured_extra_docs(fresh=True) == [folder]
+    c = TestClient(api.create_app(store_path=db / "s.sqlite"), base_url="http://127.0.0.1:8930")
+    r = c.get("/api/system/backup")
+    assert r.status_code == 200 and r.json()["extra_docs"][0]["folder"] == str(folder)
+    seen = {}
+    monkeypatch.setattr(backup, "backup", lambda **kw: seen.update(kw) or {"ok": True, "copy": None, "files": [], "dir": "x"})
+    assert c.post("/api/system/backup", headers={"X-Actor": "invented.person"}, json={}).status_code == 200
+    assert seen["extra_docs"] == [folder]
+
+
+def test_an_old_backup_that_cannot_be_removed_stays_and_fails_nothing(db, monkeypatch) -> None:
+    """T-backup-uto-286: a file open in an old backup keeps it; the new backup and its copy are still done."""
+    nas = db / "nas"
+    first = backup.backup(out_root=db / "local", keep=1, copy_to=nas)
+    stuck = Path(first["dir"]).name
+    real = backup.shutil.rmtree
+
+    def rmtree(path, *args, **kwargs):
+        if Path(path).name == stuck and not kwargs.get("ignore_errors"):
+            raise PermissionError(errno.EACCES, "The process cannot access the file", str(path))
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(backup.shutil, "rmtree", rmtree)
+    m = backup.backup(out_root=db / "local", keep=1, copy_to=nas)
+    assert m["ok"] and m["copy"]["ok"] and m["removed"] == [] and m["copy"]["removed"] == []
+    assert stuck in _names(db / "local") and stuck in _names(nas)
+    _failed_backup(db / "local", "20200101-000000")
+    for i in range(1, 4):
+        _failed_backup(db / "local", f"20200101-00000{i}")
+    monkeypatch.setattr(backup.shutil, "rmtree", lambda path, *a, **k: (_ for _ in ()).throw(PermissionError(errno.EACCES, "busy", str(path))))
+    assert backup._prune_failed(db / "local", "manual") == []  # the oldest failed one stays, nothing raises
+
+
+def test_a_manifest_whose_status_is_refused_or_is_not_an_object_is_not_known(db, monkeypatch) -> None:
+    root = db / "local"
+    _manifests(root, {"20200101-000000": {"ok": False, "kind": "manual"}, "20200101-000001": {"ok": True, "kind": "manual"}})
+    (root / "20200101-000002").mkdir()
+    (root / "20200101-000002" / "manifest.json").write_text("[1, 2]", encoding="utf-8")
+    real = Path.is_file
+
+    def is_file(self, *args, **kwargs):
+        if self == root / "20200101-000000" / "manifest.json":
+            raise PermissionError(errno.EACCES, "Access is denied", str(self))
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "is_file", is_file)
+    for name in ("20200101-000000", "20200101-000002"):
+        assert backup._manifest(root / name) is None
+        assert not backup._known_failed(root / name) and backup._failed(root / name)
+    assert backup._manifest(db / "never") == {}  # no manifest at all: an old backup, nothing said
+    for i in range(3, 7):
+        _manifests(root, {f"20200101-00000{i}": {"ok": False, "kind": "manual"}})
+    assert backup._prune_failed(root, "manual") == ["20200101-000003"]  # neither the refused nor the list one
+    assert backup._prune(root, 1, "manual") == []  # nor are they pruned as good backups
+
+
+def test_without_the_internal_documents_the_daily_backup_takes_no_further_folder(db, monkeypatch, capsys, tmp_path) -> None:
+    from jav.devtools import preflight
+
+    _settings(tmp_path, monkeypatch, f"{KEY}={db / 'gone'}\n")
+    assert backup.further_folders_taken() and backup.check_extra_docs()[0]["code"] == "missing"
+    real = backup.cfg.load
+    monkeypatch.setattr(backup.cfg, "load", lambda name: {"backup": {"with_docs": False}} if name == "service" else real(name))
+    assert not backup.further_folders_taken() and backup.check_extra_docs() == []
+    assert backup.check_extra_docs([db / "gone"], held=[])[0]["code"] == "missing"  # named folders are still checked
+    assert main(["backup", "--check"]) == 0
+    assert "the daily backup takes no further folder" in capsys.readouterr().out
+    assert preflight.backup_folders_status() == (True, "the daily backup takes no further folder (backup.with_docs is off)")
+
+
 def test_a_folder_that_cannot_be_listed_is_unreadable(db, monkeypatch) -> None:
     folder = _plugin(db)
 

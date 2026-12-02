@@ -312,6 +312,8 @@ def backup_folders_status() -> tuple[bool, str]:
     notice, never a failure of the check: a folder left out is the backup's warning, not a fault of the code."""
     from jav.runtime import backup
 
+    if not backup.further_folders_taken():  # T-backup-uto-286
+        return True, "the daily backup takes no further folder (backup.with_docs is off)"
     checks = backup.check_extra_docs()
     if not checks:
         return True, "no further folder is set"

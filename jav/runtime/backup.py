@@ -184,16 +184,32 @@ def _local_setting(key: str) -> str:
     from dotenv import dotenv_values
 
     path = local_settings_file()
-    values = dotenv_values(path) if path.is_file() else {}
+    try:
+        values = dotenv_values(path) if path.is_file() else {}
+    except (OSError, ValueError) as exc:  # T-backup-uto-286: unreadable now (a permission, a byte that is not UTF-8)
+        log.warning("backup: the local settings file %s could not be read (%s: %s); this process's own value is used",
+                    path, type(exc).__name__, exc)
+        return os.environ.get(key, "")
     return values.get(key) or ""
+
+
+def further_folders_taken() -> bool:
+    """T-backup-uto-286: the daily backup (and "back up now") takes the further folders only with the internal documents
+    (`configs/service.json` → `backup.with_docs`)."""
+    return bool(cfg.load("service").get("backup", {}).get("with_docs"))
 
 
 def check_extra_docs(folders: Sequence[Path] | None = None, *, held: Sequence[Path] | None = None) -> list[dict[str, Any]]:
     """286: each further folder checked as the backup would take it, without backing anything up: its folder, `ok`, a
     problem's `code` (`missing`, `not_a_folder`, `holds_backups`, `unreadable`, `linked`) and `detail`, and how many
     files it holds. The folders come from the local settings file as it is now, the backups' places from the
-    configuration, unless given."""
-    folders = configured_extra_docs(fresh=True) if folders is None else list(folders)
+    configuration, unless given. Without the internal documents in the daily backup (`further_folders_taken`) the
+    configured folders are not taken at all, and the check lists none."""
+    if folders is None:
+        if not further_folders_taken():  # T-backup-uto-286: the daily backup takes none, so none can be left out
+            return []
+        folders = configured_extra_docs(fresh=True)
+    folders = list(folders)
     if held is None:
         copy_to = configured_copy_to(fresh=True)
         held = [default_root(), *([Path(copy_to)] if copy_to else [])]
@@ -691,8 +707,8 @@ def _prune(root: Path, keep: int, kind: str = "manual", *, protect: Collection[s
     for old in dirs[:-keep]:
         if old.name in protect:
             continue
-        shutil.rmtree(old)
-        removed.append(old.name)
+        if _remove(old):
+            removed.append(old.name)
     removed += _prune_failed(root, kind)
     # 272 (K5, the rest of CORE-03): a copy a stopped run left half way (no clean-up ran); an hour old, so not one that
     # may still be running
@@ -710,18 +726,30 @@ def _prune_failed(root: Path, kind: str) -> list[str]:
                      and _kind(p) == kind), key=_order)
     removed = []
     for old in failed[:-FAILED_KEEP]:
-        shutil.rmtree(old)
-        removed.append(old.name)
+        if _remove(old):
+            removed.append(old.name)
     return removed
+
+
+def _remove(old: Path) -> bool:
+    """T-backup-uto-286: one pruned backup removed; one that cannot be (a file open in it) stays, with a warning, and
+    never fails the backup or its copy, nor hides a failed backup's own error."""
+    try:
+        shutil.rmtree(old)
+    except OSError as exc:
+        log.warning("backup: the old backup %s could not be removed, it stays: %s: %s", old, type(exc).__name__, exc)
+        return False
+    return True
 
 
 def _manifest(backup_dir: Path) -> dict[str, Any] | None:
     """286 (review): a backup folder's manifest, read once for each question asked of it: {} when the folder has none
-    (an old backup), None when it cannot be read or is not an object."""
+    (an old backup), None when it cannot be read or is not an object (its own reader: the shared tolerant one,
+    `jsonfile.read_tolerant`, cannot tell a missing manifest from an unreadable one)."""
     path = backup_dir / "manifest.json"
-    if not path.is_file():
-        return {}
-    try:
+    try:  # T-backup-uto-286: its existence asked inside the guard too (a refused stat is "cannot be read")
+        if not path.is_file():
+            return {}
         manifest = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         log.warning("backup: the manifest of %s could not be read: %s", backup_dir, exc)

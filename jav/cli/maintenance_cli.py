@@ -492,6 +492,10 @@ def _check_further_folders() -> int:
     """286: each further folder of the local settings (as they are now) checked as the backup would take it."""
     from jav.runtime import backup
 
+    if not backup.further_folders_taken():  # T-backup-uto-286
+        print("the daily backup takes no further folder: it does not back up the internal documents "
+              "(configs/service.json backup.with_docs)")
+        return 0
     checks = backup.check_extra_docs()
     if not checks:
         print(f"no further document folder is set ({backup.EXTRA_DOCS_ENV})")

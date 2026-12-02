@@ -24,7 +24,6 @@ from __future__ import annotations
 
 import csv
 import hashlib
-import json
 import os
 import shutil
 import subprocess
@@ -273,10 +272,7 @@ def _coverage_of(kind: str, records: list[dict[str, object]]) -> tuple[str, bool
 
 def _read_record(path: Path) -> dict[str, object] | None:
     """286: a run's record, or None when it is missing or cannot be read (a read error, or not a JSON object)."""
-    try:
-        record = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
+    record = jsonfile.read_tolerant(path)
     return record if isinstance(record, dict) else None
 
 

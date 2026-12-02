@@ -1,0 +1,99 @@
+{
+ "meta": {
+  "stage": "286",
+  "branch": "release-186",
+  "note": "Plan 286 stage C: T-backup-uto-286, the findings left after stage B's second fixing round."
+ },
+ "breakages": [
+  {
+   "id": "settings-unreadable-falls-back",
+   "file": "jav/runtime/backup.py",
+   "old": "    except (OSError, ValueError) as exc:  # T-backup-uto-286: unreadable now",
+   "new": "    except KeyError as exc:  # T-backup-uto-286: unreadable now",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "a settings file that cannot be read now leaves the process's own value"
+  },
+  {
+   "id": "taken-needs-with-docs",
+   "file": "jav/runtime/backup.py",
+   "old": "return bool(cfg.load(\"service\").get(\"backup\", {}).get(\"with_docs\"))",
+   "new": "return True",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "the further folders are taken only with the internal documents"
+  },
+  {
+   "id": "check-lists-none-without-docs",
+   "file": "jav/runtime/backup.py",
+   "old": "        if not further_folders_taken():  # T-backup-uto-286: the daily backup takes none, so none can be left out",
+   "new": "        if False:",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "the check lists none when the daily backup takes none"
+  },
+  {
+   "id": "command-says-none-taken",
+   "file": "jav/cli/maintenance_cli.py",
+   "old": "    if not backup.further_folders_taken():  # T-backup-uto-286\n        print(",
+   "new": "    if False:\n        print(",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "the check command says the daily backup takes none"
+  },
+  {
+   "id": "start-up-check-says-none-taken",
+   "file": "jav/devtools/preflight.py",
+   "old": "    if not backup.further_folders_taken():  # T-backup-uto-286\n        return True, \"the daily",
+   "new": "    if False:\n        return True, \"the daily",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "the start-up check says the daily backup takes none"
+  },
+  {
+   "id": "manifest-stat-guarded",
+   "file": "jav/runtime/backup.py",
+   "old": "    try:  # T-backup-uto-286: its existence asked inside the guard too (a refused stat is \"cannot be read\")\n        if not path.is_file():\n            return {}\n",
+   "new": "    if not path.is_file():\n        return {}\n    try:\n",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "a refused stat of a manifest is 'cannot be read', not an error"
+  },
+  {
+   "id": "manifest-must-be-an-object",
+   "file": "jav/runtime/backup.py",
+   "old": "    return manifest if isinstance(manifest, dict) else None",
+   "new": "    return manifest",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "a manifest that is not an object is not known"
+  },
+  {
+   "id": "removal-is-best-effort",
+   "file": "jav/runtime/backup.py",
+   "old": "    except OSError as exc:\n        log.warning(\"backup: the old backup %s could not be removed",
+   "new": "    except ValueError as exc:\n        log.warning(\"backup: the old backup %s could not be removed",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "an old backup that cannot be removed fails nothing"
+  },
+  {
+   "id": "run-record-read-tolerantly",
+   "file": "jav/devtools/test_worktree.py",
+   "old": "    record = jsonfile.read_tolerant(path)",
+   "new": "    record = json.loads(path.read_text(encoding=\"utf-8\"))",
+   "tests": [
+    "tests/test_test_parts_286.py"
+   ],
+   "why": "a run record is read through the shared tolerant reader"
+  }
+ ]
+}
