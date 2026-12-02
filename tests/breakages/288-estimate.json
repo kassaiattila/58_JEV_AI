@@ -519,7 +519,7 @@
    "id": "upper-from-reservation",
    "file": "jav/evals/measure_estimate.py",
    "old": "            upper += call.reserve_usd\n            continue\n",
-   "new": "",
+   "new": "            pass\n",
    "tests": [
     "tests/test_measure_estimate_288.py"
    ],
