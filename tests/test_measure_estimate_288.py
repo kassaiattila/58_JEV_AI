@@ -115,10 +115,10 @@ def test_a_round_counts_what_a_paid_round_would_send_and_sends_nothing(work) -> 
 def test_the_history_of_a_kind_of_call_prices_its_output(work) -> None:
     source, cache, out = work
     with store.use_store(source), store.connect() as c:
-        for n, tokens in enumerate((100, 300)):
+        for n, (site, tokens) in enumerate((("est_site", 100), ("est_site", 300), ("other_site", 2000))):
             c.execute("INSERT INTO invocations (run_id, step_id, attempt, provider, status, max_cost_usd, output_tokens, "
                       "created_at) VALUES (?, ?, 1, 'openai', 'succeeded', '0.1', ?, '2026-12-02T00:00:00Z')",
-                      ("r", f"openai:est_site:{'a' * 15}{n}", tokens))
+                      ("r", f"openai:{site}:{'a' * 15}{n}", tokens))  # another kind's longer answers do not count
     s = _set("rules:invented", jev_states=[], gpt_prompts=["note"])
     g = estimate_round([s], store_path=source, cache_dir=cache, out=out)["sets"][0]["gpt"]
     price_in, price_out = (Decimal(str(p)) / Decimal(1_000_000) for p in config.openai_price(config.OPENAI_MODEL))
