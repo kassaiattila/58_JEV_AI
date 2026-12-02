@@ -23,7 +23,6 @@ Layer: application; it names no process and no business (the products, documents
 
 from __future__ import annotations
 
-import hashlib
 import json
 from dataclasses import dataclass
 from datetime import date
@@ -38,6 +37,7 @@ from jav.core import identity, store, versions
 from jav.core.measures import Money, PerMille, Rounding, Validity
 from jav.core.clock import utc_stamp as _now
 from jav.core.user_messages import Said, explained, inside, said, said_fields, said_from
+from jav.core.digest import text_sha256
 
 __all__ = ["KINDS", "Citation", "ConditionDocument", "Factor", "ManifestRefused", "Product", "ProductAt", "Rule",
            "SecondPersonNeeded", "Tariff", "TariffModule", "activate", "add", "add_in", "choices", "get", "keeper", "kept", "latest",
@@ -271,7 +271,7 @@ def add_in(c: Any, kind: str, ident: str, content: dict[str, Any], *, actor: ide
     c.execute(f"INSERT INTO {table}(ident, version, state, name, content, fingerprint, made_by, made_by_id, made_at)"
               " VALUES (?,?,?,?,?,?,?,?,?)",
               (ident, version, versions.DRAFT, _content_name(kind, model), text,
-               hashlib.sha256(text.encode("utf-8")).hexdigest(), identity.name_of(actor), identity.id_of(actor), _now()))
+               text_sha256(text), identity.name_of(actor), identity.id_of(actor), _now()))
     return version
 
 

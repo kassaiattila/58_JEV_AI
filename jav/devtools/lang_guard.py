@@ -65,12 +65,15 @@ def hungarian_lines(text: str) -> int:
     return sum(1 for line in text.splitlines() if HUNGARIAN.search(line))
 
 
-def tracked_files(root: Path) -> list[str]:
+def files_to_scan(root: Path) -> list[str]:
+    """The tracked files and, since 287 (T-nyelvor-uj-fajl-286), the new ones git does not ignore: a file not yet
+    added passed the check before a commit, and only the full test run caught its Hungarian lines."""
     try:
-        out = subprocess.run(["git", "ls-files", "-z"], cwd=root, capture_output=True, check=True).stdout
+        out = subprocess.run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"], cwd=root,
+                             capture_output=True, check=True).stdout
     except (OSError, subprocess.CalledProcessError) as e:
         raise LangGuardError(f"git ls-files: {e}") from e
-    return [p for p in out.decode("utf-8").split("\0") if p]
+    return [p for p in out.decode("utf-8").split("\0") if p]  # a file is either tracked or new, never both
 
 
 def _utf16(raw: bytes) -> str | None:
@@ -88,9 +91,10 @@ def _utf16(raw: bytes) -> str | None:
 
 
 def scan(root: Path, guard: Guard) -> dict[str, int]:
-    """Hungarian line count of every tracked, non-allowed text file that has at least one such line."""
+    """Hungarian line count of every tracked or new (not ignored), non-allowed text file that has at least one such
+    line."""
     counts: dict[str, int] = {}
-    for rel in tracked_files(root):
+    for rel in files_to_scan(root):
         if guard.allowed(rel):
             continue
         try:

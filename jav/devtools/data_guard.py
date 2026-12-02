@@ -28,7 +28,6 @@ The hooks: `scripts/githooks/` (`core.hooksPath`; installation: `python -m jav.c
 
 from __future__ import annotations
 
-import hashlib
 import re
 from bisect import bisect_right
 import subprocess
@@ -42,6 +41,7 @@ from typing import Any
 from jav.ai import validators
 from jav.core import card_numbers, cfg, doc_scope, taxid
 from jav.core.config import ENV_FILE, PROJECT_ROOT, read_env_secrets  # 227: the core's; named here as before
+from jav.core.digest import text_sha256
 
 HOOKS_DIR = "scripts/githooks"
 ZERO_SHA = "0" * 40
@@ -133,7 +133,7 @@ def normalize(kind: str, value: str) -> str:
 
 def value_hash(kind: str, value: str) -> str:
     """The fingerprint of a tolerated value (an entry of the `known` list)."""
-    return hashlib.sha256(normalize(kind, value).encode("utf-8")).hexdigest()
+    return text_sha256(normalize(kind, value))
 
 
 def deny_entry(term: str, why: str = "") -> dict[str, Any]:
@@ -143,7 +143,7 @@ def deny_entry(term: str, why: str = "") -> dict[str, Any]:
     t = term.lower().strip()
     if not t or not _TOKEN.fullmatch(t):
         raise DataGuardError(f"a denied term is one word of letters and digits (got {len(t)} characters); give its words one by one")
-    return {"sha256": hashlib.sha256(t.encode("utf-8")).hexdigest(), "len": len(t), "why": why}
+    return {"sha256": text_sha256(t), "len": len(t), "why": why}
 
 
 def _real_hu_tax(value: str) -> bool:
@@ -223,7 +223,7 @@ class Guard:
         word."""
         hit = self._token_deny.get(token)
         if hit is None:
-            digests = {hashlib.sha256(token[i:i + n].encode("utf-8")).hexdigest()
+            digests = {text_sha256(token[i:i + n])
                        for n in self.deny_lengths for i in range(len(token) - n + 1)}
             hit = self._token_deny[token] = frozenset(digests & self.deny)
         return hit

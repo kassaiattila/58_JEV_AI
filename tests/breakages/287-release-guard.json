@@ -295,6 +295,26 @@
     "tests/test_run_ids_287.py"
    ],
    "why": "a name tag says nothing of the name"
+  },
+  {
+   "id": "lang-guard-sees-new-files",
+   "file": "jav/devtools/lang_guard.py",
+   "old": "\"--cached\", \"--others\", \"--exclude-standard\"]",
+   "new": "\"--cached\"]",
+   "tests": [
+    "tests/test_lang_guard_073.py"
+   ],
+   "why": "a new file is scanned before it is added"
+  },
+  {
+   "id": "lang-guard-skips-ignored",
+   "file": "jav/devtools/lang_guard.py",
+   "old": "\"--cached\", \"--others\", \"--exclude-standard\"]",
+   "new": "\"--cached\", \"--others\"]",
+   "tests": [
+    "tests/test_lang_guard_073.py"
+   ],
+   "why": "an ignored file is never scanned"
   }
  ]
 }

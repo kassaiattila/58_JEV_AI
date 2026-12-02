@@ -99,6 +99,25 @@ def test_changed_python_code_in_a_scratch_repo(tmp_path: Path):
     assert lang_guard.changed_python_code(tmp_path, "HEAD") == ["b.py"]
 
 
+def test_a_new_file_is_scanned_before_it_is_added_and_an_ignored_one_never(tmp_path: Path):
+    """287 (T-nyelvor-uj-fajl-286): the check before a commit saw only tracked files, so a new file's Hungarian lines
+    passed it and only the full test run caught them."""
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "core.hooksPath=/dev/null"]
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    (tmp_path / ".gitignore").write_text("scratch/\n", encoding="utf-8")
+    (tmp_path / "kept.md").write_text("sz\u00e1mla\n", encoding="utf-8")
+    subprocess.run([*git, "add", "."], cwd=tmp_path, check=True)
+    subprocess.run([*git, "commit", "-qm", "init"], cwd=tmp_path, check=True)
+    (tmp_path / "new.md").write_text("sz\u00e1mla\n\u00fcgyf\u00e9l\n", encoding="utf-8")  # not added yet
+    (tmp_path / "scratch").mkdir()
+    (tmp_path / "scratch" / "notes.md").write_text("sz\u00e1mla\n", encoding="utf-8")  # ignored
+    assert sorted(lang_guard.files_to_scan(tmp_path)) == [".gitignore", "kept.md", "new.md"]
+    guard = lang_guard.Guard(version="1", allow=(), baseline={"kept.md": 1})
+    counts = lang_guard.scan(tmp_path, guard)
+    assert counts == {"kept.md": 1, "new.md": 2}
+    assert lang_guard.excess(counts, guard) != []  # the new file fails the check before it is committed
+
+
 def test_the_repository_is_within_its_baseline():
     guard = lang_guard.load_guard(ROOT)
     assert lang_guard.excess(lang_guard.scan(ROOT, guard), guard) == []
