@@ -64,4 +64,6 @@ def test_a_persons_back_up_now_counts_with_the_manual_backups(db, monkeypatch):
     client = TestClient(api.create_app(store_path=db / "s.sqlite"), base_url="http://127.0.0.1:8930")
     assert client.post("/api/system/backup", headers={"X-Actor": "someone"}, json={}).status_code == 200
     assert seen["kind"] == "manual"
-    assert seen["extra_docs"] is None  # 285: the further folders come from the local settings
+    # 285: the further folders come from the local settings; 286: read as the file is now, so a corrected line counts
+    # without a restart (a test has none)
+    assert seen["extra_docs"] == []

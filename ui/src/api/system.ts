@@ -9,7 +9,15 @@ export interface BackupRun {
   /** 070: the compressed file of the internal working documents (`internal-docs.zip`) with the `entries` count */
   files?: { file: string; bytes: number; integrity: string; entries?: number }[];
   copy?: { dir: string; ok: boolean; verified: boolean; error?: string } | null;
+  /** 286: the further folders the backup left out (a warning, not a failure), with the backup still holding the newest
+   *  good copy of each; absent from an older service */
+  warnings?: BackupWarning[];
 }
+/** 286: why a further folder is left out of the backup. */
+export type FolderProblem = "missing" | "not_a_folder" | "holds_backups" | "unreadable" | "linked";
+export interface BackupWarning { file: string; folder: string; code: FolderProblem; detail: string; last_good?: string | null }
+/** 286: a further folder checked as the next daily backup will take it (the local settings as they are now). */
+export interface FolderCheck { folder: string; ok: boolean; code: FolderProblem | null; detail: string | null; files: number | null }
 /** 071 S-verzió: `commit` / `dirty` are null if the service was started without git. */
 export interface PdfProtection {
   state: "protected" | "unprotected" | "unknown" | "stale";
@@ -68,6 +76,8 @@ export interface UncertainCall {
 export interface BackupInfo {
   status: BackupRun | null;
   config: { schedule?: string; keep?: number; copy_to?: string | null; with_burr?: boolean; with_docs?: boolean; with_env?: boolean; max_age_hours?: number };
+  /** 286: the further folders checked now; absent from an older service */
+  extra_docs?: FolderCheck[];
 }
 /** 160-D: the AI engine — JEV and GPT (the default) or GPT only, without JEV. */
 export type Engine = string;  // 265: an engine of configs/engines.json (jev, decisions, gpt)
@@ -119,7 +129,7 @@ export const systemApi = {
   uncertainCalls: () => request<{ calls: UncertainCall[] }>("GET", "/system/uncertain-calls"),
   resolveUncertainCall: (id: number, body: { cost_usd: string | null; note: string }) =>
     request<{ ok: boolean }>("POST", `/system/uncertain-calls/${id}/resolve`, body),
-  backupNow: () => request<BackupRun & { dir: string; copy: BackupRun["copy"] }>("POST", "/system/backup", {}),
+  backupNow: () => request<BackupRun & { dir: string; copy: BackupRun["copy"] }>("POST", "/system/backup", {}),  // 286: with `warnings`
   settings: () => request<{ confidence_bands: { confident: number; check: number; gpt?: { confident: number; check: number } } }>("GET", "/settings"),
   normalize: (doc_type: string, field: string, text: string) =>
     request<{ ok: boolean; value: string | null; reasons: string[]; kind: string }>("POST", "/normalize", { doc_type, field, text }),

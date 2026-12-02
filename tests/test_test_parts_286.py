@@ -19,6 +19,7 @@ from pathlib import Path
 import pytest
 
 from jav.cli import main
+from jav.core.config import LEGACY_ROOT_ENV, OLD_PROJECT_ROOT, PROJECT_ROOT
 from jav.devtools import preflight, test_worktree
 from jav.devtools.test_worktree import WorktreeError
 
@@ -147,6 +148,30 @@ def test_a_failed_translation_check_fails_part_1_before_its_tests(tmp_path, monk
     assert [Path(c[0]).stem for c in seen] == ["tsc", "eslint", "node"]  # the tests do not run after it
 
 
+def test_the_shared_runner_passes_a_parts_options_on_and_keeps_its_defaults(tmp_path, monkeypatch) -> None:
+    seen: dict[str, dict[str, object]] = {}
+
+    def tests(_folder, **kw):
+        seen["pytest"] = kw
+        return True, "tests"
+
+    def checks(_folder, **kw):
+        seen["ui"] = kw
+        return True, "ui"
+
+    monkeypatch.setattr(preflight, "run_pytest", tests)
+    monkeypatch.setattr(preflight, "run_ui_checks", checks)
+    assert preflight.run_tests(tmp_path) == ((True, "tests"), (True, "ui"))
+    assert seen["pytest"] == {"root": PROJECT_ROOT, "env": None, "files": None, "max_workers": None, "prune": True}
+    assert seen["ui"] == {"ui_dir": PROJECT_ROOT / "ui", "shard": None}
+    copy = tmp_path / "wt"
+    preflight.run_tests(tmp_path, root=copy, env={"A": "1"}, files=["tests/test_a.py"], max_workers=3, prune=False,
+                        shard=(2, 3))
+    assert seen["pytest"] == {"root": copy, "env": {"A": "1"}, "files": ["tests/test_a.py"], "max_workers": 3,
+                              "prune": False}
+    assert seen["ui"] == {"ui_dir": copy / "ui", "shard": (2, 3)}
+
+
 def test_a_failed_type_check_fails_part_1_before_its_tests(tmp_path, monkeypatch) -> None:
     ui = _ui_tools(tmp_path)
     seen = _bounded_stand_in(monkeypatch, stdout="src/a.ts(1,1): error TS2322\n", code=2)
@@ -180,11 +205,12 @@ def _record_of(folder: Path) -> dict[str, object]:
     return json.loads((folder / "record.json").read_text(encoding="utf-8"))
 
 
-def test_a_python_part_runs_only_its_files_and_keeps_a_record(stand_ins) -> None:
+def test_a_python_part_runs_only_its_files_and_keeps_a_record(stand_ins, tmp_path) -> None:
     ok, lines, folder = test_worktree.run(part=(2, 8))
     assert ok and stand_ins["ui"] == []
     [kw] = stand_ins["pytest"]
     assert kw["files"] == ["tests/test_2_of_8.py"] and kw["max_workers"] == test_worktree.PART_TEST_WORKERS
+    assert kw["root"] == tmp_path / "wt" and kw["env"][LEGACY_ROOT_ENV] == str(OLD_PROJECT_ROOT)
     assert kw["prune"] is False  # the test worktree prunes its run folders itself, keeping this state's
     assert lines[1:3] == ["pytest part 2/8 (1 file(s)): 3 passed",
                           "UI: not run (a Python part; the UI's parts go with --ui-part)"]
@@ -196,9 +222,10 @@ def test_a_python_part_runs_only_its_files_and_keeps_a_record(stand_ins) -> None
     assert (folder / "summary.txt").read_text(encoding="utf-8").splitlines() == lines
 
 
-def test_a_ui_part_runs_only_the_ui(stand_ins) -> None:
+def test_a_ui_part_runs_only_the_ui(stand_ins, tmp_path) -> None:
     ok, lines, folder = test_worktree.run(ui_part=(1, 3))
     assert ok and stand_ins["pytest"] == [] and stand_ins["ui"][0]["shard"] == (1, 3)
+    assert stand_ins["ui"][0]["ui_dir"] == tmp_path / "wt" / "ui"  # the copy's UI, never the main folder's
     assert lines[1:3] == ["pytest: not run (a UI part)", "UI: ui green"]
     assert _record_of(folder)["ui"] == [1, 3] and _record_of(folder)["python"] is None
 
@@ -312,7 +339,19 @@ def test_another_state_a_failed_part_and_a_broken_record_do_not_count(tmp_path) 
     (runs / "a_3").mkdir()
     (runs / "a_3" / "record.json").write_text('{"state": "s1", "pyth', encoding="utf-8")  # a run stopped mid-write
     _record(runs, "a_4", python=[2, 2], python_ok=True, state="other")  # the latest, but of other code
-    assert test_worktree.coverage("s1", runs) == "this code state (s1): Python parts 1 of 2 green; UI not run"
+    assert test_worktree.coverage("s1", runs) == (
+        "this code state (s1): Python parts 1 of 2 green; UI not run; 1 record(s) could not be read")
+
+
+def test_an_unreadable_record_withdraws_the_whole_suite_claim(tmp_path) -> None:
+    """It could be a newer red run of the same state."""
+    runs = tmp_path / "runs"
+    _record(runs, "u_1", python="all", python_ok=True, ui="all", ui_ok=True)
+    assert test_worktree.coverage("s1", runs).endswith("the whole suite is green")
+    (runs / "u_2").mkdir()
+    (runs / "u_2" / "record.json").write_text("[1, 2]", encoding="utf-8")  # JSON, but not a record
+    assert test_worktree.coverage("s1", runs) == (
+        "this code state (s1): Python whole suite green; UI whole suite green; 1 record(s) could not be read")
 
 
 def test_the_runs_count_in_the_order_they_finished_not_by_folder_name(tmp_path) -> None:
@@ -321,6 +360,20 @@ def test_the_runs_count_in_the_order_they_finished_not_by_folder_name(tmp_path) 
     _record(runs, "f_1", python=[1, 1], python_ok=False, finished=2000.0)  # sorts first, finished last
     _record(runs, "f_2", python=[1, 1], python_ok=True, finished=1000.0)
     assert "Python no part of 1 green" in test_worktree.coverage("s1", runs)
+
+
+def test_a_record_without_its_finish_time_counts_before_a_timed_one(tmp_path) -> None:
+    runs = tmp_path / "runs"
+    _record(runs, "h_1", python=[1, 1], python_ok=True, finished=1000.0)
+    _record(runs, "h_2", python=[1, 1], python_ok=False)  # an older run's record: no time, later folder name
+    assert "Python every part of 1 green" in test_worktree.coverage("s1", runs)
+
+
+def test_a_split_above_the_limit_withdraws_nothing(tmp_path) -> None:
+    runs = tmp_path / "runs"
+    _record(runs, "i_1", python=[1, 1], python_ok=True)
+    _record(runs, "i_2", python=[1, 65], python_ok=False)
+    assert "Python every part of 1 green" in test_worktree.coverage("s1", runs)
 
 
 def test_a_split_out_of_range_proves_nothing(tmp_path) -> None:

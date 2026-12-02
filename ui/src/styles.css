@@ -180,6 +180,8 @@ th:hover > .col-resizer::after { background: var(--line); }
 .kv { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; font-size: 13px; margin: 0 0 12px; }
 .kv dt { color: var(--muted); }
 .kv dd { margin: 0; }
+/* 286: one further backup folder per line on the backup card */
+.further-folder + .further-folder { margin-top: var(--sp-1); }
 .steps { padding-left: 18px; font-size: 13px; color: var(--muted); margin: 10px 0 16px; }
 
 /* Flow tab */

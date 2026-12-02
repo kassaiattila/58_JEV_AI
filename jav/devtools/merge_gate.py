@@ -206,7 +206,8 @@ class Evaluation:
 
 
 def _text_digest(text: str) -> str:
-    """The sha256 of a report's text, as the role guard records it (`message_sha256`); not a file digest."""
+    """The sha256 of a report's text, as the role guard records it (`message_sha256`); not a file digest. Its own copy
+    of `jav.core.digest.text_sha256`, since this module stays on the standard library (the git hooks run it)."""
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 

@@ -31,7 +31,6 @@ visible in `git status`, and is put back from the note it left.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 import subprocess
@@ -44,6 +43,7 @@ from pathlib import Path
 
 from jav.core import jsonfile, lock
 from jav.core.config import PROJECT_ROOT
+from jav.core.digest import text_sha256
 
 Runner = Callable[[Sequence[str]], tuple[int, str]]  # the tests to run -> pytest's exit code (0: pass) and output
 FAILED = 1  # pytest's exit code when tests ran and some failed: the only code that catches a breakage
@@ -233,14 +233,10 @@ def default_runner(root: Path = PROJECT_ROOT) -> Runner:
     return run
 
 
-def _text_digest(text: str) -> str:
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
-
-
 def _note(root: Path, b: Breakage, original: str, broken: str) -> None:
     """286: the note of a breakage about to be applied, written whole before the file is touched."""
     jsonfile.write_atomic(root / NOTE, {"id": b.id, "kit": b.kit, "file": b.file, "original": original,
-                                        "broken_sha256": _text_digest(broken), "pid": os.getpid(),
+                                        "broken_sha256": text_sha256(broken), "pid": os.getpid(),
                                         "started": time.strftime("%Y-%m-%dT%H:%M:%S")})
 
 
@@ -266,7 +262,7 @@ def restore_left(root: Path = PROJECT_ROOT) -> str | None:
     if now == original:
         note.unlink()
         return f"{file} was already back after a stopped run; its note is removed"
-    if now is not None and _text_digest(now) == broken_sha256:
+    if now is not None and text_sha256(now) == broken_sha256:
         _write(path, original)
         note.unlink()
         return f"{file} put back: a stopped run had left the breakage {left.get('id')} in it"

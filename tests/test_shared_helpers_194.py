@@ -73,6 +73,20 @@ def test_a_file_digest_is_the_sha256_of_its_bytes(tmp_path):
     assert digest.file_sha256(path) == hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def test_a_text_digest_is_the_sha256_of_its_utf8_bytes_and_shared():
+    """286: one text fingerprint; the breakage tool and the documents layer read it (the merge gate keeps its own copy,
+    since the git hooks run it on the standard library alone)."""
+    import hashlib
+
+    from jav.devtools import breakages
+    from jav.documents import text_document
+
+    word = "\u00e1rv\u00edz"  # accented letters: more bytes in UTF-8 than letters
+    assert digest.text_sha256(word) == hashlib.sha256(word.encode("utf-8")).hexdigest()
+    assert breakages.text_sha256 is digest.text_sha256
+    assert text_document.text_digest("abc") == digest.text_sha256("abc")
+
+
 def test_both_flows_read_a_pdf_through_the_shared_step():
     for name in ("jav/flows/flow.py", "jav/flows/flow_detect.py"):
         text = (PROJECT_ROOT / name).read_text(encoding="utf-8")

@@ -307,6 +307,21 @@ def handoff_status() -> tuple[bool, str]:
     return True, f"{rel} (fresh; next number: {num + 1:03d})"
 
 
+def backup_folders_status() -> tuple[bool, str]:
+    """286: the backup's further folders (`JAV_BACKUP_EXTRA_DOCS`) checked as the next daily backup will take them. A
+    notice, never a failure of the check: a folder left out is the backup's warning, not a fault of the code."""
+    from jav.runtime import backup
+
+    checks = backup.check_extra_docs()
+    if not checks:
+        return True, "no further folder is set"
+    bad = [c for c in checks if not c["ok"]]
+    if not bad:
+        return True, f"{len(checks)} further folder(s), each can be backed up"
+    said = "; ".join(f"{c['folder']}: {c['detail']}" for c in bad)
+    return True, f"{len(bad)} of {len(checks)} further folder(s) would be left out ({said}); {backup.EXTRA_DOCS_FIX}"
+
+
 def data_guard_status() -> tuple[bool, str]:
     """071 S-adatőr: whether the versioned hooks are enabled, and whether the tracked files contain a blocking
     finding."""
@@ -469,6 +484,9 @@ def preflight(*, skip_pytest: bool = False) -> int:
 
     ok, msg = data_guard_status()
     results.append(("data guard", ok, msg))
+
+    ok, msg = backup_folders_status()
+    results.append(("backup folders", ok, msg))
 
     ok, msg = merge_gate_status()
     results.append(("merge gate", ok, msg))

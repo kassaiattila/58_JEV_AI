@@ -41,13 +41,22 @@ Restore (manual, after stopping the service and the worker): copy the saved `jav
 285 (the owner's decision of 2026-12-01): with `with_docs`, further internal document folders kept outside this
 project (a development method plugin's, say) go into the backup folder too, one archive each (`extra-docs-<n>.zip`,
 names relative to the folder; the manifest names the folder). They come from the `JAV_BACKUP_EXTRA_DOCS` environment
-variable, so a machine-specific path stays out of the tracked config. A named folder that is missing fails that part
-of the backup visibly (no pruning), and so does one that holds the backups or cannot be read whole, but the store's
-copy still goes to the second location.
+variable, so a machine-specific path stays out of the tracked config.
+286 (the owner's decisions of 2026-12-01): a further folder that is missing, is a file, holds the backups, cannot be
+read whole or holds a linked sub-folder is a warning of the backup, never its failure: the backup is done with the
+warning named (`warnings`, with a code the UI translates), older backups are pruned as usual, here and at the second
+location, but the newest good backup of the same kind that holds a good copy of that folder is always kept
+(`last_good`). A failed backup (the store, the internal documents, the local settings or the sources, or a further
+folder's archive that the backup's own place could not write or that fails its own check) is kept for looking into it,
+but only the newest `FAILED_KEEP` of a kind whose manifest says so: older failed ones are removed, after a failed
+backup too. `check_extra_docs` checks the further folders without backing anything up, reading the local settings file
+afresh (the daily backup is a process of its own and reads it at its start, while the service keeps what it read at
+its own); a name the real environment sets wins over the file, as at a process's start.
 """
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import logging
@@ -57,18 +66,23 @@ import shutil
 import time
 import sqlite3
 import zipfile
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from contextlib import closing
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from jav.documents import source_instances
-from jav.core import cfg, doc_scope, store
+from jav.core import cfg, config, doc_scope, store
 from jav.core.config import PROJECT_ROOT
 from jav.core.digest import file_sha256 as _sha256
 
 KEEP = 7
+FAILED_KEEP = 3  # 286 (the owner's decision of 2026-12-01): the newest failed backups of a kind, kept to look into
+FURTHER = "further"  # 286: the `part` of a further folder's manifest entry: its problem is a warning, not a failure
+EXTRA_DOCS_FIX = ("fix the JAV_BACKUP_EXTRA_DOCS line in the local settings: each folder must exist, be readable whole "
+                  "and hold neither a linked sub-folder nor the backups; until then the backup leaves it out, with a "
+                  "warning (check it with: python -m jav.cli backup --check)")
 STATUS_FILE = "backup-status.json"
 DOCS_ARCHIVE = "internal-docs.zip"
 ENV_ARCHIVE = "local-env.zip"
@@ -120,7 +134,8 @@ def backup(*, out_root: Path | None = None, with_burr: bool = False, keep: int |
     if not copy_to:
         manifest["copy"] = None
     elif manifest["store_ok"]:  # 090: a valid store copy goes there even with missing sources, but prunes nothing
-        manifest["copy"] = _copy(Path(manifest["dir"]), Path(copy_to), keep, prune=manifest["ok"], kind=kind)
+        manifest["copy"] = _copy(Path(manifest["dir"]), Path(copy_to), keep, prune=manifest["ok"], kind=kind,
+                                 left_out=[w["folder"] for w in manifest["warnings"]])
     else:  # a failed backup must not push out a good one in the second location either
         manifest["copy"] = {"dir": None, "ok": False, "verified": False, "skipped": True,
                             "error": "skipped: the local backup failed its integrity check"}
@@ -137,16 +152,63 @@ def configured_keep() -> int:
 COPY_TO_ENV = "JAV_BACKUP_COPY_TO"
 
 
-def configured_copy_to() -> str | None:
+def configured_copy_to(*, fresh: bool = False) -> str | None:
     """The second backup location: `configs/service.json` → `backup.copy_to`, or, since 076, the `JAV_BACKUP_COPY_TO`
-    environment variable (`.env`), so that a machine-specific path stays out of the tracked config."""
-    return cfg.load("service").get("backup", {}).get("copy_to") or os.environ.get(COPY_TO_ENV) or None
+    environment variable (`.env`), so that a machine-specific path stays out of the tracked config. 286: `fresh` reads
+    the local settings file again, as the next daily backup will."""
+    env = _local_setting(COPY_TO_ENV) if fresh else os.environ.get(COPY_TO_ENV)
+    return cfg.load("service").get("backup", {}).get("copy_to") or env or None
 
 
-def configured_extra_docs() -> list[Path]:
+def configured_extra_docs(*, fresh: bool = False) -> list[Path]:
     """285: further internal document folders to back up with the internal documents, from the `JAV_BACKUP_EXTRA_DOCS`
-    environment variable (`.env`; folders separated by the system's path separator, `;` on Windows)."""
-    return [Path(part.strip()) for part in os.environ.get(EXTRA_DOCS_ENV, "").split(os.pathsep) if part.strip()]
+    environment variable (`.env`; folders separated by the system's path separator, `;` on Windows). 286: `fresh`
+    reads the local settings file again, as the next daily backup will (a running service keeps what it read at its
+    start); a folder in quotes is read without them."""
+    value = _local_setting(EXTRA_DOCS_ENV) if fresh else os.environ.get(EXTRA_DOCS_ENV, "")
+    parts = (part.strip().strip('"').strip("'").strip() for part in value.split(os.pathsep))
+    return [Path(part) for part in parts if part]
+
+
+def local_settings_file() -> Path:
+    """286: the local settings file the processes load at their start (`jav.core.config.ENV_FILE`)."""
+    return config.ENV_FILE
+
+
+def _local_setting(key: str) -> str:
+    """286: one setting as a process starting now would read it: the real environment's value when it set the name
+    (the local settings file does not override it, `jav.core.config`), otherwise the file's value as it is now, or
+    nothing when the file does not name it (review F4: never what this process loaded at its own start)."""
+    if key in config.REAL_ENV_KEYS:
+        return os.environ.get(key, "")
+    from dotenv import dotenv_values
+
+    path = local_settings_file()
+    values = dotenv_values(path) if path.is_file() else {}
+    return values.get(key) or ""
+
+
+def check_extra_docs(folders: Sequence[Path] | None = None, *, held: Sequence[Path] | None = None) -> list[dict[str, Any]]:
+    """286: each further folder checked as the backup would take it, without backing anything up: its folder, `ok`, a
+    problem's `code` (`missing`, `not_a_folder`, `holds_backups`, `unreadable`, `linked`) and `detail`, and how many
+    files it holds. The folders come from the local settings file as it is now, the backups' places from the
+    configuration, unless given."""
+    folders = configured_extra_docs(fresh=True) if folders is None else list(folders)
+    if held is None:
+        copy_to = configured_copy_to(fresh=True)
+        held = [default_root(), *([Path(copy_to)] if copy_to else [])]
+    out = []
+    for folder in folders:
+        problem = _folder_problem(folder, held)
+        files = None
+        if problem is None:
+            try:
+                files = len(_walk(folder))
+            except OSError as exc:  # a sub-folder that cannot be listed, or a linked one
+                problem = _read_problem(exc)
+        out.append({"folder": str(folder), "ok": problem is None, "code": problem[0] if problem else None,
+                    "detail": problem[1] if problem else None, "files": files})
+    return out
 
 
 def scheduled(*, config: dict[str, Any] | None = None, kind: str = "scheduled") -> dict[str, Any]:
@@ -155,10 +217,13 @@ def scheduled(*, config: dict[str, Any] | None = None, kind: str = "scheduled") 
     (no second location and no further folder from it). 160: `kind="manual"` makes a person's "back up now" with the
     same settings, counted with the manual backups."""
     c = config if config is not None else cfg.load("service").get("backup", {})
-    copy_to = c.get("copy_to") if config is not None else configured_copy_to()
+    # 286 (review): the second location and the further folders as the local settings are now, as the card's check
+    # shows them: a person's "back up now" in the long-running service takes a corrected line without a restart (the
+    # daily backup, a process of its own, reads the same at its start)
+    copy_to = c.get("copy_to") if config is not None else configured_copy_to(fresh=True)
     return backup(keep=int(c.get("keep", KEEP)), copy_to=Path(copy_to) if copy_to else None, with_burr=bool(c.get("with_burr")),
                   with_docs=bool(c.get("with_docs")), with_env=bool(c.get("with_env")), kind=kind,
-                  extra_docs=[] if config is not None else None)
+                  extra_docs=[] if config is not None else configured_extra_docs(fresh=True))
 
 
 def status(root: Path | None = None) -> dict[str, Any] | None:
@@ -181,11 +246,10 @@ def _local(root: Path, *, with_burr: bool, keep: int, docs_root: Path | None = N
     if not src.is_file():
         raise ValueError(f"no store at {src}")
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    dest = root / stamp
-    n = 1
-    while dest.exists():
-        n += 1
-        dest = root / f"{stamp}-{n}"
+    # 286: a number above every backup of the same second, never a freed one: one pruned meanwhile would leave a gap,
+    # and the new backup would then sort before an older one (and could be pruned as the oldest)
+    taken = [_order(p)[1] for p in root.iterdir() if _order(p)[0] == stamp] if root.is_dir() else []
+    dest = root / (f"{stamp}-{max(taken) + 1}" if taken else stamp)
     dest.mkdir(parents=True)
     sources = [src]
     if with_burr:
@@ -220,15 +284,26 @@ def _local(root: Path, *, with_burr: bool, keep: int, docs_root: Path | None = N
         native = _archive_native(dest / src.name, src.parent, dest / NATIVE_ARCHIVE)
         if native is not None:
             files.append(native)
+        # 286: a further folder's problem is a warning; the backup's success is that of its other parts
+        warnings = [{"file": x["file"], "folder": x["folder"], "code": x.get("code", "unreadable"), "detail": x["integrity"]}
+                    for x in files if x.get("part") == FURTHER and x["integrity"] != "ok"]
+        core_ok = all(x["integrity"] == "ok" for x in files if x.get("part") != FURTHER)
         manifest = {"created_at": _now(), "dir": str(dest), "kind": kind, "files": files, "store_ok": store_ok,
-                    "ok": all(x["integrity"] == "ok" for x in files)}
+                    "ok": core_ok, "warnings": warnings}
         if not manifest["ok"]:  # 090: the status line says what failed (an integrity failure has no exception text)
-            manifest["error"] = "; ".join(f"{x['file']}: {x['integrity']}" for x in files if x["integrity"] != "ok")
+            manifest["error"] = "; ".join(f"{x['file']}: {x['integrity']}" for x in files
+                                          if x["integrity"] != "ok" and x.get("part") != FURTHER)
         (dest / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
     except BaseException:
         shutil.rmtree(dest, ignore_errors=True)  # 066: remove a half-finished backup (it would not count for retention)
         raise
-    manifest["removed"] = _prune(root, keep, kind) if manifest["ok"] else []  # 066: no pruning after a failed backup
+    if manifest["ok"]:
+        keep_for = {w["folder"]: _last_good(root, w["folder"], exclude=dest.name, kind=kind) for w in manifest["warnings"]}
+        for w in manifest["warnings"]:  # 286: where the newest good copy of a left-out folder is, kept from pruning
+            w["last_good"] = keep_for[w["folder"]]
+        manifest["removed"] = _prune(root, keep, kind, protect={d for d in keep_for.values() if d})
+    else:  # 066: no good backup is pruned after a failed one; 286: but only the newest failed ones stay
+        manifest["removed"] = _prune_failed(root, kind)
     return manifest
 
 
@@ -283,33 +358,94 @@ def _zip(members: Sequence[tuple[Path, str]], target: Path, source: str) -> dict
 def _archive_folder(folder: Path, target: Path, *, held: Sequence[Path] = ()) -> dict[str, Any]:
     """285: every file under a further document folder into one compressed archive, names relative to the folder. A
     folder that is missing, that holds the backups (`held`: the backup root, the second location; each backup would
-    swallow the earlier ones), or that cannot be read whole is a failed part of the backup, never skipped silently
-    and never a failure of the whole backup: the store's copy still goes to the second location."""
-    failed = {"file": target.name, "source": str(folder), "bytes": 0, "entries": 0}
+    swallow the earlier ones), or that cannot be read whole is a failed part, never skipped silently. 286: the entry
+    is marked as a further part (`part`, `folder`), and a failed one carries its problem's code: a warning of the
+    backup, not its failure."""
+    failed = {"file": target.name, "source": str(folder), "folder": str(folder), "part": FURTHER, "bytes": 0, "entries": 0}
+    problem = _folder_problem(folder, held)
+    if problem is not None:
+        log.warning("backup: the further document folder %s is left out: %s", folder, problem[1])
+        return {**failed, "integrity": problem[1], "code": problem[0]}
     try:
-        if not folder.is_dir():
-            log.warning("backup: the further document folder %s is missing", folder)
-            return {**failed, "integrity": "the folder is missing"}
-        inside = [str(p) for p in held if _within(Path(p), folder)]
-        if inside:
-            log.warning("backup: the further document folder %s holds the backups (%s)", folder, ", ".join(inside))
-            return {**failed, "integrity": f"the folder holds the backups ({', '.join(inside)}): not archived"}
         found = _walk(folder)
-        return _zip([(p, p.relative_to(folder).as_posix()) for p in found], target,
-                    f"{folder} (further internal documents)")
-    except (OSError, ValueError) as exc:  # an unreadable file or sub-folder, a full disk: this part fails, the backup goes on
+        entry = _zip([(p, p.relative_to(folder).as_posix()) for p in found], target,
+                     f"{folder} (further internal documents)")
+    except (OSError, ValueError) as exc:  # an unreadable file or sub-folder: this part is left out, the backup goes on
         log.warning("backup: the further document folder %s could not be archived: %s: %s", folder,
                     type(exc).__name__, exc)
         try:
             target.unlink(missing_ok=True)
         except OSError as cleanup:
             log.warning("backup: the partial archive %s stays: %s", target, cleanup)
-        return {**failed, "integrity": f"{type(exc).__name__}: {exc}"}
+        code, detail = _read_problem(exc)
+        if _on_target(exc, target):  # review F6: the backup's own place failed (a full disk), not the folder
+            return {**{k: v for k, v in failed.items() if k != "part"}, "integrity": detail}
+        return {**failed, "integrity": detail, "code": code}
+    # review F6: an archive just written that fails its own check is a fault of the backup's place: the backup fails
+    return {**entry, "folder": str(folder), **({"part": FURTHER} if entry["integrity"] == "ok" else {})}
+
+
+def _on_target(exc: BaseException, target: Path) -> bool:
+    """286 (review F6): the error is the backup's own place's (its disk full, the archive not written), not a file of the
+    folder that could not be read: such an error fails the backup instead of leaving the folder out with a warning."""
+    full = {errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC)}
+    for e in (exc, exc.__cause__):
+        if not isinstance(e, OSError):
+            continue
+        if e.errno in full:
+            return True
+        if e.filename and _within(Path(e.filename), target.parent):
+            return True
+    return False
+
+
+def _folder_problem(folder: Path, held: Sequence[Path]) -> tuple[str, str] | None:
+    """286: what keeps a further folder out before any file is read: (code, detail), or None. Shared by the backup and
+    its check (`check_extra_docs`)."""
+    try:  # review F1: a status that cannot be read (no permission, a refused share) leaves the folder out, nothing more
+        if not folder.exists():
+            return "missing", "the folder is missing"
+        if not folder.is_dir():
+            return "not_a_folder", "it is a file, not a folder"
+        inside = [str(p) for p in held if _within(Path(p), folder)]
+    except (OSError, ValueError) as exc:
+        return _read_problem(exc)
+    if inside:
+        return "holds_backups", f"the folder holds the backups ({', '.join(inside)}): not archived"
+    return None
+
+
+def _read_problem(exc: Exception) -> tuple[str, str]:
+    """286: a further folder that could not be read whole: (code, detail)."""
+    return ("linked" if isinstance(exc, LinkedFolderError) else "unreadable"), f"{type(exc).__name__}: {exc}"
+
+
+def _last_good(root: Path, folder: str, *, exclude: str, kind: str) -> str | None:
+    """286: the newest good backup of `kind` under `root` (not `exclude`, the one just made) that holds a good copy of
+    the further folder `folder`: its folder name, or None. Review F3: of the same kind and a good one, so that the
+    pruning that would remove it is the one told to keep it. A 285 manifest names the folder only in its `source`."""
+    named = f"{folder} (further internal documents)"
+    for candidate in sorted((p for p in root.iterdir() if p.is_dir() and _STAMP.match(p.name) and p.name != exclude
+                             and not _failed(p) and _kind(p) == kind),
+                            key=_order, reverse=True):
+        entries = (_manifest(candidate) or {}).get("files")  # a good backup's manifest; an old one without: no copy
+        if isinstance(entries, list) and any(isinstance(e, dict) and e.get("integrity") == "ok"
+                                             and (e.get("folder") == folder or e.get("source") == named) for e in entries):
+            return candidate.name
+    return None
 
 
 def _within(path: Path, folder: Path) -> bool:
-    """285: `path` is `folder` or lies under it."""
-    return path.resolve().is_relative_to(folder.resolve())
+    """285: `path` is `folder` or lies under it. 286 (review): never raises: a path that cannot be resolved (a network
+    share that does not answer) is compared as written, so one place's error is never blamed on another, and an error
+    handler asking this cannot lose the backup."""
+    try:
+        return path.resolve().is_relative_to(folder.resolve())
+    except (OSError, ValueError):
+        try:
+            return Path(os.path.abspath(path)).is_relative_to(Path(os.path.abspath(folder)))
+        except (OSError, ValueError):
+            return False
 
 
 class LinkedFolderError(OSError):
@@ -399,10 +535,13 @@ def _zip_integrity(path: Path) -> str:
     return "ok" if bad is None else f"bad member: {bad}"
 
 
-def _copy(src_dir: Path, target_root: Path, keep: int, *, prune: bool = True, kind: str = "manual") -> dict[str, Any]:
+def _copy(src_dir: Path, target_root: Path, keep: int, *, prune: bool = True, kind: str = "manual",
+          left_out: Sequence[str] = ()) -> dict[str, Any]:
     """064: copy of the finished local backup to the second location (e.g. NAS), verified by content hash; there too
     the latest `keep` backups are kept. On failure the local backup stays valid and the error goes into the manifest.
-    090: without `prune` (the local backup misses a referenced source instance) nothing is deleted there."""
+    090: without `prune` (the local backup misses a referenced source instance) no good backup is deleted there (286:
+    only failed ones beyond the newest `FAILED_KEEP`). 286: the newest copy there holding a good archive of each
+    further folder the backup left out (`left_out`) is kept from pruning."""
     target = target_root / src_dir.name
     # 265 (code review CORE-03): copied under a `.part` name, checked, then put in place in one step; a failure leaves
     # no half-copied folder under the backup's own name (whose manifest said "ok" and which the pruning kept as good)
@@ -421,8 +560,12 @@ def _copy(src_dir: Path, target_root: Path, keep: int, *, prune: bool = True, ki
         sources = _sync_sources(instances, local_sources, target_root / SOURCES_DIR) if instances else None
         if sources is not None and sources["integrity"] != "ok":
             raise OSError(sources["integrity"])
-        return {"dir": str(target), "ok": True, "verified": True, "removed": _prune(target_root, keep, kind) if prune else [],
-                "sources": sources}
+        if prune:
+            protect = {d for d in (_last_good(target_root, f, exclude=target.name, kind=kind) for f in left_out) if d}
+            removed = _prune(target_root, keep, kind, protect=protect)
+        else:
+            removed = _prune_failed(target_root, kind)
+        return {"dir": str(target), "ok": True, "verified": True, "removed": removed, "sources": sources}
     except OSError as exc:
         log.warning("backup copy to %s failed: %s", target_root, exc)
         shutil.rmtree(part, ignore_errors=True)
@@ -521,26 +664,36 @@ KINDS = ("manual", "scheduled")  # 160 (review R-6): each kind keeps its own cou
 def _kind(backup_dir: Path) -> str:
     """The backup's kind from its manifest; one made before the kinds (160) counts as scheduled when its folder name
     gives the scheduled time (`backup.schedule`, e.g. 12:00 → 1200xx), otherwise as manual."""
-    try:
-        kind = json.loads((backup_dir / "manifest.json").read_text(encoding="utf-8")).get("kind")
-    except (OSError, ValueError):
-        kind = None
+    kind = (_manifest(backup_dir) or {}).get("kind")
     if kind in KINDS:
         return kind
     at = str(cfg.load("service").get("backup", {}).get("schedule") or "").replace(":", "")
     return "scheduled" if at and backup_dir.name[9:13] == at else "manual"
 
 
-def _prune(root: Path, keep: int, kind: str = "manual") -> list[str]:
+def _order(backup_dir: Path) -> tuple[str, int]:
+    """286: a backup folder's place in time: its second and its number within that second (`-10` after `-9`, which
+    the names alone would not give); a folder of another name sorts by its name, with 0."""
+    name = backup_dir.name
+    if not _STAMP.match(name):
+        return name, 0
+    return name[:15], int(name[16:]) if len(name) > 15 else 1
+
+
+def _prune(root: Path, keep: int, kind: str = "manual", *, protect: Collection[str] = ()) -> list[str]:
     """The latest `keep` backups of the same `kind` are kept (160: manual ones never push out the daily ones); only our
-    own timestamp-named folders may be deleted. A backup that failed its integrity check (066) does not count and is not
-    deleted (it is kept for investigating the failure)."""
+    own timestamp-named folders may be deleted. A backup that failed its integrity check (066) does not count; 286: of
+    those the newest `FAILED_KEEP` stay for looking into the failure. 286: a backup named in `protect` (the newest good
+    copy of a further folder the latest backup left out) stays too."""
     dirs = sorted((p for p in root.iterdir() if p.is_dir() and _STAMP.match(p.name) and not _failed(p) and _kind(p) == kind),
-                  key=lambda p: p.name)
+                  key=_order)
     removed = []
     for old in dirs[:-keep]:
+        if old.name in protect:
+            continue
         shutil.rmtree(old)
         removed.append(old.name)
+    removed += _prune_failed(root, kind)
     # 272 (K5, the rest of CORE-03): a copy a stopped run left half way (no clean-up ran); an hour old, so not one that
     # may still be running
     for part in sorted(p for p in root.iterdir() if p.is_dir() and p.name.endswith(".part") and _STAMP.match(p.name[:-5])):
@@ -550,15 +703,44 @@ def _prune(root: Path, keep: int, kind: str = "manual") -> list[str]:
     return removed
 
 
-def _failed(backup_dir: Path) -> bool:
-    """The backup's manifest says the integrity check failed (an old folder without a manifest: not failed)."""
-    m = backup_dir / "manifest.json"
-    if not m.is_file():
-        return False
+def _prune_failed(root: Path, kind: str) -> list[str]:
+    """286 (the owner's decision of 2026-12-01): failed backups of `kind` beyond the newest `FAILED_KEEP` are removed,
+    so a lasting fault cannot fill the disk; the good backups, and one whose manifest cannot be read, are not touched."""
+    failed = sorted((p for p in root.iterdir() if p.is_dir() and _STAMP.match(p.name) and _known_failed(p)
+                     and _kind(p) == kind), key=_order)
+    removed = []
+    for old in failed[:-FAILED_KEEP]:
+        shutil.rmtree(old)
+        removed.append(old.name)
+    return removed
+
+
+def _manifest(backup_dir: Path) -> dict[str, Any] | None:
+    """286 (review): a backup folder's manifest, read once for each question asked of it: {} when the folder has none
+    (an old backup), None when it cannot be read or is not an object."""
+    path = backup_dir / "manifest.json"
+    if not path.is_file():
+        return {}
     try:
-        return json.loads(m.read_text(encoding="utf-8")).get("ok") is False
-    except (OSError, ValueError):
-        return True  # unreadable manifest: not necessarily a good backup, so it does not count
+        manifest = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        log.warning("backup: the manifest of %s could not be read: %s", backup_dir, exc)
+        return None
+    return manifest if isinstance(manifest, dict) else None
+
+
+def _known_failed(backup_dir: Path) -> bool:
+    """286 (review F2): the backup's manifest was read and says it failed. Only such a backup may be removed by the cap
+    on failed backups; one whose manifest cannot be read (a moment's error on a network place) is kept."""
+    manifest = _manifest(backup_dir)
+    return manifest is not None and manifest.get("ok") is False
+
+
+def _failed(backup_dir: Path) -> bool:
+    """The backup's manifest says the integrity check failed (an old folder without a manifest: not failed); one that
+    cannot be read is not necessarily a good backup, so it does not count as one."""
+    manifest = _manifest(backup_dir)
+    return manifest is None or manifest.get("ok") is False
 
 
 __all__ = ["DOCS_ARCHIVE", "ENV_ARCHIVE", "KEEP", "KINDS", "backup", "configured_keep", "default_root", "env_files",

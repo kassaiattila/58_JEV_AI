@@ -17,9 +17,9 @@ Layer: business module (a file read through the isolated reader); no AI call, no
 
 from __future__ import annotations
 
-import hashlib
 from pathlib import Path
 
+from jav.core.digest import text_sha256
 from jav.documents.pdf import PdfText, build_layout, normalize_dashes
 
 # 190: the input kinds a type pack may take (its `inputs`, `jav.ai.typepack`); 227 (plan R3c): named here, by the
@@ -72,7 +72,7 @@ def layout_text(text: str, *, path: str = "text") -> PdfText:
 
 def text_digest(text: str) -> str:
     """The identity of a given text as a document (its UTF-8 bytes' sha256), as a file's identity is its bytes'."""
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+    return text_sha256(text)
 
 
 def _table_lines(response: dict) -> list[str]:
