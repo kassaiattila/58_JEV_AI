@@ -35,9 +35,14 @@ backup location) go into the backup folder as `local-env.zip`, so a machine can 
 The archive holds the keys unencrypted, like the store holds personal data; the manifest names the files only, never a
 value. Its check counts like the internal documents' check, and the hash check of the copy covers it too.
 
+288: the judgement service's saved answers (`runs/cache/`, what a free measurement answers from) go into the backup
+folder as `answer-cache.zip`. They were never backed up, and the folder once emptied with no cause found: every golden
+set measured before that had no earlier answer left, and only a paid measurement could bring them back.
+
 Restore (manual, after stopping the service and the worker): copy the saved `jav.sqlite` back under `store/`, the
-`sources/` folder back to `store/sources/`, and unpack `native-artifacts.zip` into `store/`, `internal-docs.zip` and
-`local-env.zip` into the project root; details: `docs/guides/SETUP.md`, "Backup, restore and logs".
+`sources/` folder back to `store/sources/`, unpack `native-artifacts.zip` into `store/`, `answer-cache.zip` into
+`runs/cache/`, and `internal-docs.zip` and `local-env.zip` into the project root; details: `docs/guides/SETUP.md`,
+"Backup, restore and logs".
 285 (the owner's decision of 2026-12-01): with `with_docs`, further internal document folders kept outside this
 project (a development method plugin's, say) go into the backup folder too, one archive each (`extra-docs-<n>.zip`,
 names relative to the folder; the manifest names the folder). They come from the `JAV_BACKUP_EXTRA_DOCS` environment
@@ -91,6 +96,7 @@ EXTRA_DOCS_ENV = "JAV_BACKUP_EXTRA_DOCS"
 EXTRA_DOCS_ARCHIVE = "extra-docs-{n}.zip"
 SOURCES_DIR = "sources"
 NATIVE_ARCHIVE = "native-artifacts.zip"
+ANSWERS_ARCHIVE = "answer-cache.zip"  # 288: the judgement service's saved answers (`runs/cache/`)
 _STAMP = re.compile(r"^\d{8}-\d{6}(-\d+)?$")
 PART_STALE_S = 3600  # 272 (K5): a `.part` copy older than this was left by a stopped run
 REMOVING = ".removing"  # 287: an old backup is renamed to `<stamp>.removing` before it is removed
@@ -127,7 +133,7 @@ def backup(*, out_root: Path | None = None, with_burr: bool = False, keep: int |
         held = [root, *([Path(copy_to)] if copy_to else [])]  # 285: a further folder must not hold these
         manifest = _local(root, with_burr=with_burr, keep=keep, docs_root=(docs_root or PROJECT_ROOT) if with_docs else None,
                           env_root=(env_root or PROJECT_ROOT) if with_env else None, kind=kind, extra_docs=extra,
-                          held=held)
+                          held=held, answers_dir=config.CACHE_DIR)
     except Exception as exc:
         _write_status(root, {"created_at": _now(), "ok": False, "error": f"{type(exc).__name__}: {exc}"})
         log.exception("backup failed")
@@ -265,7 +271,8 @@ def _now() -> str:
 
 
 def _local(root: Path, *, with_burr: bool, keep: int, docs_root: Path | None = None, env_root: Path | None = None,
-           kind: str = "manual", extra_docs: Sequence[Path] = (), held: Sequence[Path] = ()) -> dict[str, Any]:
+           kind: str = "manual", extra_docs: Sequence[Path] = (), held: Sequence[Path] = (),
+           answers_dir: Path | None = None) -> dict[str, Any]:
     if keep < 1:
         raise ValueError("keep must be at least 1")
     src = store.current_path()
@@ -310,6 +317,9 @@ def _local(root: Path, *, with_burr: bool, keep: int, docs_root: Path | None = N
         native = _archive_native(dest / src.name, src.parent, dest / NATIVE_ARCHIVE)
         if native is not None:
             files.append(native)
+        answers = _archive_answers(answers_dir, dest / ANSWERS_ARCHIVE) if answers_dir is not None else None
+        if answers is not None:
+            files.append(answers)
         # 286: a further folder's problem is a warning; the backup's success is that of its other parts
         warnings = [{"file": x["file"], "folder": x["folder"], "code": x.get("code", "unreadable"), "detail": x["integrity"]}
                     for x in files if x.get("part") == FURTHER and x["integrity"] != "ok"]
@@ -367,24 +377,51 @@ def _archive_docs(docs_root: Path, target: Path) -> dict[str, Any] | None:
                 f"{docs_root / 'docs'} (internal working documents)")
 
 
-def _zip(members: Sequence[tuple[Path, str]], target: Path, source: str) -> dict[str, Any]:
+def _zip(members: Sequence[tuple[Path, str]], target: Path, source: str, *, gone_ok: bool = False) -> dict[str, Any]:
     """The files into one compressed archive under the given names, and the archive's manifest entry (285: one writer
-    for the internal documents, the local settings and the further folders)."""
+    for the internal documents, the local settings and the further folders). 288: with `gone_ok`, a file removed or
+    replaced between the listing and the archive is left out (a folder written while it is backed up), and counted."""
     # a file dated from 1970 to 1980, or after 2107, is stored at the nearest date ZIP can hold, not refused; one
     # Windows cannot even convert (before 1970) fails, as any other file that cannot be written, with its path named
+    written = 0
     with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_DEFLATED, strict_timestamps=False) as z:
         for path, name in members:
             try:
                 z.write(path, name)
             except (OSError, ValueError) as exc:
+                if gone_ok and isinstance(exc, FileNotFoundError):
+                    log.info("backup: %s went while it was backed up (a write under way); the next backup has it", path)
+                    continue
                 named = f"{path}: {exc}"
                 try:
                     error = type(exc)(named)
                 except TypeError:  # an error that takes other arguments (a Unicode error): its base, its name kept
                     error = (OSError if isinstance(exc, OSError) else ValueError)(f"{type(exc).__name__}: {named}")
                 raise error from exc
-    return {"file": target.name, "source": source, "bytes": target.stat().st_size, "entries": len(members),
+            written += 1
+    return {"file": target.name, "source": source, "bytes": target.stat().st_size, "entries": written,
             "integrity": _zip_integrity(target)}
+
+
+def _archive_answers(folder: Path, target: Path) -> dict[str, Any] | None:
+    """288: the judgement service's saved answers into one compressed archive, names relative to the folder; None
+    when there is none yet. A temporary file of a write under way (`*.tmp`) is left out, and so is a file replaced or
+    removed while the archive is written; a folder or a file that cannot be read fails this part, and with it the
+    backup, as the internal documents' archive does (the answers cost money to bring back)."""
+    if not folder.is_dir():
+        return None
+    try:
+        if next(folder.iterdir(), None) is None:  # nothing saved yet: the folder is not walked
+            return None
+        found = [p for p in _walk(folder) if not p.name.endswith(".tmp")]
+        if not found:
+            return None
+        return _zip([(p, p.relative_to(folder).as_posix()) for p in found], target,
+                    f"{folder} (the judgement service's saved answers)", gone_ok=True)
+    except (OSError, ValueError) as exc:
+        log.warning("backup: the saved answers in %s could not be archived: %s: %s", folder, type(exc).__name__, exc)
+        return {"file": target.name, "source": str(folder), "bytes": 0, "entries": 0,
+                "integrity": f"{type(exc).__name__}: {exc}"}
 
 
 def _archive_folder(folder: Path, target: Path, *, held: Sequence[Path] = ()) -> dict[str, Any]:

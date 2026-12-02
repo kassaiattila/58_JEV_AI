@@ -1,0 +1,99 @@
+{
+ "meta": {
+  "stage": "288",
+  "branch": "estimate-288",
+  "note": "Plan 288 stage A: the saved answers in the backup, the GPT model's one exchangeable place, the free estimate of a measurement round."
+ },
+ "breakages": [
+  {
+   "id": "answers-archived",
+   "file": "jav/runtime/backup.py",
+   "old": "        if answers is not None:\n            files.append(answers)\n",
+   "new": "        pass\n",
+   "tests": [
+    "tests/test_backup_answers_288.py"
+   ],
+   "why": "the saved answers go into the backup"
+  },
+  {
+   "id": "answers-dir-given",
+   "file": "jav/runtime/backup.py",
+   "old": "held=held, answers_dir=config.CACHE_DIR)",
+   "new": "held=held)",
+   "tests": [
+    "tests/test_backup_answers_288.py"
+   ],
+   "why": "the backup names the answers' folder"
+  },
+  {
+   "id": "answers-tmp-left-out",
+   "file": "jav/runtime/backup.py",
+   "old": "found = [p for p in _walk(folder) if not p.name.endswith(\".tmp\")]",
+   "new": "found = list(_walk(folder))",
+   "tests": [
+    "tests/test_backup_answers_288.py"
+   ],
+   "why": "a write under way is left out"
+  },
+  {
+   "id": "answers-gone-ok",
+   "file": "jav/runtime/backup.py",
+   "old": "f\"{folder} (the judgement service's saved answers)\", gone_ok=True)",
+   "new": "f\"{folder} (the judgement service's saved answers)\")",
+   "tests": [
+    "tests/test_backup_answers_288.py"
+   ],
+   "why": "an answer replaced meanwhile is left out"
+  },
+  {
+   "id": "zip-gone-only-when-asked",
+   "file": "jav/runtime/backup.py",
+   "old": "if gone_ok and isinstance(exc, FileNotFoundError):",
+   "new": "if isinstance(exc, FileNotFoundError):",
+   "tests": [
+    "tests/test_backup_answers_288.py"
+   ],
+   "why": "another archive still fails on a file gone meanwhile"
+  },
+  {
+   "id": "zip-counts-written",
+   "file": "jav/runtime/backup.py",
+   "old": "                raise error from exc\n            written += 1\n",
+   "new": "                raise error from exc\n",
+   "tests": [
+    "tests/test_backup_answers_288.py"
+   ],
+   "why": "the entry counts the files written"
+  },
+  {
+   "id": "answers-failure-fails",
+   "file": "jav/runtime/backup.py",
+   "old": "        return {\"file\": target.name, \"source\": str(folder), \"bytes\": 0, \"entries\": 0,\n                \"integrity\": f\"{type(exc).__name__}: {exc}\"}",
+   "new": "        return None",
+   "tests": [
+    "tests/test_backup_answers_288.py"
+   ],
+   "why": "an unreadable answer fails the backup"
+  },
+  {
+   "id": "answers-failure-logged",
+   "file": "jav/runtime/backup.py",
+   "old": "        log.warning(\"backup: the saved answers in %s could not be archived: %s: %s\", folder, type(exc).__name__, exc)\n",
+   "new": "",
+   "tests": [
+    "tests/test_backup_answers_288.py"
+   ],
+   "why": "an unreadable answer is logged"
+  },
+  {
+   "id": "answers-empty-not-walked",
+   "file": "jav/runtime/backup.py",
+   "old": "        if next(folder.iterdir(), None) is None:  # nothing saved yet: the folder is not walked",
+   "new": "        if False:",
+   "tests": [
+    "tests/test_backup_extra_docs_285.py"
+   ],
+   "why": "an empty answer folder is not walked"
+  }
+ ]
+}
