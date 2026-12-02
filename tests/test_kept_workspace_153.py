@@ -11,7 +11,10 @@ from jav.domains.finance import reconcile_package as rp, reconcile_review
 from tests.test_list_speed_140 import _workspace_package, db, fresh_caches  # noqa: F401 - the shared fixtures
 
 
-def test_the_readers_leave_the_kept_workspace_as_it_was(db):  # noqa: F811
+def test_the_readers_leave_the_kept_workspace_as_it_was(db, monkeypatch):  # noqa: F811
+    # 288: one time slot of the kept workspace (`KEEP_SECONDS`) for the whole test: a run that crossed a slot's end
+    # (a loaded machine) rebuilt it, and the test failed now and then
+    monkeypatch.setattr(rp.time, "time", lambda: 1_000_000.0)
     wp, _statement, _invoice = _workspace_package()
     kept = rp.kept_workspace(wp)
     before = json.dumps(kept, sort_keys=True, default=str)

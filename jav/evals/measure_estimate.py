@@ -35,7 +35,6 @@ import re
 import shutil
 import sqlite3
 import time
-import traceback
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import closing
 from dataclasses import dataclass, field
@@ -44,7 +43,7 @@ from decimal import ROUND_CEILING, Decimal
 from pathlib import Path
 from typing import Any
 
-from jav.core import calls, config, devstate, store
+from jav.core import calls, config, devstate, providers, store
 from jav.evals import goldens, jev_estimate
 
 log = logging.getLogger(__name__)
@@ -55,7 +54,7 @@ NO_LIMIT = jev_estimate.NO_LIMIT
 RAW_RUN_MODULES = (*jev_estimate.MODULES_WITH_RUNS_DIR, "jav.evals.evals_facts", "jav.evals.evals_quotes",
                    "jav.evals.property_documents", "jav.evals.rule_proposal_golden", "jav.domains.quotes.quote_letter",
                    "jav.domains.quotes.quote_match", "jav.domains.finance.reconcile_ai")
-KEY_VARS = (*config.API_KEY_ENV_VARS, config.OPENAI_KEY_ENV_VAR, *config.AZURE_DI_ENV_VARS)
+KEY_VARS = providers.key_variables()  # every provider's key, from the provider registry
 CENT = Decimal("0.01")
 MICRO = Decimal("0.000001")
 _DIGEST = re.compile(r":[0-9a-f]{8,}.*$")
@@ -133,8 +132,9 @@ def plain(schema: dict[str, Any], defs: dict[str, Any] | None = None) -> Any:
 
 
 def _request_chars(messages: Sequence[Any], info: Any) -> int:
-    """The request's size as sent: every message part's text, the instructions and the answer's schema."""
-    chars = len(getattr(info, "instructions", None) or "")
+    """The request's size as sent: every message part's text, each request's instructions (once: the model's own
+    `info.instructions` repeats the last request's) and the answer's schema."""
+    chars = 0
     for message in messages:
         chars += len(getattr(message, "instructions", None) or "")
         for part in getattr(message, "parts", ()):
@@ -218,6 +218,36 @@ def counting_gpt(gpt: _Gpt) -> Iterator[None]:
 # --- the round ---------------------------------------------------------------------------------------------------------
 
 @contextlib.contextmanager
+def native_judge_stood_in(adapter: jev_estimate.EstimatingAdapter) -> Iterator[None]:
+    """The native readings' path makes its own JEV adapter, over its own answers beside the store
+    (`native_processing.interpret`): while the round runs, that adapter is a stand-in too, counted with the set."""
+    from jav.ai import engine
+
+    real = engine.judge_adapter
+
+    def judge_adapter(judge: str) -> type:
+        cls = real(judge)
+        if judge != "jev":  # OpenAI Decisions is refused as the estimate's engine
+            return cls
+
+        class StandIn(jev_estimate.EstimatingAdapter):
+            cache_subdir = getattr(cls, "cache_subdir", "")
+
+            def __init__(self, cache_dir: Path | None = None, **_kwargs: Any) -> None:
+                super().__init__(adapter.model, cache_dir if cache_dir is not None else adapter.cache_dir)
+                self.step = adapter.step
+                self.requests = adapter.requests  # one count with the set's own JEV questions
+
+        return StandIn
+
+    engine.judge_adapter = judge_adapter
+    try:
+        yield
+    finally:
+        engine.judge_adapter = real
+
+
+@contextlib.contextmanager
 def keys_withheld() -> Iterator[None]:
     """The provider keys leave the process's environment while the round runs (every key getter reads it at call
     time), so a call around the stand-ins fails instead of spending."""
@@ -246,33 +276,30 @@ def _copy_store(source: Path, target: Path) -> None:
         shutil.copytree(native, target.with_name(NATIVE_DIR), dirs_exist_ok=True)
 
 
-def _remove_copy(copy: Path) -> None:
+def _remove_copy(copy: Path) -> list[str]:
+    """Removes the store copy and its native evidence; returns what could not be removed (it holds personal data)."""
+    left: list[str] = []
     for path in (copy, copy.with_name(copy.name + "-wal"), copy.with_name(copy.name + "-shm")):
         try:
             path.unlink(missing_ok=True)
         except OSError as exc:
             log.warning("estimate: the store copy %s could not be removed (%s: %s); remove it by hand, it holds "
                         "personal data", path, type(exc).__name__, exc)
+            left.append(str(path))
     if (native := copy.with_name(NATIVE_DIR)).is_dir():
         try:
             shutil.rmtree(native)
         except OSError as exc:
             log.warning("estimate: the copied native evidence %s could not be removed (%s: %s); remove it by hand, it "
                         "holds personal data", native, type(exc).__name__, exc)
+            left.append(str(native))
     holders = copy.with_name(calls.HOLDER_DIR)
     if holders.is_dir() and not any(holders.iterdir()):
         try:
             holders.rmdir()
         except OSError as exc:
             log.warning("estimate: the empty folder %s could not be removed (%s: %s)", holders, type(exc).__name__, exc)
-
-
-def _measure(golden: goldens.Golden, options: goldens.Options) -> goldens.Outcome:
-    try:
-        return golden.measure(options)
-    except (Exception, SystemExit) as exc:  # noqa: BLE001 - one set that cannot run does not stop the estimate
-        traceback.print_exc()  # into the estimate's log, next to the set's report
-        return goldens.Outcome(error=f"{type(exc).__name__}: {exc}")
+    return left
 
 
 def _usd(value: Decimal) -> Decimal:
@@ -288,6 +315,9 @@ def _gpt_summary(own: list[GptCall], reused: int, history: dict[str, tuple[Decim
     for call in own:
         mean, largest = history.get(call.family, (mean_all, max_all))
         expected += Decimal(call.chars) * jev_estimate.TOKENS_PER_CHAR * price_in + mean * price_out
+        if not history:  # no answered GPT call to price an output from: the call's own reservation bounds it
+            upper += call.reserve_usd
+            continue
         upper += Decimal(call.chars) * jev_estimate.TOKENS_PER_CHAR_MAX * price_in + Decimal(largest) * price_out
     return {"live": len(own), "reused": reused, "live_chars": sum(c.chars for c in own),
             "expected_usd": _usd(expected), "upper_usd": _usd(upper),
@@ -324,13 +354,15 @@ def estimate_round(selected: list[goldens.Golden], *, engine: str = "jev", store
     out = out or config.RUNS_DIR / f"{started:%Y%m%d_%H%M%S}_measure_estimate"
     out.mkdir(parents=True, exist_ok=True)
     copy = out / STORE_COPY
-    _copy_store(source, copy)
+    left: list[str] = []
     try:
+        _copy_store(source, copy)  # inside: a copy that stops half way is removed too
         with closing(sqlite3.connect(str(copy))) as c:
             history = output_history(c)
         result = _run(selected, engine, model, cache_dir, copy, out, history)
     finally:
-        _remove_copy(copy)
+        left = _remove_copy(copy)
+    result["not_removed"] = left
     result["head"] = {"started_at": started.isoformat(timespec="seconds"), "engine": engine, "store": str(source),
                       "cache_dir": str(cache_dir), "jev_model": model, "gpt_model": config.OPENAI_MODEL,
                       "commit": git.head if (git := devstate.git_state()) else None, "measurement": False}
@@ -354,8 +386,9 @@ def _run(selected: list[goldens.Golden], engine: str, model: str, cache_dir: Pat
     raw_runs = config.RUNS_DIR
     before = set(raw_runs.glob("*.jsonl")) if raw_runs.is_dir() else set()
     sets: list[dict[str, Any]] = []
-    with keys_withheld(), jev_estimate.only_adapter(adapter), config.use_chat_model(lambda: stand_in_model(gpt, expected_output)), \
-            counting_gpt(gpt), jev_estimate.runs_redirected(out, RAW_RUN_MODULES), store.use_store(copy), \
+    with keys_withheld(), jev_estimate.only_adapter(adapter), native_judge_stood_in(adapter), \
+            config.use_chat_model(lambda: stand_in_model(gpt, expected_output)), counting_gpt(gpt), \
+            jev_estimate.runs_redirected(out, RAW_RUN_MODULES), store.use_store(copy), \
             (out / "estimate.log").open("w", encoding="utf-8", newline="\n") as fh:
         print(WITHHELD_NOTE, file=fh, flush=True)
         try:
@@ -366,7 +399,7 @@ def _run(selected: list[goldens.Golden], engine: str, model: str, cache_dir: Pat
                 print(f"\n## {golden.key}\n", file=fh, flush=True)
                 t0 = time.perf_counter()
                 with contextlib.redirect_stdout(fh), contextlib.redirect_stderr(fh):
-                    outcome = _measure(golden, options)
+                    outcome = goldens.measure_one(golden, options)  # one that breaks: an error row
                 seconds = round(time.perf_counter() - t0, 1)
                 sets.append({"key": golden.key, "cases": outcome.cases, "refused": outcome.refused,
                              "error": outcome.error, "seconds": seconds})
@@ -381,8 +414,14 @@ def _run(selected: list[goldens.Golden], engine: str, model: str, cache_dir: Pat
         s["jev"] = {k: jev.get(s["key"], empty_jev)[k] for k in empty_jev}
         s["gpt"] = _gpt_summary([c for c in gpt.calls if c.golden == s["key"]], gpt.reused.get(s["key"], 0), history)
         s["suggested"] = {"jev_usd": _suggested(s["jev"]), "openai_usd": _suggested(s["gpt"])}
+        s["complete"] = not (s["error"] or s["refused"])  # its figures count only what ran before it stopped
     return {"sets": sets, "outside_call_log": gpt.outside,
             "written_into_runs": sorted(p.name for p in after - before)}
+
+
+def incomplete(result: dict[str, Any]) -> bool:
+    """Whether the estimate falls short: a set broke off or was refused, or a copy holding personal data stays."""
+    return bool(result.get("not_removed")) or any(not s.get("complete", True) for s in result["sets"])
 
 
 def report(result: dict[str, Any]) -> str:
@@ -392,12 +431,15 @@ def report(result: dict[str, Any]) -> str:
     total = {k: Decimal(0) for k in ("je", "ju", "ge", "gu", "sj", "so")}
     for s in result["sets"]:
         j, g, sug = s["jev"], s["gpt"], s["suggested"]
-        note = "; ".join(x for x in (s["refused"] and f"refused: {s['refused']}", s["error"] and f"error: {s['error']}",
+        note = "; ".join(x for x in (not s.get("complete", True) and "incomplete, not in the total",
+                                     s["refused"] and f"refused: {s['refused']}", s["error"] and f"error: {s['error']}",
                                      g["refused_stand_ins"] and f"{g['refused_stand_ins']} stand-in answers refused",
                                      g["without_history"] and f"no history: {', '.join(g['without_history'])}") if x)
         lines.append(f"| {s['key']} | {s['cases']} | {j['live']} / {j['requests']} | {j['expected_usd']} | "
                      f"{j['upper_usd']} | {g['live']} / {g['reused']} | {g['expected_usd']} | {g['upper_usd']} | "
                      f"{j['max_reserve_usd']} / {g['max_reserve_usd']} | {sug['jev_usd']} / {sug['openai_usd']} | {note} |")
+        if not s.get("complete", True):
+            continue
         for k, v in (("je", j["expected_usd"]), ("ju", j["upper_usd"]), ("ge", g["expected_usd"]), ("gu", g["upper_usd"]),
                      ("sj", sug["jev_usd"]), ("so", sug["openai_usd"])):
             total[k] += Decimal(v)
@@ -406,6 +448,8 @@ def report(result: dict[str, Any]) -> str:
     tail = []
     if result.get("outside_call_log"):
         tail.append(f"GPT requests outside the call log: {result['outside_call_log']} (a caller that skips calls.invoke)")
+    if result.get("not_removed"):
+        tail.append(f"Not removed, it holds personal data (remove it by hand): {', '.join(result['not_removed'])}")
     if result.get("written_into_runs"):
         tail.append(f"Raw files written into runs/ meanwhile: {', '.join(result['written_into_runs'])}")
     return "\n".join(lines + ([""] + tail if tail else []))

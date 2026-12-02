@@ -163,6 +163,11 @@ def enabled(provider_id: str) -> bool:
     return get(provider_id).enabled
 
 
+def key_variables() -> tuple[str, ...]:
+    """288: every environment variable that holds a provider's key (the free estimate withholds them all)."""
+    return tuple(dict.fromkeys(name for _mode, names in _KEYS.values() for name in names))
+
+
 def has_key(provider_id: str) -> bool:
     """Whether the provider's key is in the environment (never its value)."""
     key = get(provider_id).key
@@ -194,4 +199,4 @@ def availability(provider_id: str) -> Availability:
 __all__ = ["Availability", "BudgetId", "MISSING_KEY", "OFF_REASONS", "Provider", "ProviderId", "SWITCHED_OFF",
            "UNDER_MEASUREMENT", "UnknownProvider", "off_reason",
            "availability", "budget_of", "budgets", "check_budget", "check_id",
-           "enabled", "get", "has_key", "ids", "label", "pooled", "sharing"]
+           "enabled", "get", "has_key", "ids", "key_variables", "label", "pooled", "sharing"]

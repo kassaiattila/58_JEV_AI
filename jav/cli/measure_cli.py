@@ -299,7 +299,7 @@ def _estimate(args: argparse.Namespace) -> int:
     print(measure_estimate.report(result))
     print()
     print("An estimate, not a measurement: nothing was sent, and no receipt was written.")
-    return 0
+    return 1 if measure_estimate.incomplete(result) else 0  # a set that broke off, or a copy left behind
 
 
 def cmd_determinism(args: argparse.Namespace) -> int:
@@ -439,7 +439,7 @@ def register(sub) -> None:
     budget_args(p)
     p.add_argument("--store", help="A separate measurement store (results, to-dos and call log stay out of the work store)")
     p.add_argument("--estimate", action="store_true", help="the free estimate of a paid round: what each set would call "
-                                                           "and spend; sends nothing (288)")
+                                                           "and spend; sends nothing")
     p.add_argument("--cache-dir", help="with --estimate: the JEV answer cache to read (a worktree reads the main folder's)")
     p.set_defaults(fn=cmd_measure)
     p = sub.add_parser("determinism")

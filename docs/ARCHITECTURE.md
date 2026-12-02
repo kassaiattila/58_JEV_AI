@@ -28,7 +28,7 @@ the process core `jav/core/process/`, [section 16](architecture/process-core.md#
 registry `jav/ai/engine.py` with the provider registry `jav/core/providers.py`, the candidates, the decision rules and
 the type packs), `jav/flows/` (the Burr graphs and their registry), `jav/app/` (work packages, runs, results, outputs and
 workflows), `jav/runtime/` (the worker), `jav/domains/<domain>/` (a domain's own modules), `jav/service/` (the local
-service) and `jav/cli/` (the command line); beside them `jav/evals/` (measurement, with the three stand-alone tools of
+service) and `jav/cli/` (the command line); beside them `jav/evals/` (measurement, with the four stand-alone tools of
 [section 13](architecture/inputs-and-safeguards.md#13-measurement-tools-outside-the-command-line)), `jav/devtools/` (the preflight, the guards, the generated documents) and `jav/legacy/` (the port of the
 legacy project). A layer may import its own and the layers below it, never the ones above; a domain never imports
 another domain; only the command line (and a domain's golden sets) imports the measurement. A domain's addresses of the

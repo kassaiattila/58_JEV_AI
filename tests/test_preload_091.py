@@ -24,6 +24,19 @@ def test_preload_imports_the_runtime_code_but_not_the_measurement_tools():
     assert all((PROJECT_ROOT / (m.replace(".", "/") + ".py")).is_file() for m in preload.EXCLUDED)  # 208: they exist
 
 
+def test_no_measurement_tool_is_loaded_even_through_another_module():
+    """288: a tool imported by another module would still be loaded at start-up: a fresh process preloads, and none of
+    the excluded tools is among its modules."""
+    import subprocess
+
+    code = ("import sys; from jav.runtime import preload; preload.preload(); "
+            "print(sorted(m for m in preload.EXCLUDED if m in sys.modules))")
+    done = subprocess.run([sys.executable, "-c", code], cwd=PROJECT_ROOT, capture_output=True, text=True, timeout=300,
+                          check=False)
+    assert done.returncode == 0, done.stderr[-2000:]
+    assert done.stdout.strip().splitlines()[-1] == "[]"
+
+
 def test_a_module_that_fails_to_import_stops_the_start(monkeypatch):
     real = preload.importlib.import_module
 

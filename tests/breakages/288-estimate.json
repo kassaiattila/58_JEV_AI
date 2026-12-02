@@ -178,8 +178,8 @@
   {
    "id": "copy-removed",
    "file": "jav/evals/measure_estimate.py",
-   "old": "    finally:\n        _remove_copy(copy)",
-   "new": "    finally:\n        pass",
+   "old": "        left = _remove_copy(copy)",
+   "new": "        left = []",
    "tests": [
     "tests/test_measure_estimate_288.py"
    ],
@@ -364,6 +364,196 @@
     "tests/test_measure_estimate_288.py"
    ],
    "why": "the copied native evidence is removed"
+  },
+  {
+   "id": "preload-skips-estimate",
+   "file": "jav/runtime/preload.py",
+   "old": "            \"jav.evals.measure_estimate\")",
+   "new": ")",
+   "tests": [
+    "tests/test_preload_091.py"
+   ],
+   "why": "the start-up preload never loads the estimate"
+  },
+  {
+   "id": "keys-from-registry",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "KEY_VARS = providers.key_variables()",
+   "new": "KEY_VARS = (config.OPENAI_KEY_ENV_VAR,)",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "every provider key is withheld"
+  },
+  {
+   "id": "instructions-once",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "    chars = 0\n    for message in messages:",
+   "new": "    chars = len(getattr(info, \"instructions\", None) or \"\")\n    for message in messages:",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "a request's instructions count once"
+  },
+  {
+   "id": "history-only-openai",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "WHERE provider='openai' AND ",
+   "new": "WHERE provider=provider AND ",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "only GPT calls price an output"
+  },
+  {
+   "id": "history-only-answered",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "status='succeeded' AND output_tokens IS NOT NULL",
+   "new": "1=1 AND output_tokens IS NOT NULL",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "only answered GPT calls price an output"
+  },
+  {
+   "id": "tool-answer-stood-in",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "            parts = [ToolCallPart(params.output_tools[0].name, plain(params.output_tools[0].parameters_json_schema))]",
+   "new": "            parts = [TextPart(\"stand-in\")]",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "a tool answer is stood in"
+  },
+  {
+   "id": "default-out-folder",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "    out = out or config.RUNS_DIR / f\"{started:%Y%m%d_%H%M%S}_measure_estimate\"",
+   "new": "    out = out or config.RUNS_DIR",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "the estimate's own folder under runs"
+  },
+  {
+   "id": "measure-one-catches-exit",
+   "file": "jav/evals/goldens.py",
+   "old": "    except (Exception, SystemExit) as exc:  # noqa: BLE001 - one set that cannot be measured",
+   "new": "    except Exception as exc:  # noqa: BLE001 - one set that cannot be measured",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "a set's exit is an error row"
+  },
+  {
+   "id": "quote-match-reads-runs-late",
+   "file": "jav/domains/quotes/quote_match.py",
+   "old": "use_cache: bool = True, out_dir: Path | None = None,",
+   "new": "use_cache: bool = True, out_dir: Path = RUNS_DIR,",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "the quote matches follow the redirect"
+  },
+  {
+   "id": "reconcile-run-reads-runs-late",
+   "file": "jav/domains/finance/reconcile_ai.py",
+   "old": "        out_dir: Path | None = None) -> dict[str, Any]:",
+   "new": "        out_dir: Path = RUNS_DIR) -> dict[str, Any]:",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "the reconciliation run follows the redirect"
+  },
+  {
+   "id": "report-total",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "    lines.append(f\"| total | | | {total['je']} | {total['ju']} | | {total['ge']} | {total['gu']} | | \"",
+   "new": "    lines.append(f\"| total | | | {total['je']} | {total['je']} | | {total['ge']} | {total['gu']} | | \"",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "the report totals every set"
+  },
+  {
+   "id": "native-judge-stood-in",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "    engine.judge_adapter = judge_adapter\n",
+   "new": "    pass\n",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "the native path's own JEV adapter is a stand-in"
+  },
+  {
+   "id": "native-judge-counted",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "                self.requests = adapter.requests  # one count with the set's own JEV questions",
+   "new": "                pass",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "the native path's questions count with the set"
+  },
+  {
+   "id": "copy-inside-try",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "    left: list[str] = []\n    try:\n        _copy_store(source, copy)",
+   "new": "    left: list[str] = []\n    _copy_store(source, copy)\n    try:\n        pass",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "a copy that stops half way is removed"
+  },
+  {
+   "id": "not-removed-named",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "            left.append(str(path))",
+   "new": "            pass",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "a copy left behind is named"
+  },
+  {
+   "id": "upper-from-reservation",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "            upper += call.reserve_usd\n            continue\n",
+   "new": "",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "without history a call's reservation bounds it"
+  },
+  {
+   "id": "incomplete-exits-1",
+   "file": "jav/cli/measure_cli.py",
+   "old": "    return 1 if measure_estimate.incomplete(result) else 0",
+   "new": "    return 0",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "an incomplete estimate exits 1"
+  },
+  {
+   "id": "complete-flag",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "        s[\"complete\"] = not (s[\"error\"] or s[\"refused\"])",
+   "new": "        s[\"complete\"] = True",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "a set that broke off is incomplete"
+  },
+  {
+   "id": "incomplete-out-of-total",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "        if not s.get(\"complete\", True):\n            continue\n",
+   "new": "",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "an incomplete set is out of the total"
   }
  ]
 }

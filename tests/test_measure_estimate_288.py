@@ -27,6 +27,8 @@ from jav.evals.measure_estimate import EstimateRefused, estimate_round, family, 
 
 ROOT = Path(__file__).resolve().parents[1]
 MODEL = "jev-1.14.0"
+# every provider key's variable, written out: the estimate withholds them all (a narrower list would keep one)
+KEY_NAMES = ("TypeSafeJAV_API_KEY", "TYPESAFE_API_KEY", "OPENAI_API_KEY", "AZURE_DI_ENDPOINT", "AZURE_DI_KEY")
 
 
 class Answer(BaseModel):
@@ -50,7 +52,7 @@ def _set(key: str, *, jev_states: list[dict], gpt_prompts: list[str], engines=("
     def measure(options: goldens.Options) -> goldens.Outcome:
         from jav.evals import evals_quotes
 
-        SEEN["keys"] = [k for k in measure_estimate.KEY_VARS if k in os.environ]
+        SEEN["keys"] = [k for k in KEY_NAMES if k in os.environ]
         SEEN["raw_runs"] = evals_quotes.RUNS_DIR
         if fail:
             raise ValueError("the invented set broke")
@@ -75,8 +77,10 @@ def work(tmp_path, monkeypatch):
     cache = tmp_path / "cache"
     JevAdapter(client=_SeedClient(), cache_dir=cache, model=MODEL).ask("est-q", {"text": "seeded"}, NOUL)
     (cache / "_model_versions.json").write_text(json.dumps({config.JEV_MODEL: {"model": MODEL}}), encoding="utf-8")
-    monkeypatch.setenv(config.OPENAI_KEY_ENV_VAR, "sk-invented")
+    for name in KEY_NAMES:
+        monkeypatch.setenv(name, "invented")
     monkeypatch.setattr(config, "RUNS_DIR", tmp_path / "runs")
+    monkeypatch.setattr(goldens, "RUNS_DIR", tmp_path / "runs")  # where a measurement receipt would go
     return source, cache, tmp_path / "out"
 
 
@@ -97,10 +101,12 @@ def test_a_round_counts_what_a_paid_round_would_send_and_sends_nothing(work) -> 
     assert (g["live"], g["reused"]) == (2, 1)  # the repeated note is an earlier answer, as the paid round reuses it
     assert g["live_chars"] >= 2 * len("Read the invented note.") and Decimal(0) < g["expected_usd"] <= g["upper_usd"]
     assert g["max_reserve_usd"] > 0 and g["without_history"] == ["openai:est_site"]
+    # no answered GPT call to price an output from: each call's reservation is its upper bound
+    assert g["max_reserve_usd"] < g["upper_usd"] <= 2 * g["max_reserve_usd"]
     assert row["suggested"]["openai_usd"] == (g["upper_usd"] + g["max_reserve_usd"]).quantize(Decimal("0.01"), "ROUND_CEILING")
     assert SEEN["keys"] == []  # withheld while the round ran
     assert SEEN["raw_runs"] == out  # a set's raw files go into the estimate's folder
-    assert os.environ[config.OPENAI_KEY_ENV_VAR] == "sk-invented"  # and back after it
+    assert all(os.environ[k] == "invented" for k in KEY_NAMES)  # and back after it
     assert sorted(p.name for p in cache.iterdir()) == cached_files  # the cache is only read
     assert _invocations(source) == 0  # the store estimated from is untouched
     assert not (out / measure_estimate.STORE_COPY).exists()  # its copy is removed
@@ -109,16 +115,19 @@ def test_a_round_counts_what_a_paid_round_would_send_and_sends_nothing(work) -> 
     assert saved["head"]["measurement"] is False and saved["head"]["jev_model"] == MODEL
     assert "| rules:invented | 5 | 1 / 2 |" in (out / "estimate.md").read_text(encoding="utf-8")
     assert measure_estimate.WITHHELD_NOTE in (out / "estimate.log").read_text(encoding="utf-8")
-    assert not list((config.RUNS_DIR).glob("*_measure.jsonl")) if config.RUNS_DIR.is_dir() else True  # no receipt
+    assert not config.RUNS_DIR.exists() or not list(config.RUNS_DIR.glob("*_measure*"))  # no receipt, no round log
 
 
 def test_the_history_of_a_kind_of_call_prices_its_output(work) -> None:
     source, cache, out = work
     with store.use_store(source), store.connect() as c:
-        for n, (site, tokens) in enumerate((("est_site", 100), ("est_site", 300), ("other_site", 2000))):
+        for n, (site, tokens, provider, status) in enumerate((
+                ("est_site", 100, "openai", "succeeded"), ("est_site", 300, "openai", "succeeded"),
+                ("other_site", 2000, "openai", "succeeded"),  # another kind's longer answers do not count
+                ("est_site", 9000, "openai", "failed"), ("est_site", 9000, "jev", "succeeded"))):  # nor these
             c.execute("INSERT INTO invocations (run_id, step_id, attempt, provider, status, max_cost_usd, output_tokens, "
-                      "created_at) VALUES (?, ?, 1, 'openai', 'succeeded', '0.1', ?, '2026-12-02T00:00:00Z')",
-                      ("r", f"openai:{site}:{'a' * 15}{n}", tokens))  # another kind's longer answers do not count
+                      "created_at) VALUES (?, ?, 1, ?, ?, '0.1', ?, '2026-12-02T00:00:00Z')",
+                      ("r", f"openai:{site}:{'a' * 15}{n}", provider, status, tokens))
     s = _set("rules:invented", jev_states=[], gpt_prompts=["note"])
     g = estimate_round([s], store_path=source, cache_dir=cache, out=out)["sets"][0]["gpt"]
     price_in, price_out = (Decimal(str(p)) / Decimal(1_000_000) for p in config.openai_price(config.OPENAI_MODEL))
@@ -145,16 +154,166 @@ def test_the_native_evidence_beside_the_store_goes_with_its_copy(work) -> None:
     assert (source.parent / "native" / "readings" / "r1" / "bundle.json").is_file()  # the source's stays
 
 
+def test_a_kind_without_history_is_priced_from_the_others(work) -> None:
+    source, cache, out = work
+    with store.use_store(source), store.connect() as c:
+        for n, tokens in enumerate((1000, 3000)):
+            c.execute("INSERT INTO invocations (run_id, step_id, attempt, provider, status, max_cost_usd, output_tokens, "
+                      "created_at) VALUES (?, ?, 1, 'openai', 'succeeded', '0.1', ?, '2026-12-02T00:00:00Z')",
+                      ("r", f"openai:other_site:{'a' * 15}{n}", tokens))
+    g = estimate_round([_set("rules:invented", jev_states=[], gpt_prompts=["note"])], store_path=source, cache_dir=cache,
+                       out=out)["sets"][0]["gpt"]
+    price_in, price_out = (Decimal(str(p)) / Decimal(1_000_000) for p in config.openai_price(config.OPENAI_MODEL))
+    chars = Decimal(g["live_chars"])
+    assert g["without_history"] == ["openai:est_site"]
+    assert g["expected_usd"] == (chars * Decimal("0.4") * price_in + Decimal(2000) * price_out).quantize(Decimal("0.000001"))
+    assert g["upper_usd"] == (chars * Decimal("0.6") * price_in + Decimal(3000) * price_out).quantize(Decimal("0.000001"))
+
+
+def test_a_request_counts_its_instructions_once(work) -> None:
+    source, cache, out = work
+
+    def asking(key: str, instructions: str) -> goldens.Golden:
+        def measure(options):
+            with calls.measurement(f"measure-test-{key}", {"openai": options.budget_usd}) as scope:
+                gpt_answer.ask("est_once", "the same note", Answer, instructions=instructions, max_output_tokens=50,
+                               run_id=scope)
+            return goldens.Outcome(cases=1)
+
+        return goldens.Golden(key=key, layer="rules", owner="rule_proposal", what="asks once", engines=("jev",),
+                              count=lambda: 1, measure=measure, module=__name__)
+
+    short, long = estimate_round([asking("rules:short", "a" * 10), asking("rules:long", "a" * 110)], store_path=source,
+                                 cache_dir=cache, out=out)["sets"]
+    assert long["gpt"]["live_chars"] - short["gpt"]["live_chars"] == 100
+
+
+def test_a_tool_answer_is_stood_in_too(work) -> None:
+    source, cache, out = work
+
+    def measure(options):
+        from pydantic_ai import Agent
+
+        with calls.measurement("measure-test-tool", {"openai": options.budget_usd}) as scope:
+            calls.invoke(run_id=scope, step_id=f"openai:tool_site:{'b' * 16}", provider="openai", model=config.OPENAI_MODEL,
+                         max_cost_usd=Decimal("0.05"), budget_scope=scope,
+                         fn=lambda: calls.Outcome(response=Agent(config.openai_chat_model(), output_type=Answer)
+                                                  .run_sync("a note").output.model_dump()))
+        return goldens.Outcome(cases=1)
+
+    tool = goldens.Golden(key="rules:tool", layer="rules", owner="rule_proposal", what="a tool answer", engines=("jev",),
+                          count=lambda: 1, measure=measure, module=__name__)
+    (row,) = estimate_round([tool], store_path=source, cache_dir=cache, out=out)["sets"]
+    assert row["error"] is None and row["gpt"]["live"] == 1 and row["gpt"]["refused_stand_ins"] == 0
+    assert row["gpt"]["live_chars"] > len(json.dumps(Answer.model_json_schema()["properties"]))
+
+
+def test_a_copy_that_cannot_be_removed_is_named(work, monkeypatch, caplog) -> None:
+    source, cache, out = work
+    (source.parent / "native").mkdir()
+    real_unlink, real_rmtree = Path.unlink, measure_estimate.shutil.rmtree
+
+    def unlink(self, missing_ok=False):
+        if self.name == measure_estimate.STORE_COPY:
+            raise PermissionError(13, "The file is in use", str(self))
+        return real_unlink(self, missing_ok=missing_ok)
+
+    def rmtree(path, *args, **kwargs):
+        if Path(path).name == "native":
+            raise PermissionError(13, "The folder is in use", str(path))
+        return real_rmtree(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", unlink)
+    monkeypatch.setattr(measure_estimate.shutil, "rmtree", rmtree)
+    result = estimate_round([_set("rules:fine", jev_states=[], gpt_prompts=[])], store_path=source, cache_dir=cache, out=out)
+    assert [s["key"] for s in result["sets"]] == ["rules:fine"]
+    assert f"the store copy {out / measure_estimate.STORE_COPY} could not be removed (PermissionError" in caplog.text
+    assert f"the copied native evidence {out / 'native'} could not be removed (PermissionError" in caplog.text
+    assert "it holds personal data" in caplog.text
+    assert result["not_removed"] == [str(out / measure_estimate.STORE_COPY), str(out / "native")]
+    assert measure_estimate.incomplete(result)
+    assert f"Not removed, it holds personal data (remove it by hand): {out / measure_estimate.STORE_COPY}" in \
+        measure_estimate.report(result)
+
+
+def test_a_copy_that_stops_half_way_is_removed(work, monkeypatch) -> None:
+    source, cache, out = work
+    (source.parent / "native").mkdir()
+
+    def broken(*args, **kwargs):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(measure_estimate.shutil, "copytree", broken)
+    with pytest.raises(OSError, match="No space left"):
+        estimate_round([_set("rules:fine", jev_states=[], gpt_prompts=[])], store_path=source, cache_dir=cache, out=out)
+    assert not (out / measure_estimate.STORE_COPY).exists()
+
+
+def test_the_native_path_s_own_jev_adapter_is_stood_in_and_counted(work, tmp_path) -> None:
+    """The native readings' path makes its own JEV adapter over the answers beside the store; during the estimate it
+    is a stand-in, and its questions count with the set's (a real one would fail without a key, uncounted)."""
+    from jav.ai import engine
+
+    source, cache, out = work
+    native = tmp_path / "native-answers"
+    JevAdapter(client=_SeedClient(), cache_dir=native, model=MODEL).ask("est-q", {"text": "native seeded"}, NOUL)
+    real = engine.judge_adapter
+
+    def measure(options):
+        made = engine.judge_adapter("jev")(cache_dir=native)
+        made.ask("est-q", {"text": "native seeded"}, NOUL)
+        made.ask("est-q", {"text": "native new"}, NOUL)
+        return goldens.Outcome(cases=1)
+
+    reads = goldens.Golden(key="facts:invented", layer="datapoints", owner="native", what="the native path",
+                           engines=("jev",), count=lambda: 1, measure=measure, module=__name__)
+    (row,) = estimate_round([reads], store_path=source, cache_dir=cache, out=out)["sets"]
+    assert (row["jev"]["requests"], row["jev"]["cached"], row["jev"]["live"]) == (2, 1, 1)
+    assert engine.judge_adapter is real  # back after the round
+
+
+def test_a_set_that_broke_off_is_incomplete_and_out_of_the_total() -> None:
+    def row(key, error, so):
+        return {"key": key, "cases": 1, "refused": None, "error": error, "complete": error is None,
+                "jev": {"live": 0, "requests": 0, "expected_usd": Decimal(0), "upper_usd": Decimal(0),
+                        "max_reserve_usd": Decimal(0)},
+                "gpt": {"live": 1, "reused": 0, "expected_usd": Decimal("0.1"), "upper_usd": Decimal("0.2"),
+                        "max_reserve_usd": Decimal("0.05"), "refused_stand_ins": 0, "without_history": []},
+                "suggested": {"jev_usd": Decimal(0), "openai_usd": Decimal(so)}}
+
+    result = {"sets": [row("rules:fine", None, "0.25"), row("rules:broken", "ValueError: broke", "0.25")]}
+    text = measure_estimate.report(result)
+    assert "| rules:broken | 1 |" in text and "incomplete, not in the total; error: ValueError: broke" in text
+    assert text.splitlines()[-1].endswith("| 0 / 0.25 | |")
+    assert measure_estimate.incomplete(result)
+    assert not measure_estimate.incomplete({"sets": [row("rules:fine", None, "0.25")]})
+
+
+def test_the_command_exits_1_on_an_incomplete_estimate(capsys, monkeypatch) -> None:
+    monkeypatch.setattr(measure_estimate, "estimate_round",
+                        lambda selected, **kw: {"sets": [], "outside_call_log": 0, "written_into_runs": [],
+                                                "not_removed": ["C:/somewhere/estimate-store.sqlite"]})
+    assert main(["measure", "--estimate", "reconcile:credit_kinds"]) == 1
+    assert "Not removed, it holds personal data" in capsys.readouterr().out
+
+
 def test_a_set_that_breaks_is_named_and_the_others_go_on(work) -> None:
     source, cache, out = work
     broken = _set("rules:broken", jev_states=[], gpt_prompts=[], fail=True)
     fine = _set("rules:fine", jev_states=[{"text": "seeded"}], gpt_prompts=[])
+
+    def leave(options):
+        raise SystemExit(3)  # a command's own exit, from inside a set
+
+    leaving = goldens.Golden(key="rules:exit", layer="rules", owner="rule_proposal", what="exits", engines=("jev",),
+                             count=lambda: 1, measure=leave, module=__name__)
     free = goldens.Golden(key="rules:code", layer="rules", owner="rule_proposal", what="code only", engines=(),
                           count=lambda: 1, measure=lambda o: goldens.Outcome(cases=1), module=__name__)
-    sets = estimate_round([broken, free, fine], store_path=source, cache_dir=cache, out=out)["sets"]
-    assert [s["key"] for s in sets] == ["rules:broken", "rules:fine"]  # a set that asks no AI is free: not run
-    assert sets[0]["error"] == "ValueError: the invented set broke"
-    assert sets[1]["jev"]["cached"] == 1 and sets[1]["suggested"] == {"jev_usd": 0, "openai_usd": 0}
+    sets = estimate_round([broken, free, leaving, fine], store_path=source, cache_dir=cache, out=out)["sets"]
+    assert [s["key"] for s in sets] == ["rules:broken", "rules:exit", "rules:fine"]  # one asking no AI is free: not run
+    assert sets[0]["error"] == "ValueError: the invented set broke" and sets[1]["error"] == "SystemExit: 3"
+    assert [x["complete"] for x in sets] == [False, False, True]
+    assert sets[2]["jev"]["cached"] == 1 and sets[2]["suggested"] == {"jev_usd": 0, "openai_usd": 0}
     assert "ValueError: the invented set broke" in (out / "estimate.log").read_text(encoding="utf-8")
 
 
@@ -222,14 +381,72 @@ def test_what_the_estimate_refuses(work, tmp_path, monkeypatch) -> None:
 
 
 def test_the_command_takes_no_budget(capsys) -> None:
-    assert main(["measure", "--estimate", "--budget-usd", "0.1"]) == 2
-    assert main(["measure", "--estimate", "--no-cache"]) == 2
-    assert capsys.readouterr().out.count("the estimate sends nothing") == 2
+    for flags in (["--budget-usd", "0.1"], ["--jev-budget-usd", "0.1"], ["--no-cache"], ["--jev-again"]):
+        assert main(["measure", "--estimate", *flags]) == 2, flags
+    assert capsys.readouterr().out.count("the estimate sends nothing") == 4
 
 
 def test_the_command_says_a_refusal(capsys, tmp_path) -> None:
-    assert main(["measure", "--estimate", "reconcile:credit_kinds", "--store", str(tmp_path / "none.sqlite")]) == 2
-    assert "no store at" in capsys.readouterr().out
+    named = tmp_path / "none.sqlite"
+    assert main(["measure", "--estimate", "reconcile:credit_kinds", "--store", str(named)]) == 2
+    assert f"no store at {named}" in capsys.readouterr().out
+    assert main(["measure", "--estimate", "nothing:like:this"]) == 2
+    assert "no golden set named nothing:like:this" in capsys.readouterr().out
+
+
+def test_the_command_runs_the_estimate_and_prints_its_report(capsys, monkeypatch, tmp_path) -> None:
+    asked: dict[str, object] = {}
+
+    def estimate(selected, **kwargs):
+        asked.update(kwargs, keys=[g.key for g in selected])
+        return {"sets": [], "outside_call_log": 0, "written_into_runs": []}
+
+    monkeypatch.setattr(measure_estimate, "estimate_round", estimate)
+    code = main(["measure", "--estimate", "reconcile:credit_kinds", "--store", str(tmp_path / "s.sqlite"), "--cache-dir",
+                 str(tmp_path / "answers"), "--engine", "gpt"])
+    assert code == 0
+    assert asked == {"keys": ["reconcile:credit_kinds"], "engine": "gpt", "store_path": tmp_path / "s.sqlite",
+                     "cache_dir": tmp_path / "answers"}
+    printed = capsys.readouterr().out
+    assert "| set | cases |" in printed and "An estimate, not a measurement: nothing was sent" in printed
+
+
+def test_the_report_totals_every_set() -> None:
+    def row(key, je, ju, ge, gu, sj, so):
+        return {"key": key, "cases": 1, "refused": None, "error": None,
+                "jev": {"live": 1, "requests": 1, "expected_usd": Decimal(je), "upper_usd": Decimal(ju),
+                        "max_reserve_usd": Decimal(0)},
+                "gpt": {"live": 1, "reused": 0, "expected_usd": Decimal(ge), "upper_usd": Decimal(gu),
+                        "max_reserve_usd": Decimal(0), "refused_stand_ins": 0, "without_history": []},
+                "suggested": {"jev_usd": Decimal(sj), "openai_usd": Decimal(so)}}
+
+    text = measure_estimate.report({"sets": [row("a", "0.1", "0.2", "1", "2", "0.3", "2.5"),
+                                             row("b", "0.01", "0.02", "0.5", "0.6", "0.03", "0.7")]})
+    assert text.splitlines()[-1] == "| total | | | 0.11 | 0.22 | | 1.5 | 2.6 | | 0.33 / 3.2 | |"
+
+
+def test_without_a_folder_the_estimate_makes_its_own_under_runs(work) -> None:
+    source, cache, _out = work
+    estimate_round([_set("rules:fine", jev_states=[], gpt_prompts=["note"])], store_path=source, cache_dir=cache)
+    (made,) = [p for p in config.RUNS_DIR.iterdir()]
+    assert re.fullmatch(r"\d{8}_\d{6}_measure_estimate", made.name) and (made / "estimate.json").is_file()
+    assert not list(config.RUNS_DIR.glob("*.jsonl"))  # the raw files are in the estimate's folder
+
+
+def test_the_measurements_read_the_runs_folder_when_called(tmp_path, monkeypatch) -> None:
+    """The quote matches', the reconciliation's and the credit kinds' raw files follow the redirect (a default bound
+    when the module loaded would keep the real runs folder)."""
+    from jav.domains.finance import reconcile_ai
+    from jav.domains.quotes import invented_golden, quote_match
+    from jav.evals import jev_estimate
+
+    monkeypatch.setattr(reconcile_ai, "ask_lines", lambda wp_id, **kw: {"lines": 0, "counts": {}})
+    with store.use_store(tmp_path / "s.sqlite"), jev_estimate.runs_redirected(tmp_path / "raw", measure_estimate.RAW_RUN_MODULES):
+        reconcile_ai.run("wp-invented", engines=["jev"], limits={})
+        reconcile_ai.golden(engines=["jev"], limits={}, earlier_only=True)
+        quote_match.golden(invented_golden.load(), engine="jev", limits={}, earlier_only=True)
+    written = sorted(re.sub(r"^\d{8}_\d{6}_", "", p.name) for p in (tmp_path / "raw").glob("*.jsonl"))
+    assert written == ["credit_kinds_golden.jsonl", "quote_matches.jsonl", "reconcile_ai.jsonl"]
 
 
 def test_the_plainest_full_value_of_a_schema() -> None:
@@ -264,3 +481,6 @@ def test_every_module_writing_raw_runs_is_redirected() -> None:
         if re.search(r"RUNS_DIR\s*/|or RUNS_DIR|= RUNS_DIR\b", text):
             found.add(".".join(path.relative_to(ROOT).with_suffix("").parts))
     assert found - own == set(measure_estimate.RAW_RUN_MODULES)
+    bound = [m for m in measure_estimate.RAW_RUN_MODULES
+             if re.search(r"Path\s*=\s*RUNS_DIR\b", (ROOT / (m.replace(".", "/") + ".py")).read_text(encoding="utf-8"))]
+    assert bound == []  # a parameter's default bound when the module loaded would not follow the redirect

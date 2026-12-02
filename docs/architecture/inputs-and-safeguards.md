@@ -2,8 +2,8 @@
 
 **Plain-language summary.** Mailboxes are read on request or on a schedule, and new emails become a work package whose paid processing a
 person starts. The system is deliberately strict where data could be misread: tax numbers are checked, false
-certainty is not claimed, and a document without a type pack gets a to-do. This page also describes three
-measurement tools that run outside the command line, the copies of processed documents under names built from
+certainty is not claimed, and a document without a type pack gets a to-do. This page also describes four
+measurement tools the worker and the local service never load, the copies of processed documents under names built from
 their content, and the unchanging source copy that every later step works from.
 
 This page is one part of the [architecture](../ARCHITECTURE.md); the overview lists all of them.

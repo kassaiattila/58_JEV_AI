@@ -4,8 +4,9 @@ The worker imported its flows only at the first item (they pull in heavy depende
 their modules inside the function. A module changed on disk after the process started (development in the same
 working tree) was then loaded against the code already in memory: every item of four runs failed at that import. The
 worker and the local service call `preload()` at start-up, so a running process is one consistent state of the code
-it started from; a module that cannot be imported stops the start instead of failing every item later. The three
-stand-alone measurement tools are never loaded: the runtime does not use them (until 208 `jav.experiments`).
+it started from; a module that cannot be imported stops the start instead of failing every item later. The four
+stand-alone measurement tools are never loaded: the runtime does not use them (until 208 `jav.experiments`; 288: the
+measurement round's free estimate).
 
 218: after the code, the process takes its calculation snapshot (`jav.core.rulebook.current`): every config is loaded
 then, so the rules the process uses are the ones its runs, items and cases are linked to.
@@ -23,7 +24,8 @@ import pkgutil
 import jav
 
 # the stand-alone measurement tools (208: in jav/evals/, until then jav/experiments/); the engine matrix skips them too
-EXCLUDED = ("jav.evals.jev_estimate", "jav.evals.extract_cases", "jav.evals.document_injection_probe")
+EXCLUDED = ("jav.evals.jev_estimate", "jav.evals.extract_cases", "jav.evals.document_injection_probe",
+            "jav.evals.measure_estimate")
 
 
 class PreloadError(RuntimeError):
