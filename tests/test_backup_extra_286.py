@@ -398,20 +398,25 @@ def test_a_settings_file_refused_by_its_permissions_leaves_the_processs_own_valu
     assert body["extra_docs"][0]["folder"] == str(folder) and body["settings_error"].startswith(f"{settings}: PermissionError")
 
 
+def _refuse_renaming(monkeypatch, which) -> None:
+    """287: an old backup is renamed before it is removed; Windows refuses that while a file in it is open."""
+    real = Path.rename
+
+    def rename(self, target):
+        if str(target).endswith(backup.REMOVING) and which(self.name):
+            raise PermissionError(errno.EACCES, "The process cannot access the file", str(self))
+        return real(self, target)
+
+    monkeypatch.setattr(Path, "rename", rename)
+
+
 def test_an_old_backup_that_cannot_be_removed_stays_and_fails_nothing(db, monkeypatch, caplog, capsys) -> None:
     """T-backup-uto-286: a file open in an old backup keeps it; the new backup and its copy are still done, and the
     manifest, the copy's result and the command say what stayed."""
     nas = db / "nas"
     first = backup.backup(out_root=db / "local", keep=1, copy_to=nas)
     stuck = Path(first["dir"]).name
-    real = backup.shutil.rmtree
-
-    def rmtree(path, *args, **kwargs):
-        if Path(path).name == stuck and not kwargs.get("ignore_errors"):
-            raise PermissionError(errno.EACCES, "The process cannot access the file", str(path))
-        return real(path, *args, **kwargs)
-
-    monkeypatch.setattr(backup.shutil, "rmtree", rmtree)
+    _refuse_renaming(monkeypatch, lambda name: name == stuck)  # 287: Windows refuses it while a file in it is open
     m = backup.backup(out_root=db / "local", keep=1, copy_to=nas)
     assert m["ok"] and m["copy"]["ok"] and m["removed"] == [] and m["copy"]["removed"] == []
     assert m["not_removed"] == [stuck] and m["copy"]["not_removed"] == [stuck]
@@ -425,8 +430,9 @@ def test_an_old_backup_that_cannot_be_removed_stays_and_fails_nothing(db, monkey
     _failed_backup(db / "local", "20200101-000000")
     for i in range(1, 4):
         _failed_backup(db / "local", f"20200101-00000{i}")
-    monkeypatch.setattr(backup.shutil, "rmtree", lambda path, *a, **k: (_ for _ in ()).throw(PermissionError(errno.EACCES, "busy", str(path))))
+    _refuse_renaming(monkeypatch, lambda name: True)
     assert backup._prune_failed(db / "local", "manual") == []  # the oldest failed one stays, nothing raises
+    assert "20200101-000000" in _names(db / "local")
 
 
 def test_failed_backups_the_cap_cannot_remove_are_said_too(db, monkeypatch) -> None:
@@ -436,14 +442,7 @@ def test_failed_backups_the_cap_cannot_remove_are_said_too(db, monkeypatch) -> N
     for root in (local, nas):
         for i in range(4):
             _failed_backup(root, f"20200101-00000{i}")
-    real = backup.shutil.rmtree
-
-    def rmtree(path, *args, **kwargs):
-        if Path(path).name.startswith("20200101-"):
-            raise PermissionError(errno.EACCES, "The process cannot access the file", str(path))
-        return real(path, *args, **kwargs)
-
-    monkeypatch.setattr(backup.shutil, "rmtree", rmtree)
+    _refuse_renaming(monkeypatch, lambda name: name.startswith("20200101-"))
     good = backup.backup(out_root=local, keep=5, copy_to=nas)
     assert good["ok"] and good["not_removed"] == ["20200101-000000"] and good["copy"]["not_removed"] == ["20200101-000000"]
     broken = {"file": backup.NATIVE_ARCHIVE, "source": "invented", "bytes": 0, "integrity": "broken"}

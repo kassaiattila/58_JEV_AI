@@ -8,8 +8,8 @@
   {
    "id": "settings-unreadable-falls-back",
    "file": "jav/runtime/backup.py",
-   "old": "    except (OSError, ValueError) as exc:  # T-backup-uto-286: unreadable now",
-   "new": "    except OSError as exc:  # T-backup-uto-286: unreadable now",
+   "old": "    except (OSError, ValueError) as exc:\n        return path, {}, exc",
+   "new": "    except OSError as exc:\n        return path, {}, exc",
    "tests": [
     "tests/test_backup_extra_286.py"
    ],
@@ -98,8 +98,8 @@
   {
    "id": "settings-permission-tolerated",
    "file": "jav/runtime/backup.py",
-   "old": "    except (OSError, ValueError) as exc:  # T-backup-uto-286: unreadable now",
-   "new": "    except ValueError as exc:  # T-backup-uto-286: unreadable now",
+   "old": "    except (OSError, ValueError) as exc:\n        return path, {}, exc",
+   "new": "    except ValueError as exc:\n        return path, {}, exc",
    "tests": [
     "tests/test_backup_extra_286.py"
    ],
@@ -178,8 +178,8 @@
   {
    "id": "settings-problem-detected",
    "file": "jav/runtime/backup.py",
-   "old": "        return f\"{path}: {type(exc).__name__}: {exc}\"",
-   "new": "        return None",
+   "old": "    return None if exc is None else f\"{path}: {type(exc).__name__}: {exc}\"",
+   "new": "    return None",
    "tests": [
     "tests/test_backup_extra_286.py"
    ],
