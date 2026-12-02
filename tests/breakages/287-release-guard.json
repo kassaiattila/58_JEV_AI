@@ -265,6 +265,36 @@
     "tests/test_backup_leftovers_287.py"
    ],
    "why": "the shared reader gives the file's values"
+  },
+  {
+   "id": "detect-run-id-tagged",
+   "file": "jav/flows/flow_detect.py",
+   "old": "f\"detect-{digest.name_tag(Path(source_path).name)}-",
+   "new": "f\"detect-{Path(source_path).stem[:24]}-",
+   "tests": [
+    "tests/test_run_ids_287.py"
+   ],
+   "why": "the type recognition's run id carries no file name"
+  },
+  {
+   "id": "email-run-id-tagged",
+   "file": "jav/domains/email/flow_email.py",
+   "old": "f\"email-{digest.name_tag(named)}-",
+   "new": "f\"email-{named}-",
+   "tests": [
+    "tests/test_run_ids_287.py"
+   ],
+   "why": "the email flow's run id carries no folder name or message id"
+  },
+  {
+   "id": "name-tag-hashes",
+   "file": "jav/core/digest.py",
+   "old": "    return text_sha256(name)[:12]",
+   "new": "    return name[:12]",
+   "tests": [
+    "tests/test_run_ids_287.py"
+   ],
+   "why": "a name tag says nothing of the name"
   }
  ]
 }

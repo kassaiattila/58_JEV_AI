@@ -29,4 +29,10 @@ def text_sha256(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-__all__ = ["CHUNK", "file_sha256", "text_sha256"]
+def name_tag(name: str) -> str:
+    """287 (T-futasazonosito-fajlnev-286): a short, stable tag of a name (a document's file name, a message's id) for a
+    run id: the same name gives the same tag, and the name itself never reaches a command's output or the call log."""
+    return text_sha256(name)[:12]
+
+
+__all__ = ["CHUNK", "file_sha256", "name_tag", "text_sha256"]

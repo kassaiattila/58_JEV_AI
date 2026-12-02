@@ -38,7 +38,7 @@ from pydantic import BaseModel, Field
 
 from jav.ai import policy, typepack
 from jav.documents import text_document
-from jav.core import store, trace
+from jav.core import digest, store, trace
 from jav.domains.email import email_rules, email_store
 from jav.domains.email.emails import DOC_EXTS, Attachment, EmailMessage, body_coverage, document_text, load_message_dir
 from jav.ai import engine as engines
@@ -453,8 +453,9 @@ def build_app(
     there is no attachment recognition here: the PDF attachments are items of the package and are recognised there, by
     GPT; with one, the attachments are recognised with the same engine. `extract_text` (190): the recipe's `email_text` setting is on, so a route to
     a text-reading type pack names the extraction of the email's own text as the follow-up stage."""
-    stem = (message.message_id if message else source_dir or "email").replace(":", "-").replace("\\", "/").rstrip("/").rsplit("/", 1)[-1][:32]
-    run_id = run_id or f"email-{stem}-{uuid.uuid4().hex[:8]}"
+    # 287: neither the message's id nor its folder's name goes into the run id, only a tag of it
+    named = message.message_id if message else source_dir or "email"
+    run_id = run_id or f"email-{digest.name_tag(named)}-{uuid.uuid4().hex[:8]}"
     e = engines.get(engine)
     initial = EmailState(source_dir=source_dir, message=message, run_id=run_id, use_cache=use_cache,
                          detect_attachments=detect_attachments and e.judged, engine=e.id,

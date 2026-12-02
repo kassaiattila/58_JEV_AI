@@ -100,7 +100,7 @@ The system encrypts nothing. Disk encryption (BitLocker) is a machine setting th
 
 | Location | What it holds | How much is kept |
 |---|---|---|
-| Store | extracted data from documents and emails, the documents' word layer, corrections, to-dos, runs, the call log | indefinitely |
+| Store | extracted data from documents and emails, the documents' word layer, corrections, to-dos, runs, the call log (a run id carries a 12-character tag of a document's or a message's name, never the name itself) | indefinitely |
 | Flow-state store | the full processing state of each item, including the text that was read | for finished items, only the last save (thinning) |
 | Runs folder | raw runs; the JEV and OpenAI Decisions caches (`runs/cache/decisions/`; with the requests, so excerpts of document and email text); the OCR cache (recognised text) | indefinitely |
 | Service log | errors with stack traces, which may include file names and paths; for some operations, the requester's name. Keys, tokens and passwords from the environment and the local key file are masked (since 2026-09-30) | rotates every 5 MB; 5 old copies are kept |
