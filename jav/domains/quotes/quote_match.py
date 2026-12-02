@@ -240,7 +240,7 @@ def _outcome(answer: dict[str, Any], expected: Any) -> str:
     return "missed"
 
 
-def golden(data: Any, *, engine: str, limits: dict[str, Decimal], use_cache: bool = True, out_dir: Path = RUNS_DIR,
+def golden(data: Any, *, engine: str, limits: dict[str, Decimal], use_cache: bool = True, out_dir: Path | None = None,
            earlier_only: bool = False) -> dict[str, Any]:
     """The invented golden set's (`data`, loaded by the quote's golden module; 227, plan R3c) requested items (as written in `configs/golden_quotes.json`), each matched against the
     set's price list with the engine and judged against its expected match, under the owner's sub-budget (`limits`; an
@@ -258,6 +258,7 @@ def golden(data: Any, *, engine: str, limits: dict[str, Decimal], use_cache: boo
     cases = [c for c in data.cases if c.expected.request is not None]
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     scope = f"measure-{stamp}-quote-matches"
+    out_dir = out_dir or RUNS_DIR  # 288: read when called, so the free estimate's folder is used
     out_dir.mkdir(parents=True, exist_ok=True)
     raw = out_dir / f"{stamp}_quote_matches.jsonl"
     tally: Counter[str] = Counter()

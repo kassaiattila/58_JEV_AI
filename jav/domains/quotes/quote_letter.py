@@ -56,6 +56,7 @@ from jav.runtime import job_kinds
 from jav.core import calls
 from jav.core.user_messages import explained
 from jav.core import observability  # 231 (E4): the calls are timed through one helper
+from jav.core.config import RUNS_DIR  # 288: a module's own, so the free estimate redirects it as the others'
 
 JOB_KIND = "quote_letter"
 KIND = "quote_letter"  # the decision kind: the accepted body of a version's letter, keyed by package and version
@@ -621,8 +622,6 @@ def golden(data: Any, *, limits: dict[str, Decimal], use_cache: bool = True, ear
     (`limits`, OpenAI); `earlier_only`: without a budget, earlier answers only. Raw rows:
     `runs/<stamp>_quote_letters.jsonl`."""
     from collections import Counter
-
-    from jav.core.config import RUNS_DIR
 
     if earlier_only:
         if limits:

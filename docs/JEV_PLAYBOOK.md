@@ -119,7 +119,7 @@ The 20 type-specific call sites: `verify_altalanos_szerzodesi_feltetelek` (gener
 
 ### 4.6 Outside the catalogue
 
-The stand-alone measurement tools (`jav/evals/jev_estimate.py`, `extract_cases.py`, `document_injection_probe.py`; for example the injected-instruction probe with `configs/experiments/document_injection.json`) run the production call sites; they add no question set of their own.
+The stand-alone measurement tools (`jav/evals/jev_estimate.py`, `extract_cases.py`, `document_injection_probe.py`, `measure_estimate.py`; for example the injected-instruction probe with `configs/experiments/document_injection.json`) run the production call sites; they add no question set of their own.
 
 ## 5. Policy thresholds (`configs/policy.json`)
 

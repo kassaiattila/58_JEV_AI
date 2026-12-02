@@ -1,0 +1,639 @@
+{
+ "meta": {
+  "stage": "288",
+  "branch": "estimate-288",
+  "note": "Plan 288 stage A: the saved answers in the backup, the GPT model's one exchangeable place, the free estimate of a measurement round."
+ },
+ "breakages": [
+  {
+   "id": "answers-archived",
+   "file": "jav/runtime/backup.py",
+   "old": "        if answers is not None:\n            files.append(answers)\n",
+   "new": "        pass\n",
+   "tests": [
+    "tests/test_backup_answers_288.py"
+   ],
+   "why": "the saved answers go into the backup"
+  },
+  {
+   "id": "answers-dir-given",
+   "file": "jav/runtime/backup.py",
+   "old": "held=held, answers_dir=config.CACHE_DIR)",
+   "new": "held=held)",
+   "tests": [
+    "tests/test_backup_answers_288.py"
+   ],
+   "why": "the backup names the answers' folder"
+  },
+  {
+   "id": "answers-tmp-left-out",
+   "file": "jav/runtime/backup.py",
+   "old": "found = [p for p in _walk(folder) if not p.name.endswith(\".tmp\")]",
+   "new": "found = list(_walk(folder))",
+   "tests": [
+    "tests/test_backup_answers_288.py"
+   ],
+   "why": "a write under way is left out"
+  },
+  {
+   "id": "answers-gone-ok",
+   "file": "jav/runtime/backup.py",
+   "old": "f\"{folder} (the judgement service's saved answers)\", gone_ok=True)",
+   "new": "f\"{folder} (the judgement service's saved answers)\")",
+   "tests": [
+    "tests/test_backup_answers_288.py"
+   ],
+   "why": "an answer replaced meanwhile is left out"
+  },
+  {
+   "id": "zip-gone-only-when-asked",
+   "file": "jav/runtime/backup.py",
+   "old": "if gone_ok and isinstance(exc, FileNotFoundError):",
+   "new": "if isinstance(exc, FileNotFoundError):",
+   "tests": [
+    "tests/test_backup_answers_288.py"
+   ],
+   "why": "another archive still fails on a file gone meanwhile"
+  },
+  {
+   "id": "zip-counts-written",
+   "file": "jav/runtime/backup.py",
+   "old": "                raise error from exc\n            written += 1\n",
+   "new": "                raise error from exc\n",
+   "tests": [
+    "tests/test_backup_answers_288.py"
+   ],
+   "why": "the entry counts the files written"
+  },
+  {
+   "id": "answers-failure-fails",
+   "file": "jav/runtime/backup.py",
+   "old": "        return {\"file\": target.name, \"source\": str(folder), \"bytes\": 0, \"entries\": 0,\n                \"integrity\": f\"{type(exc).__name__}: {exc}\"}",
+   "new": "        return None",
+   "tests": [
+    "tests/test_backup_answers_288.py"
+   ],
+   "why": "an unreadable answer fails the backup"
+  },
+  {
+   "id": "answers-failure-logged",
+   "file": "jav/runtime/backup.py",
+   "old": "        log.warning(\"backup: the saved answers in %s could not be archived: %s: %s\", folder, type(exc).__name__, exc)\n",
+   "new": "",
+   "tests": [
+    "tests/test_backup_answers_288.py"
+   ],
+   "why": "an unreadable answer is logged"
+  },
+  {
+   "id": "answers-empty-not-walked",
+   "file": "jav/runtime/backup.py",
+   "old": "        if next(folder.iterdir(), None) is None:  # nothing saved yet: the folder is not walked",
+   "new": "        if False:",
+   "tests": [
+    "tests/test_backup_extra_docs_285.py"
+   ],
+   "why": "an empty answer folder is not walked"
+  },
+  {
+   "id": "chat-stand-in-used",
+   "file": "jav/core/config.py",
+   "old": "    if _chat_model_stand_in is not None:\n        return _chat_model_stand_in()\n",
+   "new": "",
+   "tests": [
+    "tests/test_chat_model_stand_in_288.py"
+   ],
+   "why": "every GPT call gets the stand-in"
+  },
+  {
+   "id": "chat-stand-in-reset",
+   "file": "jav/core/config.py",
+   "old": "    finally:\n        _chat_model_stand_in = None\n",
+   "new": "    finally:\n        pass\n",
+   "tests": [
+    "tests/test_chat_model_stand_in_288.py"
+   ],
+   "why": "the configured model comes back after the stand-in"
+  },
+  {
+   "id": "chat-stand-in-one",
+   "file": "jav/core/config.py",
+   "old": "        raise RuntimeError(\"a stand-in for the GPT model is already in use\")",
+   "new": "        pass",
+   "tests": [
+    "tests/test_chat_model_stand_in_288.py"
+   ],
+   "why": "one stand-in at a time"
+  },
+  {
+   "id": "chat-caches-cleared-on-enter",
+   "file": "jav/core/config.py",
+   "old": "    for clear in _chat_model_caches:\n        clear()\n    _chat_model_stand_in = factory",
+   "new": "    _chat_model_stand_in = factory",
+   "tests": [
+    "tests/test_chat_model_stand_in_288.py"
+   ],
+   "why": "a kept agent is built again on the stand-in"
+  },
+  {
+   "id": "chat-caches-cleared-on-exit",
+   "file": "jav/core/config.py",
+   "old": "        _chat_model_stand_in = None\n        for clear in _chat_model_caches:\n            clear()",
+   "new": "        _chat_model_stand_in = None",
+   "tests": [
+    "tests/test_chat_model_stand_in_288.py"
+   ],
+   "why": "a kept agent is built again after the stand-in"
+  },
+  {
+   "id": "email-agent-registered",
+   "file": "jav/domains/email/email_tasks.py",
+   "old": "chat_model_cache(get_agent.cache_clear)  # 288: a stand-in of the GPT model reaches the kept agent too",
+   "new": "pass",
+   "tests": [
+    "tests/test_chat_model_stand_in_288.py"
+   ],
+   "why": "the email tasks' kept agent names its clearer"
+  },
+  {
+   "id": "keys-withheld",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "    saved = {k: os.environ.pop(k) for k in KEY_VARS if k in os.environ}",
+   "new": "    saved = {}",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "the keys are withheld while the round runs"
+  },
+  {
+   "id": "keys-restored",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "        os.environ.update(saved)",
+   "new": "        pass",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "the keys come back after the round"
+  },
+  {
+   "id": "copy-removed",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "        left = _remove_copy(copy)",
+   "new": "        left = []",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "the store copy is removed"
+  },
+  {
+   "id": "holder-released",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "            calls.release_holder()  # the copy's holder lock",
+   "new": "            pass  # the copy's holder lock",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "the copy's holder lock is let go"
+  },
+  {
+   "id": "gpt-reused-counted",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "            gpt.reused[gpt.golden] = gpt.reused.get(gpt.golden, 0) + 1",
+   "new": "            pass",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "an earlier GPT answer is counted as reused"
+  },
+  {
+   "id": "gpt-live-counted",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "                gpt.calls.append(gpt.current)",
+   "new": "                pass",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "a live GPT call is counted"
+  },
+  {
+   "id": "gpt-chars-noted",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "            call.chars = chars",
+   "new": "            call.chars = 1",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "a GPT request's size is noted"
+  },
+  {
+   "id": "gpt-outside-counted",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "            gpt.outside += 1",
+   "new": "            pass",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "a GPT request outside the call log is counted"
+  },
+  {
+   "id": "gpt-refused-counted",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "            call.refused += 1",
+   "new": "            pass",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "a refused stand-in answer is counted"
+  },
+  {
+   "id": "suggested-has-reservation",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "    return (part[\"upper_usd\"] + part[\"max_reserve_usd\"]).quantize(CENT, rounding=ROUND_CEILING)",
+   "new": "    return part[\"upper_usd\"].quantize(CENT, rounding=ROUND_CEILING)",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "the suggestion leaves room for a reservation"
+  },
+  {
+   "id": "upper-at-most-ratio",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "        upper += Decimal(call.chars) * jev_estimate.TOKENS_PER_CHAR_MAX * price_in",
+   "new": "        upper += Decimal(call.chars) * jev_estimate.TOKENS_PER_CHAR * price_in",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "the upper bound's input ratio"
+  },
+  {
+   "id": "history-prices-output",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "        mean, largest = history.get(call.family, (mean_all, max_all))",
+   "new": "        mean, largest = (mean_all, max_all)",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "the kind's own history prices its output"
+  },
+  {
+   "id": "runs-redirected-all",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "jev_estimate.runs_redirected(out, RAW_RUN_MODULES)",
+   "new": "jev_estimate.runs_redirected(out)",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "every raw-run module is redirected"
+  },
+  {
+   "id": "stray-raw-named",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "            \"written_into_runs\": sorted(p.name for p in after - before)}",
+   "new": "            \"written_into_runs\": []}",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "a raw file still written into runs/ is named"
+  },
+  {
+   "id": "decisions-refused",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "    if engine not in ENGINES:",
+   "new": "    if False:",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "an engine the estimate does not cover is refused"
+  },
+  {
+   "id": "plain-fills-nullable",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "            return plain(filled[0], defs) if filled else None",
+   "new": "            return None",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "a nullable value is filled"
+  },
+  {
+   "id": "plain-one-item",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "range(max(int(schema.get(\"minItems\", 0)), 1))",
+   "new": "range(int(schema.get(\"minItems\", 0)))",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "a list has one item"
+  },
+  {
+   "id": "family-digest",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "_DIGEST = re.compile(r\":[0-9a-f]{8,}.*$\")",
+   "new": "_DIGEST = re.compile(r\":[0-9a-f]{80,}.*$\")",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "the kind of a call drops its digest"
+  },
+  {
+   "id": "command-takes-no-budget",
+   "file": "jav/cli/measure_cli.py",
+   "old": "    if args.jev_budget_usd or args.budget_usd or args.no_cache or args.jev_again:",
+   "new": "    if False:",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "the estimate command takes no budget"
+  },
+  {
+   "id": "native-copied",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "        shutil.copytree(native, target.with_name(NATIVE_DIR), dirs_exist_ok=True)",
+   "new": "        pass",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "the native evidence goes with the store's copy"
+  },
+  {
+   "id": "native-removed",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "            shutil.rmtree(native)",
+   "new": "            pass",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "the copied native evidence is removed"
+  },
+  {
+   "id": "preload-skips-estimate",
+   "file": "jav/runtime/preload.py",
+   "old": "            \"jav.evals.measure_estimate\")",
+   "new": ")",
+   "tests": [
+    "tests/test_preload_091.py"
+   ],
+   "why": "the start-up preload never loads the estimate"
+  },
+  {
+   "id": "keys-from-registry",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "KEY_VARS = providers.key_variables()",
+   "new": "KEY_VARS = (config.OPENAI_KEY_ENV_VAR,)",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "every provider key is withheld"
+  },
+  {
+   "id": "instructions-once",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "    chars = 0\n    for message in messages:",
+   "new": "    chars = len(getattr(info, \"instructions\", None) or \"\")\n    for message in messages:",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "a request's instructions count once"
+  },
+  {
+   "id": "history-only-openai",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "WHERE provider='openai' AND ",
+   "new": "WHERE provider=provider AND ",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "only GPT calls price an output"
+  },
+  {
+   "id": "history-only-answered",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "status='succeeded' AND output_tokens IS NOT NULL",
+   "new": "1=1 AND output_tokens IS NOT NULL",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "only answered GPT calls price an output"
+  },
+  {
+   "id": "tool-answer-stood-in",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "            parts = [ToolCallPart(params.output_tools[0].name, plain(params.output_tools[0].parameters_json_schema))]",
+   "new": "            parts = [TextPart(\"stand-in\")]",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "a tool answer is stood in"
+  },
+  {
+   "id": "default-out-folder",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "    out = out or config.RUNS_DIR / f\"{started:%Y%m%d_%H%M%S}_measure_estimate\"",
+   "new": "    out = out or config.RUNS_DIR",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "the estimate's own folder under runs"
+  },
+  {
+   "id": "measure-one-catches-exit",
+   "file": "jav/evals/goldens.py",
+   "old": "    except (Exception, SystemExit) as exc:  # noqa: BLE001 - one set that cannot be measured",
+   "new": "    except Exception as exc:  # noqa: BLE001 - one set that cannot be measured",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "a set's exit is an error row"
+  },
+  {
+   "id": "quote-match-reads-runs-late",
+   "file": "jav/domains/quotes/quote_match.py",
+   "old": "use_cache: bool = True, out_dir: Path | None = None,",
+   "new": "use_cache: bool = True, out_dir: Path = RUNS_DIR,",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "the quote matches follow the redirect"
+  },
+  {
+   "id": "reconcile-run-reads-runs-late",
+   "file": "jav/domains/finance/reconcile_ai.py",
+   "old": "        out_dir: Path | None = None) -> dict[str, Any]:",
+   "new": "        out_dir: Path = RUNS_DIR) -> dict[str, Any]:",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "the reconciliation run follows the redirect"
+  },
+  {
+   "id": "report-total",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "    lines.append(f\"| total | | | {total['je']} | {total['ju']} | | {total['ge']} | {total['gu']} | | \"",
+   "new": "    lines.append(f\"| total | | | {total['je']} | {total['je']} | | {total['ge']} | {total['gu']} | | \"",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "the report totals every set"
+  },
+  {
+   "id": "native-judge-stood-in",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "    engine.judge_adapter = judge_adapter\n",
+   "new": "    pass\n",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "the native path's own JEV adapter is a stand-in"
+  },
+  {
+   "id": "native-judge-counted",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "                self.requests = adapter.requests  # one count with the set's own JEV questions",
+   "new": "                pass",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "the native path's questions count with the set"
+  },
+  {
+   "id": "copy-inside-try",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "    left: list[str] = []\n    try:\n        _copy_store(source, copy)",
+   "new": "    left: list[str] = []\n    _copy_store(source, copy)\n    try:\n        pass",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "a copy that stops half way is removed"
+  },
+  {
+   "id": "not-removed-named",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "            left.append(str(path))",
+   "new": "            pass",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "a copy left behind is named"
+  },
+  {
+   "id": "upper-from-reservation",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "            upper += call.reserve_usd\n            continue\n",
+   "new": "            pass\n",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "without history a call's reservation bounds it"
+  },
+  {
+   "id": "incomplete-exits-1",
+   "file": "jav/cli/measure_cli.py",
+   "old": "    return 1 if measure_estimate.incomplete(result) else 0",
+   "new": "    return 0",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "an incomplete estimate exits 1"
+  },
+  {
+   "id": "complete-flag",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "        s[\"complete\"] = not (s[\"error\"] or s[\"refused\"] or s[\"without_result\"])",
+   "new": "        s[\"complete\"] = True",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "a set that broke off is incomplete"
+  },
+  {
+   "id": "incomplete-out-of-total",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "        if not s.get(\"complete\", True):\n            continue\n",
+   "new": "",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "an incomplete set is out of the total"
+  },
+  {
+   "id": "native-schema-counted",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "        chars += len(json.dumps(params.output_object.json_schema, ensure_ascii=False))",
+   "new": "        chars += 0",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "a native answer's schema counts in the request"
+  },
+  {
+   "id": "refused-incomplete",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "s[\"complete\"] = not (s[\"error\"] or s[\"refused\"] or s[\"without_result\"])",
+   "new": "s[\"complete\"] = not (s[\"error\"] or s[\"without_result\"])",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "a refused set is incomplete"
+  },
+  {
+   "id": "without-result-incomplete",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "s[\"complete\"] = not (s[\"error\"] or s[\"refused\"] or s[\"without_result\"])",
+   "new": "s[\"complete\"] = not (s[\"error\"] or s[\"refused\"])",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "a set with cases without a result is incomplete"
+  },
+  {
+   "id": "current-call-reset",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "                finally:\n                    gpt.current = None",
+   "new": "                finally:\n                    pass",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "a request after a counted call is not added to it"
+  },
+  {
+   "id": "outside-incomplete",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "bool(result.get(\"outside_call_log\"))",
+   "new": "False",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "a GPT request outside the call log makes the estimate incomplete"
+  },
+  {
+   "id": "stray-incomplete",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "or bool(result.get(\"written_into_runs\"))",
+   "new": "or False",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "a stray raw file makes the estimate incomplete"
+  },
+  {
+   "id": "cache-dir-only-estimate",
+   "file": "jav/cli/measure_cli.py",
+   "old": "    if args.cache_dir:\n        print(",
+   "new": "    if False:\n        print(",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "--cache-dir is refused without --estimate"
+  },
+  {
+   "id": "default-store-current",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "    source = Path(store_path) if store_path else store.current_path()",
+   "new": "    source = Path(store_path) if store_path else Path(\"none.sqlite\")",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "without --store the current store is copied"
+  }
+ ]
+}

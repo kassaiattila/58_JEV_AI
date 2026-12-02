@@ -2,8 +2,8 @@
 
 **Plain-language summary.** Mailboxes are read on request or on a schedule, and new emails become a work package whose paid processing a
 person starts. The system is deliberately strict where data could be misread: tax numbers are checked, false
-certainty is not claimed, and a document without a type pack gets a to-do. This page also describes three
-measurement tools that run outside the command line, the copies of processed documents under names built from
+certainty is not claimed, and a document without a type pack gets a to-do. This page also describes four
+measurement tools the worker and the local service never load, the copies of processed documents under names built from
 their content, and the unchanging source copy that every later step works from.
 
 This page is one part of the [architecture](../ARCHITECTURE.md); the overview lists all of them.
@@ -102,6 +102,7 @@ The worker and the local service never import these tools (the start-up preload 
 | Tool | File | What it does |
 |---|---|---|
 | Free JEV estimate | `jav/evals/jev_estimate.py` | runs a measurement's own commands with JEV as a stand-in: a cached question gets its saved answer, a new one is only counted with its size; nothing is written to the JEV cache, and the results go into a temporary store |
+| Free estimate of a measurement round | `jav/evals/measure_estimate.py`, `config.use_chat_model` | the golden sets of a paid `measure` round with JEV and GPT as stand-ins: an earlier answer is used, a missing one counted with its size and answered with a plain value; the provider keys are withheld from the process meanwhile (a call around the stand-ins fails, it never spends), the store is a copy removed afterwards, the raw files go into the estimate's own folder and no receipt is written |
 | Extraction on a case list | `jav/evals/extract_cases.py` | data extraction on a local case list with each document's expected type pack, as a paid measurement under a hard budget (`calls.measurement`); nothing is approved or corrected |
 | Injected-instruction probe | `jav/evals/document_injection_probe.py` | made-up invoices in a clean and an injected variant, through type detection and both paths in a temporary store; the key number is a wrong value without a to-do (`configs/experiments/document_injection.json`) |
 

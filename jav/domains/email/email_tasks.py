@@ -37,7 +37,8 @@ from jav.ai import output_cap
 from jav.ai.gpt_answer import NoBudget
 from jav.ai.output_cap import StopOnTruncation
 from jav.core import activity_kinds, cfg, store
-from jav.core.config import OPENAI_MODEL, OPENAI_SETTINGS, PROMPTS_DIR, load_prompt, openai_chat_model, openai_cost, openai_price
+from jav.core.config import (OPENAI_MODEL, OPENAI_SETTINGS, PROMPTS_DIR, chat_model_cache, load_prompt, openai_chat_model,
+                             openai_cost, openai_price)
 from jav.core import calls
 from jav.core import observability  # 231 (E4): the calls are timed through one helper
 from jav.core.user_messages import explained
@@ -264,6 +265,9 @@ def get_agent() -> Agent[None, TaskOutput]:
     # 265 (code review X-11): a cut-off answer ends the call at once, as every other structured answer's
     return Agent(StopOnTruncation(model), output_type=TaskOutput, instructions=load_prompt(CFG["prompt_file"]),
                  model_settings=settings, retries=OPENAI_SETTINGS["retries"])
+
+
+chat_model_cache(get_agent.cache_clear)  # 288: a stand-in of the GPT model reaches the kept agent too
 
 
 def _physical(agent, prompt: str, *, run_id: str, limited: bool) -> calls.Outcome:

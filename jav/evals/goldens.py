@@ -583,7 +583,7 @@ def _check(selected: list[Golden], options: Options) -> None:
                            f"{', '.join(cannot)}")
 
 
-def _measure_one(golden: Golden, options: Options) -> Outcome:
+def measure_one(golden: Golden, options: Options) -> Outcome:
     try:
         return golden.measure(options)
     except (Exception, SystemExit) as exc:  # noqa: BLE001 - one set that cannot be measured does not stop the round
@@ -672,7 +672,7 @@ def measure_round(selected: list[Golden], options: Options, *, runs_dir: Path | 
             print(f"\n## {golden.key}\n", file=fh, flush=True)
             t0 = time.perf_counter()
             with contextlib.redirect_stdout(fh), contextlib.redirect_stderr(fh):
-                outcome = _measure_one(golden, options)
+                outcome = measure_one(golden, options)
             raw = tuple(sorted({p.name for p in runs_dir.glob("*.jsonl")} - before))
             results.append(Result(golden, outcome, raw, round(time.perf_counter() - t0, 1)))
             print(_result_text(golden, outcome), flush=True)
