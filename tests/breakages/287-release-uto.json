@@ -1,0 +1,139 @@
+{
+ "meta": {
+  "stage": "287",
+  "branch": "release-187",
+  "note": "Plan 287 stage B, first commit: T-release-guard-uto-287 and the free check's unchecked sets."
+ },
+ "breakages": [
+  {
+   "id": "half-finished-marked",
+   "file": "jav/runtime/backup.py",
+   "old": "        if not _remove(dest):\n            _mark_half_finished(dest, kind, exc)\n",
+   "new": "        _remove(dest)\n",
+   "tests": [
+    "tests/test_release_guard_uto_287.py"
+   ],
+   "why": "a half-finished backup that cannot be renamed is marked failed"
+  },
+  {
+   "id": "half-finished-says-failed",
+   "file": "jav/runtime/backup.py",
+   "old": "\"kind\": kind, \"ok\": False,",
+   "new": "\"kind\": kind, \"ok\": True,",
+   "tests": [
+    "tests/test_release_guard_uto_287.py"
+   ],
+   "why": "the mark says the backup failed"
+  },
+  {
+   "id": "half-finished-warned",
+   "file": "jav/runtime/backup.py",
+   "old": "    log.warning(\"backup: the half-finished backup %s could not be removed; it is marked as failed: %s: %s\", dest,\n                type(exc).__name__, exc)\n",
+   "new": "",
+   "tests": [
+    "tests/test_release_guard_uto_287.py"
+   ],
+   "why": "the half-finished backup is logged"
+  },
+  {
+   "id": "sweep-says-unknown",
+   "file": "jav/runtime/backup.py",
+   "old": "gone, unknown = False, f\" (whether it is still there could not be told: {type(err).__name__}: {err})\"",
+   "new": "gone, unknown = False, \"\"",
+   "tests": [
+    "tests/test_release_guard_uto_287.py"
+   ],
+   "why": "the inner error's detail is said"
+  },
+  {
+   "id": "ui-walk-says-unlisted",
+   "file": "jav/core/version.py",
+   "old": "os.walk(top, onerror=unlisted)",
+   "new": "os.walk(top)",
+   "tests": [
+    "tests/test_release_guard_uto_287.py"
+   ],
+   "why": "a folder that cannot be listed is said"
+  },
+  {
+   "id": "lang-guard-refuses-unread",
+   "file": "jav/devtools/lang_guard.py",
+   "old": "            raise LangGuardError(f\"{rel} could not be read: {e}\") from e",
+   "new": "            continue",
+   "tests": [
+    "tests/test_release_guard_uto_287.py"
+   ],
+   "why": "a file the guard could not read is never passed"
+  },
+  {
+   "id": "lang-guard-skips-deleted",
+   "file": "jav/devtools/lang_guard.py",
+   "old": "        except FileNotFoundError:\n            continue  # deleted in the working tree",
+   "new": "        except NotADirectoryError:\n            continue  # deleted in the working tree",
+   "tests": [
+    "tests/test_release_guard_uto_287.py"
+   ],
+   "why": "a deleted file is skipped"
+  },
+  {
+   "id": "unchecked-none-found",
+   "file": "jav/evals/goldens.py",
+   "old": "for r in measured if not r.outcome.answered]",
+   "new": "for r in measured if False]",
+   "tests": [
+    "tests/test_release_guard_uto_287.py"
+   ],
+   "why": "a set with no result at all is named"
+  },
+  {
+   "id": "unchecked-partly-found",
+   "file": "jav/evals/goldens.py",
+   "old": "if 0 < r.outcome.without_result < r.outcome.cases]}",
+   "new": "if False]}",
+   "tests": [
+    "tests/test_release_guard_uto_287.py"
+   ],
+   "why": "a set with some cases without a result is named"
+  },
+  {
+   "id": "unchecked-skips-refused",
+   "file": "jav/evals/goldens.py",
+   "old": "if not (r.outcome.refused or r.outcome.error) and r.outcome.cases]",
+   "new": "if r.outcome.cases or r.outcome.refused]",
+   "tests": [
+    "tests/test_release_guard_uto_287.py"
+   ],
+   "why": "a refused or broken set is not counted as unchecked"
+  },
+  {
+   "id": "unchecked-said",
+   "file": "jav/evals/goldens.py",
+   "old": "        print(\"\\nNot checked at all (no case has a result;",
+   "new": "        print(\"\\nNot all (no case has a result;",
+   "tests": [
+    "tests/test_release_guard_uto_287.py"
+   ],
+   "why": "the round says what it could not check"
+  },
+  {
+   "id": "unchecked-recorded",
+   "file": "jav/evals/goldens.py",
+   "old": "    head[\"unchecked\"] = left = unchecked(results)",
+   "new": "    left = unchecked(results)",
+   "tests": [
+    "tests/test_release_guard_uto_287.py"
+   ],
+   "why": "the receipt records what the round could not check"
+  },
+  {
+   "id": "release-names-unchecked",
+   "file": ".claude/skills/jav-release/SKILL.md",
+   "old": "is not \"the same as before\"",
+   "new": "is the same as before",
+   "tests": [
+    "tests/test_release_guard_uto_287.py"
+   ],
+   "why": "the release step names an unchecked set"
+  }
+ ]
+}

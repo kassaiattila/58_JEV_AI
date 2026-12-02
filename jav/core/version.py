@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import os
 import subprocess
 import time
 import tomllib
@@ -63,9 +64,15 @@ def ui_sources_newest(ui_root: Path) -> tuple[float, str] | None:
     """287: the newest modification time among the UI's sources and that file's path under `ui_root`; None without
     any. A merge or checkout gives the files it changes the time of that moment, so a build made before it is older."""
     newest: tuple[float, str] | None = None
+
+    def unlisted(exc: OSError) -> None:  # T-release-guard-uto-287: a folder that cannot be listed is said, not skipped
+        log.warning("version: a UI source folder could not be listed (%s: %s)", type(exc).__name__, exc)
+
     for name in UI_SOURCES:
         top = ui_root / name
-        for path in (top.rglob("*") if top.is_dir() else [top]):
+        found = ([Path(folder) / f for folder, _dirs, files in os.walk(top, onerror=unlisted) for f in files]
+                 if top.is_dir() else [top])
+        for path in found:
             try:
                 st = path.stat()
             except FileNotFoundError:

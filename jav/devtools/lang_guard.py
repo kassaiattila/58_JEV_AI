@@ -99,8 +99,10 @@ def scan(root: Path, guard: Guard) -> dict[str, int]:
             continue
         try:
             raw = (root / rel).read_bytes()
-        except OSError:
+        except FileNotFoundError:
             continue  # deleted in the working tree
+        except OSError as e:  # T-release-guard-uto-287: a file it cannot read is never passed unread
+            raise LangGuardError(f"{rel} could not be read: {e}") from e
         text = _utf16(raw)  # 272 (K5, the rest of TOOL-19): Windows PowerShell 5.1 writes UTF-16 by default
         if text is None and b"\0" in raw:
             continue  # binary

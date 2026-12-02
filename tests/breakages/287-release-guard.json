@@ -18,8 +18,8 @@
   {
    "id": "ui-sources-recurse",
    "file": "jav/core/version.py",
-   "old": "        for path in (top.rglob(\"*\") if top.is_dir() else [top]):",
-   "new": "        for path in (top.glob(\"*\") if top.is_dir() else [top]):",
+   "old": "for folder, _dirs, files in os.walk(top, onerror=unlisted) for f in files]",
+   "new": "for folder, _dirs, files in list(os.walk(top, onerror=unlisted))[:1] for f in files]",
    "tests": [
     "tests/test_ui_build_287.py"
    ],
@@ -239,7 +239,7 @@
   {
    "id": "sweep-warns",
    "file": "jav/runtime/backup.py",
-   "old": "        log.warning(\"backup: the leftover %s could not be removed yet, a later backup tries again: %s: %s\", path,\n                    type(exc).__name__, exc)\n",
+   "old": "        log.warning(\"backup: the leftover %s could not be removed yet, a later backup tries again: %s: %s%s\", path,\n                    type(exc).__name__, exc, unknown)\n",
    "new": "",
    "tests": [
     "tests/test_backup_leftovers_287.py"
@@ -379,8 +379,8 @@
   {
    "id": "half-finished-backup-renamed",
    "file": "jav/runtime/backup.py",
-   "old": "        _remove(dest)\n        raise",
-   "new": "        shutil.rmtree(dest, ignore_errors=True)\n        raise",
+   "old": "        if not _remove(dest):\n            _mark_half_finished(dest, kind, exc)\n",
+   "new": "        shutil.rmtree(dest, ignore_errors=True)\n",
    "tests": [
     "tests/test_backup_leftovers_287.py"
    ],
