@@ -40,7 +40,8 @@ def test_the_sets_a_round_could_not_check_are_named() -> None:
     results = [_result("reconcile:none", cases=29, answered=0), _result("reconcile:part", cases=10, answered=7),
                _result("reconcile:all", cases=5, answered=5), _result("reconcile:refused", refused="no budget"),
                _result("reconcile:broken", cases=3, error="boom"), _result("reconcile:empty")]
-    assert goldens.unchecked(results) == {"none": ["reconcile:none (29 cases)"], "partly": ["reconcile:part (3 of 10)"]}
+    assert goldens.unchecked(results) == {"none": ["reconcile:none (29 cases)", "reconcile:empty (0 cases)"],
+                                          "partly": ["reconcile:part (3 of 10)"]}
 
 
 def test_a_round_says_and_records_what_it_could_not_check(monkeypatch, tmp_path, capsys) -> None:
@@ -98,6 +99,53 @@ def test_a_half_finished_backup_that_cannot_be_renamed_is_marked_failed(db, monk
     assert manifest["error"].endswith(f"{backup.NATIVE_ARCHIVE}'")
     assert backup._known_failed(dest)  # the failed backups' cap removes it later; it never counts as a good one
     assert f"the half-finished backup {dest} could not be removed; it is marked as failed: OSError" in caplog.text
+
+
+def test_a_half_finished_backup_that_cannot_even_be_marked_keeps_its_own_error(db, monkeypatch, caplog) -> None:
+    """Release review round 1: the marker cannot be written either (the same full disk): the backup's own error is
+    the one raised, and the warning says the folder could not be marked."""
+    local = db / "local"
+
+    def broken(saved, source_root, target):
+        raise OSError(errno.ENOSPC, "No space left on device", str(target))
+
+    real_rename, real_write = Path.rename, Path.write_text
+
+    def rename(self, target):
+        if str(target).endswith(backup.REMOVING):
+            raise PermissionError(errno.EACCES, "The process cannot access the file", str(self))
+        return real_rename(self, target)
+
+    def write_text(self, *args, **kwargs):
+        if self.name == "manifest.json" and backup._STAMP.match(self.parent.name):
+            raise OSError(errno.ENOSPC, "marker refused", str(self))
+        return real_write(self, *args, **kwargs)
+
+    monkeypatch.setattr(backup, "_archive_native", broken)
+    monkeypatch.setattr(Path, "rename", rename)
+    monkeypatch.setattr(Path, "write_text", write_text)
+    with pytest.raises(OSError, match="No space left"):
+        backup.backup(out_root=local, keep=1)
+    (dest,) = [p for p in local.iterdir() if backup._STAMP.match(p.name)]
+    assert f"the half-finished backup {dest} could not be marked either: OSError: [Errno 28] marker refused" in caplog.text
+
+
+def test_the_start_up_check_fails_on_a_file_the_guard_could_not_read(monkeypatch) -> None:
+    """Release review round 1: the guard's refusal is a failed check, not "cannot check" (which still passes)."""
+    from jav.devtools import preflight
+
+    def unreadable(root, guard):
+        raise lang_guard.UnreadableFile("docs/new.md could not be read: [Errno 13] Access is denied")
+
+    monkeypatch.setattr(lang_guard, "scan", unreadable)
+    assert preflight.lang_guard_status() == (False, "docs/new.md could not be read: [Errno 13] Access is denied "
+                                                    "(the guard cannot pass a file it did not read)")
+
+    def no_git(root, guard):
+        raise lang_guard.LangGuardError("git ls-files: not found")
+
+    monkeypatch.setattr(lang_guard, "scan", no_git)
+    assert preflight.lang_guard_status() == (True, "cannot check (git ls-files: not found)")  # unchanged
 
 
 def test_a_leftover_whose_presence_cannot_be_told_is_not_removed(db, monkeypatch, caplog) -> None:
@@ -170,7 +218,7 @@ def test_the_language_guard_never_passes_a_file_it_could_not_read(tmp_path, monk
 
     monkeypatch.setattr(Path, "read_bytes", read_bytes)
     guard = lang_guard.Guard(version="1", allow=(), baseline={})
-    with pytest.raises(lang_guard.LangGuardError, match="locked.md could not be read"):
+    with pytest.raises(lang_guard.UnreadableFile, match="locked.md could not be read"):
         lang_guard.scan(tmp_path, guard)
     monkeypatch.setattr(lang_guard, "files_to_scan", lambda root: ["gone.md"])
     assert lang_guard.scan(tmp_path, guard) == {}  # a file deleted in the working tree is skipped

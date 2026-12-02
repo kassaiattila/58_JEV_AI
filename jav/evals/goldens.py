@@ -604,8 +604,9 @@ def _result_text(golden: Golden, outcome: Outcome) -> str:
 def unchecked(results: list[Result]) -> dict[str, list[str]]:
     """287 (the owner's report of 2026-12-02): the sets a round could not check. A free round answers only from earlier
     answers, so a set none of whose cases has one gets no result at all, and comparing it with an earlier round says
-    nothing ("the same": nothing then, nothing now). `none`: no case has a result; `partly`: some have none."""
-    measured = [r for r in results if not (r.outcome.refused or r.outcome.error) and r.outcome.cases]
+    nothing ("the same": nothing then, nothing now). `none`: no case has a result (or the set found no case, as the
+    type recognition without the legacy project); `partly`: some have none."""
+    measured = [r for r in results if not (r.outcome.refused or r.outcome.error)]  # a set that found no case: none
     return {"none": [f"{r.golden.key} ({r.outcome.cases} cases)" for r in measured if not r.outcome.answered],
             "partly": [f"{r.golden.key} ({r.outcome.without_result} of {r.outcome.cases})" for r in measured
                        if 0 < r.outcome.without_result < r.outcome.cases]}

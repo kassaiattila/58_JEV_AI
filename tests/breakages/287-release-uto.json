@@ -58,7 +58,7 @@
   {
    "id": "lang-guard-refuses-unread",
    "file": "jav/devtools/lang_guard.py",
-   "old": "            raise LangGuardError(f\"{rel} could not be read: {e}\") from e",
+   "old": "            raise UnreadableFile(f\"{rel} could not be read: {e}\") from e",
    "new": "            continue",
    "tests": [
     "tests/test_release_guard_uto_287.py"
@@ -98,8 +98,8 @@
   {
    "id": "unchecked-skips-refused",
    "file": "jav/evals/goldens.py",
-   "old": "if not (r.outcome.refused or r.outcome.error) and r.outcome.cases]",
-   "new": "if r.outcome.cases or r.outcome.refused]",
+   "old": "measured = [r for r in results if not (r.outcome.refused or r.outcome.error)]",
+   "new": "measured = [r for r in results if r.outcome.cases or r.outcome.refused]",
    "tests": [
     "tests/test_release_guard_uto_287.py"
    ],
@@ -134,6 +134,46 @@
     "tests/test_release_guard_uto_287.py"
    ],
    "why": "the release step names an unchecked set"
+  },
+  {
+   "id": "half-finished-marker-guarded",
+   "file": "jav/runtime/backup.py",
+   "old": "    except OSError as err:\n        log.warning(\"backup: the half-finished backup %s could not be marked either",
+   "new": "    except ZeroDivisionError as err:\n        log.warning(\"backup: the half-finished backup %s could not be marked either",
+   "tests": [
+    "tests/test_release_guard_uto_287.py"
+   ],
+   "why": "a marker that cannot be written never hides the backup's own error"
+  },
+  {
+   "id": "half-finished-marker-warned",
+   "file": "jav/runtime/backup.py",
+   "old": "        log.warning(\"backup: the half-finished backup %s could not be marked either: %s: %s\", dest, type(err).__name__, err)",
+   "new": "        pass",
+   "tests": [
+    "tests/test_release_guard_uto_287.py"
+   ],
+   "why": "a marker that cannot be written is logged"
+  },
+  {
+   "id": "start-up-check-fails-on-unread",
+   "file": "jav/devtools/preflight.py",
+   "old": "        return False, f\"{e} (the guard cannot pass a file it did not read)\"",
+   "new": "        return True, f\"{e} (the guard cannot pass a file it did not read)\"",
+   "tests": [
+    "tests/test_release_guard_uto_287.py"
+   ],
+   "why": "the start-up check fails on a file the guard could not read"
+  },
+  {
+   "id": "unread-is-its-own-error",
+   "file": "jav/devtools/lang_guard.py",
+   "old": "class UnreadableFile(LangGuardError):",
+   "new": "class UnreadableFile(OSError):",
+   "tests": [
+    "tests/test_release_guard_uto_287.py"
+   ],
+   "why": "an unreadable file is the guard's own refusal"
   }
  ]
 }
