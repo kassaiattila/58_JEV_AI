@@ -31,7 +31,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import json
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from decimal import Decimal
@@ -155,12 +155,13 @@ def only_adapter(adapter: JevAdapter) -> Iterator[None]:
 
 
 @contextlib.contextmanager
-def runs_redirected(out: Path) -> Iterator[None]:
-    """The steps' raw run files go to `out`, never to runs/ (they hold stand-in answers, not a measurement)."""
+def runs_redirected(out: Path, modules: Sequence[str] = MODULES_WITH_RUNS_DIR) -> Iterator[None]:
+    """The steps' raw run files go to `out`, never to runs/ (they hold stand-in answers, not a measurement); 288: the
+    measurement round's estimate names its own modules."""
     import importlib
 
     saved = []
-    for name in MODULES_WITH_RUNS_DIR:
+    for name in modules:
         module = importlib.import_module(name)
         saved.append((module, module.RUNS_DIR))
         module.RUNS_DIR = out

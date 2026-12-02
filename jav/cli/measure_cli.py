@@ -266,6 +266,8 @@ def cmd_measure(args: argparse.Namespace) -> int:
         for g in goldens.sets():
             print(f"{g.key:44} {g.layer:10} {'/'.join(g.engines) or 'code':8} {g.count():4} cases  {g.what}")
         return 0
+    if args.estimate:
+        return _estimate(args)
     try:
         options = goldens.Options(engine=args.engine, use_cache=not args.no_cache,
                                   jev_budget_usd=Decimal(args.jev_budget_usd) if args.jev_budget_usd else None,
@@ -277,6 +279,27 @@ def cmd_measure(args: argparse.Namespace) -> int:
         print(exc)
         return 2
     return result.exit_code
+
+
+def _estimate(args: argparse.Namespace) -> int:
+    """288: the free estimate of a paid round (`jav/evals/measure_estimate.py`): it sends nothing and takes no budget."""
+    from jav.evals import goldens, measure_estimate
+
+    if args.jev_budget_usd or args.budget_usd or args.no_cache or args.jev_again:
+        print("the estimate sends nothing: it takes no budget, --no-cache or --jev-again")
+        return 2
+    try:
+        result = measure_estimate.estimate_round(goldens.select(args.golden), engine=args.engine,
+                                                 store_path=Path(args.store) if args.store else None,
+                                                 cache_dir=Path(args.cache_dir) if args.cache_dir else None)
+    except (goldens.UnknownGolden, measure_estimate.EstimateRefused) as exc:
+        print(exc)
+        return 2
+    print()
+    print(measure_estimate.report(result))
+    print()
+    print("An estimate, not a measurement: nothing was sent, and no receipt was written.")
+    return 0
 
 
 def cmd_determinism(args: argparse.Namespace) -> int:
@@ -415,6 +438,9 @@ def register(sub) -> None:
     engine_args(p, measurement=True)
     budget_args(p)
     p.add_argument("--store", help="A separate measurement store (results, to-dos and call log stay out of the work store)")
+    p.add_argument("--estimate", action="store_true", help="the free estimate of a paid round: what each set would call "
+                                                           "and spend; sends nothing (288)")
+    p.add_argument("--cache-dir", help="with --estimate: the JEV answer cache to read (a worktree reads the main folder's)")
     p.set_defaults(fn=cmd_measure)
     p = sub.add_parser("determinism")
     p.add_argument("--arm", choices=["S", "G"], required=True)

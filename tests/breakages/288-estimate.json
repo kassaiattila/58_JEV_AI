@@ -154,6 +154,196 @@
     "tests/test_chat_model_stand_in_288.py"
    ],
    "why": "the email tasks' kept agent names its clearer"
+  },
+  {
+   "id": "keys-withheld",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "    saved = {k: os.environ.pop(k) for k in KEY_VARS if k in os.environ}",
+   "new": "    saved = {}",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "the keys are withheld while the round runs"
+  },
+  {
+   "id": "keys-restored",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "        os.environ.update(saved)",
+   "new": "        pass",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "the keys come back after the round"
+  },
+  {
+   "id": "copy-removed",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "    finally:\n        _remove_copy(copy)",
+   "new": "    finally:\n        pass",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "the store copy is removed"
+  },
+  {
+   "id": "holder-released",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "            calls.release_holder()  # the copy's holder lock",
+   "new": "            pass  # the copy's holder lock",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "the copy's holder lock is let go"
+  },
+  {
+   "id": "gpt-reused-counted",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "            gpt.reused[gpt.golden] = gpt.reused.get(gpt.golden, 0) + 1",
+   "new": "            pass",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "an earlier GPT answer is counted as reused"
+  },
+  {
+   "id": "gpt-live-counted",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "                gpt.calls.append(gpt.current)",
+   "new": "                pass",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "a live GPT call is counted"
+  },
+  {
+   "id": "gpt-chars-noted",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "            call.chars = chars",
+   "new": "            call.chars = 1",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "a GPT request's size is noted"
+  },
+  {
+   "id": "gpt-outside-counted",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "            gpt.outside += 1",
+   "new": "            pass",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "a GPT request outside the call log is counted"
+  },
+  {
+   "id": "gpt-refused-counted",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "            call.refused += 1",
+   "new": "            pass",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "a refused stand-in answer is counted"
+  },
+  {
+   "id": "suggested-has-reservation",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "    return (part[\"upper_usd\"] + part[\"max_reserve_usd\"]).quantize(CENT, rounding=ROUND_CEILING)",
+   "new": "    return part[\"upper_usd\"].quantize(CENT, rounding=ROUND_CEILING)",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "the suggestion leaves room for a reservation"
+  },
+  {
+   "id": "upper-at-most-ratio",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "        upper += Decimal(call.chars) * jev_estimate.TOKENS_PER_CHAR_MAX * price_in",
+   "new": "        upper += Decimal(call.chars) * jev_estimate.TOKENS_PER_CHAR * price_in",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "the upper bound's input ratio"
+  },
+  {
+   "id": "history-prices-output",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "        mean, largest = history.get(call.family, (mean_all, max_all))",
+   "new": "        mean, largest = (mean_all, max_all)",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "the kind's own history prices its output"
+  },
+  {
+   "id": "runs-redirected-all",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "jev_estimate.runs_redirected(out, RAW_RUN_MODULES)",
+   "new": "jev_estimate.runs_redirected(out)",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "every raw-run module is redirected"
+  },
+  {
+   "id": "stray-raw-named",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "            \"written_into_runs\": sorted(p.name for p in after - before)}",
+   "new": "            \"written_into_runs\": []}",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "a raw file still written into runs/ is named"
+  },
+  {
+   "id": "decisions-refused",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "    if engine not in ENGINES:",
+   "new": "    if False:",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "an engine the estimate does not cover is refused"
+  },
+  {
+   "id": "plain-fills-nullable",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "            return plain(filled[0], defs) if filled else None",
+   "new": "            return None",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "a nullable value is filled"
+  },
+  {
+   "id": "plain-one-item",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "range(max(int(schema.get(\"minItems\", 0)), 1))",
+   "new": "range(int(schema.get(\"minItems\", 0)))",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "a list has one item"
+  },
+  {
+   "id": "family-digest",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "_DIGEST = re.compile(r\":[0-9a-f]{8,}.*$\")",
+   "new": "_DIGEST = re.compile(r\":[0-9a-f]{80,}.*$\")",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "the kind of a call drops its digest"
+  },
+  {
+   "id": "command-takes-no-budget",
+   "file": "jav/cli/measure_cli.py",
+   "old": "    if args.jev_budget_usd or args.budget_usd or args.no_cache or args.jev_again:",
+   "new": "    if False:",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "the estimate command takes no budget"
   }
  ]
 }

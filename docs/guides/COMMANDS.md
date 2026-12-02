@@ -16,6 +16,7 @@ pytest tests/                                     # offline tests; a single test
 python smoke_test.py [--jev-budget-usd X]         # venv + keys; with a budget one live JEV call (never outside one)
 python -m jav.cli recall | golden --arm S|G [--synthetic] | determinism --arm S --n 5 | verifier-probe [--no-cache] [--type invoice_foreign]
 python -m jav.cli measure [<golden set> ...] [--list] [--store <copy>]   # every golden set with one command (jav/evals/goldens.py); free from earlier answers, a paid round names one set; it names the sets it could not check
+python -m jav.cli measure --estimate [<golden set> ...] [--store <copy>] [--cache-dir <folder>]   # the free estimate of a paid round: per set, the JEV and GPT calls it would send, their expected and upper cost, the largest reservation and a suggested sub-budget; sends nothing
 # every command that can make paid calls needs --jev-budget-usd / --budget-usd (OpenAI) for a live call; without them only earlier answers count
 # every command that asks AI takes --engine jev|decisions|gpt (configs/engines.json; --no-jev = gpt); a processing command follows the application's engine, a measurement defaults to jev
 python -m jav.cli detect <pdf> | detect-golden | detect-determinism --n 3 | detect-corpus <folder> [--redo-unknown] | detect-sample <folder>

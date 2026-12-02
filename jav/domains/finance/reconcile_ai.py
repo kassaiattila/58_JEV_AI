@@ -528,7 +528,7 @@ def _save(wp_id: str, line: dict[str, Any], engine: str, answer: dict[str, Any],
 @store.one_connection
 def run(wp_id: str, *, engines: Iterable[str], limits: dict[str, Decimal], max_lines: int | None = None,
         use_cache: bool = True, redo: bool = False, stale: bool = False, incoming_only: bool = False,
-        out_dir: Path = RUNS_DIR) -> dict[str, Any]:
+        out_dir: Path | None = None) -> dict[str, Any]:
     """Asks the chosen engines about the package's lines to decide, under the owner's sub-budget (`limits` per
     provider: `jev`, `openai`): only the lines without an answer (all with `redo`) and the kind of payment once per
     partner (`_walk`; `stale`: also the answers of an older question; 158: `incoming_only`: the incoming money alone).
@@ -537,6 +537,7 @@ def run(wp_id: str, *, engines: Iterable[str], limits: dict[str, Decimal], max_l
     (C2c): the asking itself is `ask_lines`, which a pairing case's step uses as business work under its own cap."""
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     scope = f"measure-{stamp}-reconcile-ai"
+    out_dir = out_dir or RUNS_DIR  # 288: read when called, so the free estimate's folder is used
     out_dir.mkdir(parents=True, exist_ok=True)
     raw = out_dir / f"{stamp}_reconcile_ai.jsonl"
     with calls.measurement(scope, limits, reuse=use_cache) as scope, raw.open("w", encoding="utf-8", newline="\n") as fh:
@@ -601,7 +602,7 @@ def _golden_line(case: dict[str, Any]) -> dict[str, Any]:
             **{k: case[k] for k in ("counterparty_name", "description", "memo") if case.get(k)}}
 
 
-def golden(*, engines: Iterable[str], limits: dict[str, Decimal], use_cache: bool = True, out_dir: Path = RUNS_DIR,
+def golden(*, engines: Iterable[str], limits: dict[str, Decimal], use_cache: bool = True, out_dir: Path | None = None,
            earlier_only: bool = False) -> dict[str, Any]:
     """158: the incoming kind question on the invented lines of `configs/golden_credit_kinds.json`, per engine, under the
     owner's sub-budget (`limits` per provider; an engine without one is refused before any call). The raw answers go to
@@ -619,6 +620,7 @@ def golden(*, engines: Iterable[str], limits: dict[str, Decimal], use_cache: boo
     cases = cfg.load("golden_credit_kinds")["cases"]
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     scope = f"measure-{stamp}-credit-kinds-golden"
+    out_dir = out_dir or RUNS_DIR  # 288: read when called, so the free estimate's folder is used
     out_dir.mkdir(parents=True, exist_ok=True)
     raw = out_dir / f"{stamp}_credit_kinds_golden.jsonl"
     score: dict[str, dict[str, Any]] = {}
