@@ -88,11 +88,11 @@ browser side the security headers protect the UI, and the running version is vis
 | Security headers | `jav/service/api.py` `_SecurityHeaders` | see the table in [section 7](execution.md#7-local-service) | `tests/test_security_headers_071.py` |
 | Version | `jav/core/version.py` | see the table in [section 7](execution.md#7-local-service) | `tests/test_version_071.py` |
 
-## 13. Measurement tools outside the command line
+## 13. Measurement tools the service never loads
 
-**Plain-language summary.** Three measurement tools run on their own, outside the command line: a free estimate of a
-paid JEV measurement, a data-extraction measurement on a local case list, and a probe for instructions hidden in
-documents. They measure the production flows and change nothing in them. The September experiments and learning
+**Plain-language summary.** Four measurement tools run apart from the worker and the local service, which never load
+them: a free estimate of a paid JEV measurement, a data-extraction measurement on a local case list, a probe for
+instructions hidden in documents, and the free estimate of a paid `measure` round. They measure the production flows and change nothing in them. The September experiments and learning
 branches (document and email learning, claim assessment, matter review, the legacy-pack runner and the stack trials)
 were removed; the git history keeps them. Teaching a new document type is a production feature
 (`jav/evals/type_teaching.py`, [section 1](process.md#1-the-process-from-an-email-to-a-decision)).

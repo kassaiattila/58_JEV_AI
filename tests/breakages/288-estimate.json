@@ -538,7 +538,7 @@
   {
    "id": "complete-flag",
    "file": "jav/evals/measure_estimate.py",
-   "old": "        s[\"complete\"] = not (s[\"error\"] or s[\"refused\"] or s[\"without_result\"])",
+   "old": "        s[\"complete\"] = not (s[\"error\"] or s[\"refused\"] or s[\"without_result\"] or s[\"no_case\"])",
    "new": "        s[\"complete\"] = True",
    "tests": [
     "tests/test_measure_estimate_288.py"
@@ -568,8 +568,8 @@
   {
    "id": "refused-incomplete",
    "file": "jav/evals/measure_estimate.py",
-   "old": "s[\"complete\"] = not (s[\"error\"] or s[\"refused\"] or s[\"without_result\"])",
-   "new": "s[\"complete\"] = not (s[\"error\"] or s[\"without_result\"])",
+   "old": "        s[\"complete\"] = not (s[\"error\"] or s[\"refused\"] or s[\"without_result\"] or s[\"no_case\"])",
+   "new": "        s[\"complete\"] = not (s[\"error\"] or s[\"without_result\"] or s[\"no_case\"])",
    "tests": [
     "tests/test_measure_estimate_288.py"
    ],
@@ -578,8 +578,8 @@
   {
    "id": "without-result-incomplete",
    "file": "jav/evals/measure_estimate.py",
-   "old": "s[\"complete\"] = not (s[\"error\"] or s[\"refused\"] or s[\"without_result\"])",
-   "new": "s[\"complete\"] = not (s[\"error\"] or s[\"refused\"])",
+   "old": "        s[\"complete\"] = not (s[\"error\"] or s[\"refused\"] or s[\"without_result\"] or s[\"no_case\"])",
+   "new": "        s[\"complete\"] = not (s[\"error\"] or s[\"refused\"] or s[\"no_case\"])",
    "tests": [
     "tests/test_measure_estimate_288.py"
    ],
@@ -634,6 +634,56 @@
     "tests/test_measure_estimate_288.py"
    ],
    "why": "without --store the current store is copied"
+  },
+  {
+   "id": "no-case-incomplete",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "        s[\"complete\"] = not (s[\"error\"] or s[\"refused\"] or s[\"without_result\"] or s[\"no_case\"])",
+   "new": "        s[\"complete\"] = not (s[\"error\"] or s[\"refused\"] or s[\"without_result\"])",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "an AI set that found no case is incomplete"
+  },
+  {
+   "id": "no-case-asks-ai",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "s[\"no_case\"] = bool(s.get(\"asks_ai\") and not s[\"cases\"]",
+   "new": "s[\"no_case\"] = bool(False and not s[\"cases\"]",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "an AI set that found no case is named"
+  },
+  {
+   "id": "holder-rmdir-told",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "            log.warning(\"estimate: the empty folder %s could not be removed (%s: %s)\", holders, type(exc).__name__, exc)",
+   "new": "            pass",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "an empty holder folder that cannot be removed is told"
+  },
+  {
+   "id": "broken-is-not-no-case",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "and not s[\"cases\"] and not (s[\"error\"] or s[\"refused\"]))",
+   "new": "and not s[\"cases\"] and not s[\"refused\"])",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "a set that broke off is not one that found no case"
+  },
+  {
+   "id": "jev-cache-own-patch",
+   "file": "tests/conftest.py",
+   "old": "def _no_real_jev_cache(tmp_path_factory):\n    \"\"\"265 (code review X-28): a test never reads or writes the real JEV cache (`runs/cache/`: JEV's answers about real\n    documents, bought with money), as the OCR cache above; an empty temporary folder per test. A test giving its own\n    folder keeps it. 288 (review): its own patch, so a test that undoes its `monkeypatch` midway (`monkeypatch.undo()`)\n    still has the temporary folder (a test emptied the real one that way).\"\"\"\n    from jav.ai import jev, jev_version\n    from jav.core import config\n\n    folder = tmp_path_factory.mktemp(\"jev-cache\")\n    with pytest.MonkeyPatch.context() as own:\n        for module in (jev, jev_version, config):\n            own.setattr(module, \"CACHE_DIR\", folder)",
+   "new": "def _no_real_jev_cache(tmp_path_factory, monkeypatch):\n    \"\"\"265 (code review X-28): a test never reads or writes the real JEV cache (`runs/cache/`: JEV's answers about real\n    documents, bought with money), as the OCR cache above; an empty temporary folder per test. A test giving its own\n    folder keeps it. 288 (review): its own patch, so a test that undoes its `monkeypatch` midway (`monkeypatch.undo()`)\n    still has the temporary folder (a test emptied the real one that way).\"\"\"\n    from jav.ai import jev, jev_version\n    from jav.core import config\n\n    folder = tmp_path_factory.mktemp(\"jev-cache\")\n    with pytest.MonkeyPatch.context() as own:\n        for module in (jev, jev_version, config):\n            monkeypatch.setattr(module, \"CACHE_DIR\", folder)",
+   "tests": [
+    "tests/test_tests_jev_cache_265.py"
+   ],
+   "why": "a test's monkeypatch.undo() never brings the real JEV cache back"
   }
  ]
 }

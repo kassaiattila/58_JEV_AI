@@ -114,6 +114,7 @@ def test_a_round_counts_what_a_paid_round_would_send_and_sends_nothing(work) -> 
     saved = json.loads((out / "estimate.json").read_text(encoding="utf-8"))
     assert saved["head"]["measurement"] is False and saved["head"]["jev_model"] == MODEL
     assert "| rules:invented | 5 | 1 / 2 |" in (out / "estimate.md").read_text(encoding="utf-8")
+    assert "no history: openai:est_site" in (out / "estimate.md").read_text(encoding="utf-8")
     assert measure_estimate.WITHHELD_NOTE in (out / "estimate.log").read_text(encoding="utf-8")
     assert not config.RUNS_DIR.exists() or not list(config.RUNS_DIR.glob("*_measure*"))  # no receipt, no round log
 
@@ -237,17 +238,30 @@ def test_a_refused_set_or_one_with_cases_without_a_result_is_incomplete(work) ->
     source, cache, out = work
     refused = goldens.Golden(key="rules:refused", layer="rules", owner="rule_proposal", what="refused", engines=("jev",),
                              count=lambda: 1, measure=lambda o: goldens.Outcome(refused="it needs JEV"), module=__name__)
+    asking = _set("rules:short", jev_states=[{"text": "short new"}], gpt_prompts=[])
+
+    def failed_once(options):
+        asking.measure(options)  # one JEV question, so its figures are not 0
+        return goldens.Outcome(cases=3, answered=2)
+
     short = goldens.Golden(key="rules:short", layer="rules", owner="rule_proposal", what="a case failed",
-                           engines=("jev",), count=lambda: 3, measure=lambda o: goldens.Outcome(cases=3, answered=2),
-                           module=__name__)
+                           engines=("jev",), count=lambda: 3, measure=failed_once, module=__name__)
+    unfound = goldens.Golden(key="types:unfound", layer="type", owner="flow_detect", what="no case found",
+                             engines=("jev",), count=lambda: 0, measure=lambda o: goldens.Outcome(), module=__name__)
+    code_only = goldens.Golden(key="rules:code", layer="rules", owner="rule_proposal", what="code alone", engines=(),
+                               count=lambda: 0, measure=lambda o: goldens.Outcome(), module=__name__)
     fine = _set("rules:fine", jev_states=[{"text": "new"}], gpt_prompts=[])
-    result = estimate_round([refused, short, fine], store_path=source, cache_dir=cache, out=out)
+    result = estimate_round([refused, short, unfound, code_only, fine], store_path=source, cache_dir=cache, out=out)
     rows = {r["key"]: r for r in result["sets"]}
-    assert [rows[k]["complete"] for k in ("rules:refused", "rules:short", "rules:fine")] == [False, False, True]
-    assert rows["rules:short"]["without_result"] == 1
+    assert "rules:code" not in rows  # code alone asks no AI: the estimate does not run it
+    assert [rows[k]["complete"] for k in ("rules:refused", "rules:short", "types:unfound", "rules:fine")] \
+        == [False, False, False, True]
+    assert rows["rules:short"]["without_result"] == 1 and rows["rules:short"]["suggested"]["jev_usd"] > 0
+    assert rows["types:unfound"]["no_case"] and not rows["rules:fine"]["no_case"]
     text = measure_estimate.report(result)
     assert "incomplete, not in the total; refused: it needs JEV" in text
     assert "1 cases without a result: the calls after their failure are not counted" in text
+    assert "| types:unfound | 0 |" in text and "no case found: is the legacy project reachable (JAV_LEGACY_ROOT)?" in text
     assert text.splitlines()[-1].endswith(f"| {rows['rules:fine']['suggested']['jev_usd']} / 0 | |")
     assert measure_estimate.incomplete(result)
 
@@ -305,6 +319,24 @@ def test_a_copy_that_cannot_be_removed_is_named(work, monkeypatch, caplog) -> No
     assert measure_estimate.incomplete(result)
     assert f"Not removed, it holds personal data (remove it by hand): {out / measure_estimate.STORE_COPY}" in \
         measure_estimate.report(result)
+
+
+def test_an_empty_holder_folder_that_cannot_be_removed_is_told(tmp_path, monkeypatch, caplog) -> None:
+    copy = tmp_path / measure_estimate.STORE_COPY
+    copy.write_bytes(b"")
+    holders = tmp_path / calls.HOLDER_DIR
+    holders.mkdir()
+    real_rmdir = Path.rmdir
+
+    def rmdir(self):
+        if self.name == calls.HOLDER_DIR:
+            raise PermissionError(13, "The folder is in use", str(self))
+        return real_rmdir(self)
+
+    monkeypatch.setattr(Path, "rmdir", rmdir)
+    assert measure_estimate._remove_copy(copy) == []  # an empty folder holds nothing personal
+    assert not copy.exists() and holders.is_dir()
+    assert f"the empty folder {holders} could not be removed (PermissionError" in caplog.text
 
 
 def test_a_copy_that_stops_half_way_is_removed(work, monkeypatch) -> None:
@@ -384,6 +416,8 @@ def test_a_set_that_breaks_is_named_and_the_others_go_on(work) -> None:
     assert [s["key"] for s in sets] == ["rules:broken", "rules:exit", "rules:fine"]  # one asking no AI is free: not run
     assert sets[0]["error"] == "ValueError: the invented set broke" and sets[1]["error"] == "SystemExit: 3"
     assert [x["complete"] for x in sets] == [False, False, True]
+    assert not any(x["no_case"] for x in sets)  # a set that broke off is not one that found no case
+    assert "no case found" not in measure_estimate.report({"sets": sets})
     assert sets[2]["jev"]["cached"] == 1 and sets[2]["suggested"] == {"jev_usd": 0, "openai_usd": 0}
     assert "ValueError: the invented set broke" in (out / "estimate.log").read_text(encoding="utf-8")
 
