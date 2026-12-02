@@ -403,6 +403,8 @@ def lang_guard_status() -> tuple[bool, str]:
     try:
         guard = lang_guard.load_guard(PROJECT_ROOT)
         counts = lang_guard.scan(PROJECT_ROOT, guard)
+    except lang_guard.UnreadableFile as e:  # 287: a file it could not read is never passed (the guard ran)
+        return False, f"{e} (the guard cannot pass a file it did not read)"
     except lang_guard.LangGuardError as e:
         return True, f"cannot check ({e})"
     over = lang_guard.excess(counts, guard)

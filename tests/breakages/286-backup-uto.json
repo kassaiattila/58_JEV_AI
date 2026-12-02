@@ -158,8 +158,8 @@
   {
    "id": "command-says-not-removed",
    "file": "jav/cli/maintenance_cli.py",
-   "old": "            print(f\"warning: the old backup {name} in {Path(place['dir']).parent} could not be removed (a file open in it?); \"\n                  \"it stays\")",
-   "new": "            pass",
+   "old": "                print(f\"warning: the old backup {name} in {where} could not be removed (a file open in it?); it stays\")",
+   "new": "                pass",
    "tests": [
     "tests/test_backup_extra_286.py"
    ],
@@ -238,8 +238,8 @@
   {
    "id": "command-names-the-place",
    "file": "jav/cli/maintenance_cli.py",
-   "old": "in {Path(place['dir']).parent} could not be removed",
-   "new": "could not be removed",
+   "old": "in {where} could not be removed (a file open in it?); it stays",
+   "new": "could not be removed (a file open in it?); it stays",
    "tests": [
     "tests/test_backup_extra_286.py"
    ],

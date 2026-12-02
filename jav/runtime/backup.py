@@ -320,10 +320,11 @@ def _local(root: Path, *, with_burr: bool, keep: int, docs_root: Path | None = N
             manifest["error"] = "; ".join(f"{x['file']}: {x['integrity']}" for x in files
                                           if x["integrity"] != "ok" and x.get("part") != FURTHER)
         (dest / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
-    except BaseException:
+    except BaseException as exc:
         # 066: remove a half-finished backup (it would not count for retention); 287: renamed first, so a removal that
         # stops half way leaves no stamp-named folder without its manifest (one that counted as a good backup)
-        _remove(dest)
+        if not _remove(dest):
+            _mark_half_finished(dest, kind, exc)
         raise
     stuck: list[str] = []  # release review F2: the old backups the pruning could not remove, recorded, never silent
     if manifest["ok"]:
@@ -793,20 +794,35 @@ def _remove(old: Path, stuck: list[str] | None = None) -> bool:
     return True
 
 
+def _mark_half_finished(dest: Path, kind: str, exc: BaseException) -> None:
+    """287 (T-release-guard-uto-287): a half-finished new backup that cannot be renamed (a file open in it) keeps its
+    stamp name; a manifest that says it failed makes the failed backups' cap remove it later, instead of a folder
+    without a manifest counting as a good backup."""
+    log.warning("backup: the half-finished backup %s could not be removed; it is marked as failed: %s: %s", dest,
+                type(exc).__name__, exc)
+    try:
+        (dest / "manifest.json").write_text(json.dumps({"created_at": _now(), "dir": str(dest), "kind": kind, "ok": False,
+                                                        "error": f"half-finished: {type(exc).__name__}: {exc}"},
+                                                       ensure_ascii=False, indent=2), encoding="utf-8")
+    except OSError as err:
+        log.warning("backup: the half-finished backup %s could not be marked either: %s: %s", dest, type(err).__name__, err)
+
+
 def _sweep(path: Path, stuck: list[str] | None) -> bool:
     """287: a leftover removed (a renamed old backup, a stale `.part` copy); one that cannot be removed yet stays for a
     later run, with a warning, and its name goes into `stuck`."""
     try:
         shutil.rmtree(path)
     except OSError as exc:
+        unknown = ""
         try:
             gone = not path.exists() and path.parent.is_dir()
-        except OSError:
-            gone = False
+        except OSError as err:  # whether it is still there cannot be told: it is not counted as removed
+            gone, unknown = False, f" (whether it is still there could not be told: {type(err).__name__}: {err})"
         if gone:
             return True  # another run removed it meanwhile (a second location out of reach is no removal)
-        log.warning("backup: the leftover %s could not be removed yet, a later backup tries again: %s: %s", path,
-                    type(exc).__name__, exc)
+        log.warning("backup: the leftover %s could not be removed yet, a later backup tries again: %s: %s%s", path,
+                    type(exc).__name__, exc, unknown)
         if stuck is not None:
             stuck.append(path.name)
         return False

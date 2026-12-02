@@ -601,6 +601,17 @@ def _result_text(golden: Golden, outcome: Outcome) -> str:
             f"{share}{missing}{failed}")
 
 
+def unchecked(results: list[Result]) -> dict[str, list[str]]:
+    """287 (the owner's report of 2026-12-02): the sets a round could not check. A free round answers only from earlier
+    answers, so a set none of whose cases has one gets no result at all, and comparing it with an earlier round says
+    nothing ("the same": nothing then, nothing now). `none`: no case has a result (or the set found no case, as the
+    type recognition without the legacy project); `partly`: some have none."""
+    measured = [r for r in results if not (r.outcome.refused or r.outcome.error)]  # a set that found no case: none
+    return {"none": [f"{r.golden.key} ({r.outcome.cases} cases)" for r in measured if not r.outcome.answered],
+            "partly": [f"{r.golden.key} ({r.outcome.without_result} of {r.outcome.cases})" for r in measured
+                       if 0 < r.outcome.without_result < r.outcome.cases]}
+
+
 def _exit_code(results: list[Result]) -> int:
     """1: a set broke off, or a code-only set got a case wrong (a model's wrong answer is not a failure); 3: a case
     without a result, so the figures are not comparable; 2: nothing was measured; 0 otherwise."""
@@ -665,6 +676,12 @@ def measure_round(selected: list[Golden], options: Options, *, runs_dir: Path | 
             raw = tuple(sorted({p.name for p in runs_dir.glob("*.jsonl")} - before))
             results.append(Result(golden, outcome, raw, round(time.perf_counter() - t0, 1)))
             print(_result_text(golden, outcome), flush=True)
+    head["unchecked"] = left = unchecked(results)
+    if left["none"]:
+        print("\nNot checked at all (no case has a result; a free round needs earlier answers, a paid round with a "
+              f"sub-budget measures it): {', '.join(left['none'])}")
+    if left["partly"]:
+        print(f"Partly checked (cases without a result): {', '.join(left['partly'])}")
     lines = [head] + [{"key": r.golden.key, "layer": r.golden.layer, "owner": r.golden.owner,
                        "engines": list(r.golden.engines), "seconds": r.seconds, "raw": list(r.raw),
                        "without_result": r.outcome.without_result,
