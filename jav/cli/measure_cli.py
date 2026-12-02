@@ -268,6 +268,9 @@ def cmd_measure(args: argparse.Namespace) -> int:
         return 0
     if args.estimate:
         return _estimate(args)
+    if args.cache_dir:
+        print("--cache-dir is read by the estimate alone (--estimate); a measurement answers from its own JEV cache")
+        return 2
     try:
         options = goldens.Options(engine=args.engine, use_cache=not args.no_cache,
                                   jev_budget_usd=Decimal(args.jev_budget_usd) if args.jev_budget_usd else None,

@@ -538,7 +538,7 @@
   {
    "id": "complete-flag",
    "file": "jav/evals/measure_estimate.py",
-   "old": "        s[\"complete\"] = not (s[\"error\"] or s[\"refused\"])",
+   "old": "        s[\"complete\"] = not (s[\"error\"] or s[\"refused\"] or s[\"without_result\"])",
    "new": "        s[\"complete\"] = True",
    "tests": [
     "tests/test_measure_estimate_288.py"
@@ -554,6 +554,86 @@
     "tests/test_measure_estimate_288.py"
    ],
    "why": "an incomplete set is out of the total"
+  },
+  {
+   "id": "native-schema-counted",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "        chars += len(json.dumps(params.output_object.json_schema, ensure_ascii=False))",
+   "new": "        chars += 0",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "a native answer's schema counts in the request"
+  },
+  {
+   "id": "refused-incomplete",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "s[\"complete\"] = not (s[\"error\"] or s[\"refused\"] or s[\"without_result\"])",
+   "new": "s[\"complete\"] = not (s[\"error\"] or s[\"without_result\"])",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "a refused set is incomplete"
+  },
+  {
+   "id": "without-result-incomplete",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "s[\"complete\"] = not (s[\"error\"] or s[\"refused\"] or s[\"without_result\"])",
+   "new": "s[\"complete\"] = not (s[\"error\"] or s[\"refused\"])",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "a set with cases without a result is incomplete"
+  },
+  {
+   "id": "current-call-reset",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "                finally:\n                    gpt.current = None",
+   "new": "                finally:\n                    pass",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "a request after a counted call is not added to it"
+  },
+  {
+   "id": "outside-incomplete",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "bool(result.get(\"outside_call_log\"))",
+   "new": "False",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "a GPT request outside the call log makes the estimate incomplete"
+  },
+  {
+   "id": "stray-incomplete",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "or bool(result.get(\"written_into_runs\"))",
+   "new": "or False",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "a stray raw file makes the estimate incomplete"
+  },
+  {
+   "id": "cache-dir-only-estimate",
+   "file": "jav/cli/measure_cli.py",
+   "old": "    if args.cache_dir:\n        print(",
+   "new": "    if False:\n        print(",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "--cache-dir is refused without --estimate"
+  },
+  {
+   "id": "default-store-current",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "    source = Path(store_path) if store_path else store.current_path()",
+   "new": "    source = Path(store_path) if store_path else Path(\"none.sqlite\")",
+   "tests": [
+    "tests/test_measure_estimate_288.py"
+   ],
+   "why": "without --store the current store is copied"
   }
  ]
 }

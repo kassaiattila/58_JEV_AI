@@ -63,7 +63,7 @@ def _set(key: str, *, jev_states: list[dict], gpt_prompts: list[str], engines=("
                                run_id=scope)
             for state in jev_states:
                 jev.get_adapter().ask("est-q", state, NOUL, run_id=scope)
-        return goldens.Outcome(cases=len(jev_states) + len(gpt_prompts), answered=1)
+        return goldens.Outcome(cases=len(jev_states) + len(gpt_prompts), answered=len(jev_states) + len(gpt_prompts))
 
     return goldens.Golden(key=key, layer="rules", owner="rule_proposal", what="an invented set", engines=engines,
                           count=lambda: 1, measure=measure, module=__name__)
@@ -144,7 +144,7 @@ def test_the_native_evidence_beside_the_store_goes_with_its_copy(work) -> None:
 
     def measure(options):
         SEEN["native"] = (store.current_path().parent / "native" / "readings" / "r1" / "bundle.json").is_file()
-        return goldens.Outcome(cases=1)
+        return goldens.Outcome(cases=1, answered=1)
 
     reads = goldens.Golden(key="rules:native", layer="rules", owner="rule_proposal", what="reads native evidence",
                            engines=("jev",), count=lambda: 1, measure=measure, module=__name__)
@@ -178,7 +178,7 @@ def test_a_request_counts_its_instructions_once(work) -> None:
             with calls.measurement(f"measure-test-{key}", {"openai": options.budget_usd}) as scope:
                 gpt_answer.ask("est_once", "the same note", Answer, instructions=instructions, max_output_tokens=50,
                                run_id=scope)
-            return goldens.Outcome(cases=1)
+            return goldens.Outcome(cases=1, answered=1)
 
         return goldens.Golden(key=key, layer="rules", owner="rule_proposal", what="asks once", engines=("jev",),
                               count=lambda: 1, measure=measure, module=__name__)
@@ -186,6 +186,77 @@ def test_a_request_counts_its_instructions_once(work) -> None:
     short, long = estimate_round([asking("rules:short", "a" * 10), asking("rules:long", "a" * 110)], store_path=source,
                                  cache_dir=cache, out=out)["sets"]
     assert long["gpt"]["live_chars"] - short["gpt"]["live_chars"] == 100
+
+
+class Small(BaseModel):
+    code: str
+
+
+class Large(BaseModel):
+    code: str
+    a_much_longer_field_name_for_the_schema: str | None
+    another_field: list[int]
+
+
+def _sent_schema(model: type[BaseModel]) -> dict:
+    """The native answer schema Pydantic AI sends for `model`, as `gpt_answer` asks (strict)."""
+    from pydantic_ai import Agent, NativeOutput
+    from pydantic_ai.messages import ModelResponse, TextPart
+    from pydantic_ai.models.function import FunctionModel
+
+    seen: dict = {}
+
+    def respond(messages, info):
+        seen["schema"] = info.model_request_parameters.output_object.json_schema
+        return ModelResponse(parts=[TextPart(json.dumps(plain(seen["schema"])))])
+
+    Agent(FunctionModel(respond), output_type=NativeOutput(model, strict=True)).run_sync("x")
+    return seen["schema"]
+
+
+def test_a_native_answer_s_schema_is_counted_in_the_request(work) -> None:
+    source, cache, out = work
+
+    def asking(key: str, model: type[BaseModel]) -> goldens.Golden:
+        def measure(options):
+            with calls.measurement(f"measure-test-{key}", {"openai": options.budget_usd}) as scope:
+                gpt_answer.ask(f"est_{key[6:]}", "the same note", model, instructions="Read it.", max_output_tokens=50,
+                               run_id=scope)
+            return goldens.Outcome(cases=1, answered=1)
+
+        return goldens.Golden(key=key, layer="rules", owner="rule_proposal", what="a schema", engines=("jev",),
+                              count=lambda: 1, measure=measure, module=__name__)
+
+    small, large = estimate_round([asking("rules:small", Small), asking("rules:large", Large)], store_path=source,
+                                  cache_dir=cache, out=out)["sets"]
+    sent = [len(json.dumps(_sent_schema(m), ensure_ascii=False)) for m in (Small, Large)]
+    assert large["gpt"]["live_chars"] - small["gpt"]["live_chars"] == sent[1] - sent[0] > 0
+
+
+def test_a_refused_set_or_one_with_cases_without_a_result_is_incomplete(work) -> None:
+    source, cache, out = work
+    refused = goldens.Golden(key="rules:refused", layer="rules", owner="rule_proposal", what="refused", engines=("jev",),
+                             count=lambda: 1, measure=lambda o: goldens.Outcome(refused="it needs JEV"), module=__name__)
+    short = goldens.Golden(key="rules:short", layer="rules", owner="rule_proposal", what="a case failed",
+                           engines=("jev",), count=lambda: 3, measure=lambda o: goldens.Outcome(cases=3, answered=2),
+                           module=__name__)
+    fine = _set("rules:fine", jev_states=[{"text": "new"}], gpt_prompts=[])
+    result = estimate_round([refused, short, fine], store_path=source, cache_dir=cache, out=out)
+    rows = {r["key"]: r for r in result["sets"]}
+    assert [rows[k]["complete"] for k in ("rules:refused", "rules:short", "rules:fine")] == [False, False, True]
+    assert rows["rules:short"]["without_result"] == 1
+    text = measure_estimate.report(result)
+    assert "incomplete, not in the total; refused: it needs JEV" in text
+    assert "1 cases without a result: the calls after their failure are not counted" in text
+    assert text.splitlines()[-1].endswith(f"| {rows['rules:fine']['suggested']['jev_usd']} / 0 | |")
+    assert measure_estimate.incomplete(result)
+
+
+def test_without_a_store_named_the_estimate_copies_the_current_one(work) -> None:
+    source, cache, out = work
+    with store.use_store(source):
+        result = estimate_round([_set("rules:fine", jev_states=[], gpt_prompts=[])], cache_dir=cache, out=out)
+    assert result["head"]["store"] == str(source)
 
 
 def test_a_tool_answer_is_stood_in_too(work) -> None:
@@ -199,7 +270,7 @@ def test_a_tool_answer_is_stood_in_too(work) -> None:
                          max_cost_usd=Decimal("0.05"), budget_scope=scope,
                          fn=lambda: calls.Outcome(response=Agent(config.openai_chat_model(), output_type=Answer)
                                                   .run_sync("a note").output.model_dump()))
-        return goldens.Outcome(cases=1)
+        return goldens.Outcome(cases=1, answered=1)
 
     tool = goldens.Golden(key="rules:tool", layer="rules", owner="rule_proposal", what="a tool answer", engines=("jev",),
                           count=lambda: 1, measure=measure, module=__name__)
@@ -263,7 +334,7 @@ def test_the_native_path_s_own_jev_adapter_is_stood_in_and_counted(work, tmp_pat
         made = engine.judge_adapter("jev")(cache_dir=native)
         made.ask("est-q", {"text": "native seeded"}, NOUL)
         made.ask("est-q", {"text": "native new"}, NOUL)
-        return goldens.Outcome(cases=1)
+        return goldens.Outcome(cases=1, answered=1)
 
     reads = goldens.Golden(key="facts:invented", layer="datapoints", owner="native", what="the native path",
                            engines=("jev",), count=lambda: 1, measure=measure, module=__name__)
@@ -308,7 +379,7 @@ def test_a_set_that_breaks_is_named_and_the_others_go_on(work) -> None:
     leaving = goldens.Golden(key="rules:exit", layer="rules", owner="rule_proposal", what="exits", engines=("jev",),
                              count=lambda: 1, measure=leave, module=__name__)
     free = goldens.Golden(key="rules:code", layer="rules", owner="rule_proposal", what="code only", engines=(),
-                          count=lambda: 1, measure=lambda o: goldens.Outcome(cases=1), module=__name__)
+                          count=lambda: 1, measure=lambda o: goldens.Outcome(cases=1, answered=1), module=__name__)
     sets = estimate_round([broken, free, leaving, fine], store_path=source, cache_dir=cache, out=out)["sets"]
     assert [s["key"] for s in sets] == ["rules:broken", "rules:exit", "rules:fine"]  # one asking no AI is free: not run
     assert sets[0]["error"] == "ValueError: the invented set broke" and sets[1]["error"] == "SystemExit: 3"
@@ -328,7 +399,7 @@ def test_a_stand_in_answer_the_call_refuses_is_counted(work) -> None:
         with calls.measurement("measure-test-strict", {"openai": options.budget_usd}) as scope:
             gpt_answer.ask("est_strict", "a number", Strict, instructions="Give the number.", max_output_tokens=50,
                            run_id=scope)
-        return goldens.Outcome(cases=1)
+        return goldens.Outcome(cases=1, answered=1)
 
     strict = goldens.Golden(key="rules:strict", layer="rules", owner="rule_proposal", what="refuses the stand-in",
                             engines=("jev",), count=lambda: 1, measure=measure, module=__name__)
@@ -343,12 +414,12 @@ def test_a_raw_file_still_written_into_runs_is_named(work) -> None:
     def measure(options):
         config.RUNS_DIR.mkdir(parents=True, exist_ok=True)
         (config.RUNS_DIR / "20261202_000000_stray.jsonl").write_text("{}\n", encoding="utf-8")
-        return goldens.Outcome(cases=1)
+        return goldens.Outcome(cases=1, answered=1)
 
     stray = goldens.Golden(key="rules:stray", layer="rules", owner="rule_proposal", what="writes into runs",
                            engines=("jev",), count=lambda: 1, measure=measure, module=__name__)
     result = estimate_round([stray], store_path=source, cache_dir=cache, out=out)
-    assert result["written_into_runs"] == ["20261202_000000_stray.jsonl"]
+    assert result["written_into_runs"] == ["20261202_000000_stray.jsonl"] and measure_estimate.incomplete(result)
     assert "Raw files written into runs/ meanwhile: 20261202_000000_stray.jsonl" in measure_estimate.report(result)
 
 
@@ -358,13 +429,16 @@ def test_a_gpt_request_outside_the_call_log_is_counted(work) -> None:
     def measure(options):
         from pydantic_ai import Agent, NativeOutput
 
+        with calls.measurement("measure-test-before", {"openai": options.budget_usd}) as scope:  # a counted call first
+            gpt_answer.ask("est_site", "a note", Answer, instructions="Read it.", max_output_tokens=50, run_id=scope)
         Agent(config.openai_chat_model(), output_type=NativeOutput(Answer)).run_sync("around the call log")
-        return goldens.Outcome(cases=1)
+        return goldens.Outcome(cases=1, answered=1)
 
     around = goldens.Golden(key="rules:around", layer="rules", owner="rule_proposal", what="skips calls.invoke",
                             engines=("jev",), count=lambda: 1, measure=measure, module=__name__)
     result = estimate_round([around], store_path=source, cache_dir=cache, out=out)
-    assert result["outside_call_log"] == 1 and result["sets"][0]["gpt"]["live"] == 0
+    assert result["outside_call_log"] == 1 and result["sets"][0]["gpt"]["live"] == 1  # not added to the counted call
+    assert measure_estimate.incomplete(result)
     assert "GPT requests outside the call log: 1" in measure_estimate.report(result)
 
 
@@ -392,6 +466,8 @@ def test_the_command_says_a_refusal(capsys, tmp_path) -> None:
     assert f"no store at {named}" in capsys.readouterr().out
     assert main(["measure", "--estimate", "nothing:like:this"]) == 2
     assert "no golden set named nothing:like:this" in capsys.readouterr().out
+    assert main(["measure", "reconcile:credit_kinds", "--cache-dir", str(tmp_path)]) == 2  # only the estimate reads it
+    assert "--cache-dir is read by the estimate alone" in capsys.readouterr().out
 
 
 def test_the_command_runs_the_estimate_and_prints_its_report(capsys, monkeypatch, tmp_path) -> None:
@@ -481,6 +557,18 @@ def test_every_module_writing_raw_runs_is_redirected() -> None:
         if re.search(r"RUNS_DIR\s*/|or RUNS_DIR|= RUNS_DIR\b", text):
             found.add(".".join(path.relative_to(ROOT).with_suffix("").parts))
     assert found - own == set(measure_estimate.RAW_RUN_MODULES)
-    bound = [m for m in measure_estimate.RAW_RUN_MODULES
-             if re.search(r"Path\s*=\s*RUNS_DIR\b", (ROOT / (m.replace(".", "/") + ".py")).read_text(encoding="utf-8"))]
-    assert bound == []  # a parameter's default bound when the module loaded would not follow the redirect
+    import importlib
+    import inspect
+
+    bound = []
+    for name in measure_estimate.RAW_RUN_MODULES:
+        module = importlib.import_module(name)
+        # the runs folder as it was when the module loaded too (another test may have loaded it under a redirect)
+        runs = {config.RUNS_DIR.resolve(), Path(getattr(module, "RUNS_DIR", config.RUNS_DIR)).resolve()}
+        for fname, fn in inspect.getmembers(module, inspect.isfunction):
+            for p in inspect.signature(fn).parameters.values():
+                if isinstance(p.default, Path) and runs & {p.default.resolve(), *p.default.resolve().parents}:
+                    bound.append(f"{name}.{fname}({p.name})")
+    # a parameter's default bound when the module loaded would not follow the redirect; the synthetic cases' input
+    # PDFs are no measurement's output: they are written where the free round writes them (`evals.SYNTHETIC_DIR`)
+    assert bound == ["jav.evals.evals.load_synthetic_cases(out_dir)"]

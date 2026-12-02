@@ -401,8 +401,8 @@ def _run(selected: list[goldens.Golden], engine: str, model: str, cache_dir: Pat
                 with contextlib.redirect_stdout(fh), contextlib.redirect_stderr(fh):
                     outcome = goldens.measure_one(golden, options)  # one that breaks: an error row
                 seconds = round(time.perf_counter() - t0, 1)
-                sets.append({"key": golden.key, "cases": outcome.cases, "refused": outcome.refused,
-                             "error": outcome.error, "seconds": seconds})
+                sets.append({"key": golden.key, "cases": outcome.cases, "without_result": outcome.without_result,
+                             "refused": outcome.refused, "error": outcome.error, "seconds": seconds})
                 print(f"{golden.key}: estimated ({seconds} s)", flush=True)
         finally:
             calls.release_holder()  # the copy's holder lock, so the copy and its folder can be removed
@@ -414,14 +414,19 @@ def _run(selected: list[goldens.Golden], engine: str, model: str, cache_dir: Pat
         s["jev"] = {k: jev.get(s["key"], empty_jev)[k] for k in empty_jev}
         s["gpt"] = _gpt_summary([c for c in gpt.calls if c.golden == s["key"]], gpt.reused.get(s["key"], 0), history)
         s["suggested"] = {"jev_usd": _suggested(s["jev"]), "openai_usd": _suggested(s["gpt"])}
-        s["complete"] = not (s["error"] or s["refused"])  # its figures count only what ran before it stopped
+        # its figures count only what ran before it stopped; a case without a result failed somewhere, and the calls
+        # after that point are not counted either
+        s["complete"] = not (s["error"] or s["refused"] or s["without_result"])
     return {"sets": sets, "outside_call_log": gpt.outside,
             "written_into_runs": sorted(p.name for p in after - before)}
 
 
 def incomplete(result: dict[str, Any]) -> bool:
-    """Whether the estimate falls short: a set broke off or was refused, or a copy holding personal data stays."""
-    return bool(result.get("not_removed")) or any(not s.get("complete", True) for s in result["sets"])
+    """Whether the estimate falls short: a set broke off, was refused or left cases without a result, a GPT request
+    went outside the call log (its cost is in no set), a raw file of stand-in answers landed in runs/ (a report would
+    take it for the latest run), or a copy holding personal data stays."""
+    return (bool(result.get("not_removed")) or bool(result.get("outside_call_log"))
+            or bool(result.get("written_into_runs")) or any(not s.get("complete", True) for s in result["sets"]))
 
 
 def report(result: dict[str, Any]) -> str:
@@ -432,6 +437,8 @@ def report(result: dict[str, Any]) -> str:
     for s in result["sets"]:
         j, g, sug = s["jev"], s["gpt"], s["suggested"]
         note = "; ".join(x for x in (not s.get("complete", True) and "incomplete, not in the total",
+                                     s.get("without_result") and f"{s['without_result']} cases without a result: the "
+                                                                 "calls after their failure are not counted",
                                      s["refused"] and f"refused: {s['refused']}", s["error"] and f"error: {s['error']}",
                                      g["refused_stand_ins"] and f"{g['refused_stand_ins']} stand-in answers refused",
                                      g["without_history"] and f"no history: {', '.join(g['without_history'])}") if x)
