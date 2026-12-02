@@ -80,7 +80,7 @@ def ui_sources_newest(ui_root: Path) -> tuple[float, str] | None:
             except OSError as exc:  # its time is unknown: said, and the others still count
                 log.warning("version: the UI source %s could not be read (%s: %s)", path, type(exc).__name__, exc)
                 continue
-            if path.is_file() and (newest is None or st.st_mtime > newest[0]):
+            if newest is None or st.st_mtime > newest[0]:  # a folder is walked, so only files are here
                 newest = (st.st_mtime, path.relative_to(ui_root).as_posix())
     return newest
 
