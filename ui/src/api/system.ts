@@ -87,10 +87,12 @@ export interface EngineSetting { engine: Engine; actor: string | null; updated_a
 /** 057: watched work folder (modelled on the legacy V4 „Figyelt mappák” (Watched folders)). */
 /** 289: the owner's overall budget of one paid budget (OpenAI, which OpenAI Decisions also spends; JEV; Azure): what
  *  is set (null: none, nothing checked), spent in the call log, on other store copies and by correction, held for
- *  calls of unknown cost, and what is left; amounts as the service writes them (text). */
+ *  calls of unknown cost, reserved for the queued and running runs (298: their budgets not spent yet), and what is
+ *  left; amounts as the service writes them (text). */
 export interface OverallBudget {
   budget: string; label: string; total_usd: string | null; version: number | null;
-  spent_here_usd: string; spent_elsewhere_usd: string; corrections_usd: string; held_usd: string; left_usd: string | null;
+  spent_here_usd: string; spent_elsewhere_usd: string; corrections_usd: string; held_usd: string;
+  reserved_for_runs_usd: string; left_usd: string | null;
   history: { version: number; state: "draft" | "active" | "superseded" | "retired"; usd: string; note: string; by: string; at: string }[];
   corrections: { usd: string; note: string; by: string; at: string }[];
 }

@@ -1,0 +1,79 @@
+{
+ "meta": {
+  "stage": "298",
+  "branch": "budget-held-298",
+  "note": "The owner's decision of 2026-12-03: what is left holds the queued and running runs' unspent budgets."
+ },
+ "breakages": [
+  {
+   "id": "left-holds-runs",
+   "file": "jav/core/overall_budget.py",
+   "old": "            \"left_usd\": None if total is None else total - here - away - fixed - held - runs,",
+   "new": "            \"left_usd\": None if total is None else total - here - away - fixed - held,",
+   "tests": [
+    "tests/test_overall_budget_runs_298.py"
+   ],
+   "why": "what is left holds the runs' unspent budgets"
+  },
+  {
+   "id": "only-open-runs",
+   "file": "jav/core/overall_budget.py",
+   "old": "OPEN_RUNS = (\"queued\", \"running\")",
+   "new": "OPEN_RUNS = (\"queued\", \"running\", \"done\")",
+   "tests": [
+    "tests/test_overall_budget_runs_298.py"
+   ],
+   "why": "a finished run holds nothing"
+  },
+  {
+   "id": "committed-subtracted",
+   "file": "jav/core/overall_budget.py",
+   "old": "        unspent = Decimal(row[\"limit_usd\"]) - sum((_cost(r)[0] for r in spent), Decimal(0))\n",
+   "new": "        unspent = Decimal(row[\"limit_usd\"])\n",
+   "tests": [
+    "tests/test_overall_budget_runs_298.py"
+   ],
+   "why": "what a run's calls committed is not held twice"
+  },
+  {
+   "id": "never-negative",
+   "file": "jav/core/overall_budget.py",
+   "old": "        if unspent > 0:\n            out[budget]",
+   "new": "        if True:\n            out[budget]",
+   "tests": [
+    "tests/test_overall_budget_runs_298.py"
+   ],
+   "why": "a run past its budget holds nothing more"
+  },
+  {
+   "id": "pooled-members",
+   "file": "jav/core/overall_budget.py",
+   "old": "        members = providers.sharing(budget)\n",
+   "new": "        members = [budget]\n",
+   "tests": [
+    "tests/test_overall_budget_runs_298.py"
+   ],
+   "why": "OpenAI Decisions' calls count in a run's OpenAI budget"
+  },
+  {
+   "id": "no-runs-table",
+   "file": "jav/core/overall_budget.py",
+   "old": "    if c.execute(\"SELECT 1 FROM sqlite_master WHERE type='table' AND name='runs'\").fetchone() is None:\n        return {}\n",
+   "new": "",
+   "tests": [
+    "tests/test_overall_budget_runs_298.py::test_a_store_without_runs_holds_nothing"
+   ],
+   "why": "a store without runs holds nothing"
+  },
+  {
+   "id": "command-says-it",
+   "file": "jav/cli/work_cli.py",
+   "old": "        lines.append(f\"  reserved for queued and running runs (their budgets not spent yet): \"\n",
+   "new": "        lines.append(f\"  reserved: \"\n",
+   "tests": [
+    "tests/test_overall_budget_runs_298.py"
+   ],
+   "why": "the budget command says what the runs hold"
+  }
+ ]
+}

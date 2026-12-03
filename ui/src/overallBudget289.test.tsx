@@ -15,7 +15,7 @@ import { budgetState, OverallBudgetCard, OverallBudgetPanel, parseAmount, usedSh
 function budget(over: Partial<OverallBudget> = {}): OverallBudget {
   return {
     budget: "openai", label: "OpenAI", total_usd: "20", version: 2, spent_here_usd: "5.5", spent_elsewhere_usd: "1.5",
-    corrections_usd: "0.25", held_usd: "0.25", left_usd: "12.5",
+    corrections_usd: "0.25", held_usd: "0.25", reserved_for_runs_usd: "0", left_usd: "12.5",
     history: [{ version: 2, state: "active", usd: "20", note: "an invented amount", by: "Synthetic owner", at: "2026-12-02T10:00:00+00:00" },
       { version: 1, state: "superseded", usd: "7", note: "first", by: "Synthetic owner", at: "2026-11-02T10:00:00+00:00" }],
     corrections: [{ usd: "0.25", note: "a deleted copy", by: "Synthetic owner", at: "2026-12-02T11:00:00+00:00" }],
@@ -23,7 +23,7 @@ function budget(over: Partial<OverallBudget> = {}): OverallBudget {
   };
 }
 const JEV_NONE = budget({ budget: "jev", label: "JEV", total_usd: null, version: null, spent_here_usd: "2", spent_elsewhere_usd: "0",
-  corrections_usd: "0", held_usd: "0", left_usd: null, history: [], corrections: [] });
+  corrections_usd: "0", held_usd: "0", reserved_for_runs_usd: "0", left_usd: null, history: [], corrections: [] });
 
 beforeEach(async () => { await setLanguage("en"); setActor("Synthetic owner"); });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
@@ -68,6 +68,16 @@ describe("Settings › Cost budget", () => {
     expect(within(jev).queryByRole("form")).toBeNull();  // the changes open from the card's title row
     fireEvent.click(within(jev).getByRole("button", { name: "Set it" }));
     expect(within(jev).getByRole("heading", { name: "Set the overall budget" })).toBeTruthy();
+  });
+
+  it("shows what the queued and running runs hold beside what is held for calls (298)", async () => {
+    vi.spyOn(api, "overallBudget").mockResolvedValue({ budgets: [budget({ reserved_for_runs_usd: "1.5", left_usd: "11" })] });
+    render(<OverallBudgetPanel />);
+    const card = await screen.findByRole("region", { name: "OpenAI" });
+    const line = within(card).getByText("Reserved for queued and running runs (not spent yet)");
+    expect(line.nextElementSibling?.textContent).toBe("1.5000 USD");
+    expect(within(card).getByText("11.00 USD left of 20.00 USD")).toBeTruthy();
+    expect(within(card).getByRole("meter", { name: "OpenAI overall budget used" }).getAttribute("aria-valuenow")).toBe("45");
   });
 
   it("sets it with the version the page read, after a confirmation", async () => {

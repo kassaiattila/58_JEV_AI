@@ -52,6 +52,7 @@ function Breakdown({ b }: { b: OverallBudget }) {
       <dt>{t("Spent on other store copies")}</dt><dd className="tnum">{usd(b.spent_elsewhere_usd)}</dd>
       <dt>{t("Corrections")}</dt><dd className="tnum">{usd(b.corrections_usd)}</dd>
       <dt>{t("Held for calls whose cost is not known yet")}</dt><dd className="tnum">{usd(b.held_usd)}</dd>
+      <dt>{t("Reserved for queued and running runs (not spent yet)")}</dt><dd className="tnum">{usd(b.reserved_for_runs_usd)}</dd>
       <dt>{t("Left")}</dt><dd className="tnum"><strong>{b.left_usd === null ? "–" : usd(b.left_usd)}</strong></dd>
     </dl>
   );
@@ -214,7 +215,7 @@ export function OverallBudgetPanel() {
   const d = useLoad("overall-budget", api.overallBudget);
   return (
     <div className="stage-stack">
-      <p className="small">{t("What is spent counts every paid call of this installation, also those a measurement made on a store copy; what is held is the maximum of the calls whose cost is not known yet. A run, a measurement or a command whose budget is larger than what is left does not start, and says how much is left.")}</p>
+      <p className="small">{t("What is spent counts every paid call of this installation, also those a measurement made on a store copy; what is held is the maximum of the calls whose cost is not known yet; what the queued and running runs have not spent of their budgets yet is reserved for them. A run, a measurement or a command whose budget is larger than what is left does not start, and says how much is left.")}</p>
       {d.error ? <p className="notice error" role="alert">{d.error.message}</p> : null}
       {d.data ? d.data.budgets.map((b) => <BudgetCard key={b.budget} b={b} onDone={d.reload} />)
         : !d.error ? <p className="muted">{t("Loading…")}</p> : null}
