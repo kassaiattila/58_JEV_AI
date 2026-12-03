@@ -143,13 +143,15 @@ def test_the_second_place_keeps_its_own_newest_holder(db, caplog) -> None:
 
 
 def test_an_archive_that_failed_claims_no_loss(db, monkeypatch) -> None:
-    root = db / "local"
+    root, second = db / "local", db / "nas"
     _answers(config.CACHE_DIR)
-    backup.backup(out_root=root, keep=5)
+    backup.backup(out_root=root, keep=5, copy_to=second)
     monkeypatch.setattr(backup, "_archive_answers", lambda folder, target: {
         "file": target.name, "source": str(folder), "bytes": 0, "entries": 0, "integrity": "OSError: invented"})
-    m = backup.backup(out_root=root, keep=5)
+    m = backup.backup(out_root=root, keep=5, copy_to=second)
     assert not m["ok"] and m["answers_now"] is None and m["answers_lost"] == {}
+    # 293: the store copy still goes to the second place, and claims no loss there either
+    assert m["copy"]["ok"] and m["copy"]["answers_lost"] == {} and m["copy"]["answers_unsure"] == []
 
 
 def test_the_command_says_a_kind_gone_and_ends_with_a_warning(db, capsys) -> None:
@@ -218,7 +220,7 @@ def test_an_archive_that_cannot_be_read_now_is_kept_from_that_run_s_pruning(db, 
         m = backup.backup(out_root=root, keep=1)
     assert m["answers_lost"] == {} and m["answers_unsure"] == [only] and only in _names(root)  # the only holder stays
     assert any("cannot be read now" in r.getMessage() and only in r.getMessage() for r in caplog.records)
-    assert main(["backup", "--out", str(root), "--keep", "1"]) == 0
+    assert main(["backup", "--out", str(root), "--keep", "1"]) == 3  # 293: a warning
     assert f"warning: the saved answers of the backup {only} here could not be read now" in capsys.readouterr().out
     monkeypatch.setattr(backup, "_answer_kinds", read)
     assert backup.backup(out_root=root, keep=1)["answers_lost"] == {"jev": only}  # read again: the loss is told
@@ -278,13 +280,13 @@ def test_the_command_says_a_backup_unreadable_now_at_the_second_place(db, monkey
 
     monkeypatch.setattr(backup, "_answer_kinds", refused_there)
     (db / "fresh-local" / first).mkdir(parents=True)  # a new backup of the same second takes another name there
-    assert main(["backup", "--out", str(db / "fresh-local"), "--keep", "1", "--copy-to", str(second)]) == 0
+    assert main(["backup", "--out", str(db / "fresh-local"), "--keep", "1", "--copy-to", str(second)]) == 3
     assert (f"warning: the saved answers of the backup {first} at the second place could not be read now; it is kept "
-            "from this run's pruning") in capsys.readouterr().out
+            "from pruning while it cannot be read") in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("where", ["here", "at the second place"])
-def test_a_refused_look_at_an_older_archive_never_fails_the_backup(where, db, monkeypatch) -> None:
+def test_a_refused_look_at_an_older_archive_never_fails_the_backup(where, db, monkeypatch, caplog) -> None:
     second = db / "nas"
     _answers(config.CACHE_DIR)
     first = Path(backup.backup(out_root=db / "local", keep=1, copy_to=second)["dir"]).name
@@ -297,7 +299,9 @@ def test_a_refused_look_at_an_older_archive_never_fails_the_backup(where, db, mo
         return is_file(self)
 
     monkeypatch.setattr(Path, "is_file", refused)
-    m = backup.backup(out_root=db / "local", keep=1, copy_to=second)
+    with caplog.at_level(logging.WARNING, logger="jav.runtime.backup"):
+        m = backup.backup(out_root=db / "local", keep=1, copy_to=second)
     place = m if where == "here" else m["copy"]
     assert m["ok"] and m["copy"]["ok"] and place["answers_unsure"] == [first]
     assert first in _names(refused_in)  # kept from that run's pruning
+    assert any("cannot be told now" in r.getMessage() and first in r.getMessage() for r in caplog.records)

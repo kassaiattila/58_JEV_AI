@@ -498,13 +498,14 @@ def cmd_backup(args: argparse.Namespace) -> int:
             print(f"warning: the saved answers of kind {answer_kind} are gone; the backup {holder} {where} still holds"
                   f" them ({backup.ANSWERS_ARCHIVE}) and is kept from pruning: unpack it into runs/cache/")
         for name in place.get("answers_unsure") or []:
-            print(f"warning: the saved answers of the backup {name} {where} could not be read now; it is kept from this"
-                  " run's pruning")
+            print(f"warning: the saved answers of the backup {name} {where} could not be read now; it is kept from"
+                  " pruning while it cannot be read")
     if not m["ok"]:
         return 1
     if copy and not copy["ok"]:
         return 2
-    return 3 if m.get("warnings") or m.get("answers_lost") or (copy or {}).get("answers_lost") else 0
+    places = (m, copy or {})  # 293: a backup that may hold answers but could not be read is a warning too
+    return 3 if m.get("warnings") or any(p.get("answers_lost") or p.get("answers_unsure") for p in places) else 0
 
 
 def _check_further_folders() -> int:

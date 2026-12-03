@@ -9,7 +9,8 @@
 # Result code: 0 fine, 1 the local backup failed, 2 the local one is fine but the copy failed, 3 done with a warning:
 # a further folder (JAV_BACKUP_EXTRA_DOCS) was left out (check it: python -m jav.cli backup --check), or a kind of
 # saved answer is gone from runs\cache (backup-status.json "answers_lost" names the backup still holding it: unpack
-# its answer-cache.zip into runs\cache).
+# its answer-cache.zip into runs\cache), or a backup that may hold saved answers could not be read now
+# ("answers_unsure": it is kept from pruning while it cannot be read).
 # The script's strings are ASCII on purpose: Windows PowerShell 5.1 can misread a non-ASCII literal (CLAUDE.md 7).
 # The task's name below stays as it was installed (renaming it would leave the installed task behind).
 param(

@@ -158,8 +158,8 @@
   {
    "id": "cli-exit-3-for-a-kind-gone",
    "file": "jav/cli/maintenance_cli.py",
-   "old": "m.get(\"warnings\") or m.get(\"answers_lost\") or",
-   "new": "m.get(\"warnings\") or",
+   "old": "any(p.get(\"answers_lost\") or p.get(\"answers_unsure\") for p in places)",
+   "new": "any(p.get(\"answers_unsure\") for p in places)",
    "tests": [
     "tests/test_backup_answers_292.py"
    ],
@@ -239,8 +239,8 @@
   {
    "id": "cli-exit-3-second-place",
    "file": "jav/cli/maintenance_cli.py",
-   "old": " or (copy or {}).get(\"answers_lost\") else 0",
-   "new": " else 0",
+   "old": "for p in places) else 0",
+   "new": "for p in places[:1]) else 0",
    "tests": [
     "tests/test_backup_answers_292.py"
    ],

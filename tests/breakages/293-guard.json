@@ -1,0 +1,131 @@
+{
+ "meta": {
+  "stage": "293",
+  "branch": "backup-guard-uto-293",
+  "note": "Plan 293: one guarded newest-first listing of the backups; the unsure backups end the command with 3; the 292 reviews' remaining tests."
+ },
+ "breakages": [
+  {
+   "id": "listing-newest-first",
+   "file": "jav/runtime/backup.py",
+   "old": "    return sorted(found, key=_order, reverse=True)",
+   "new": "    return sorted(found, key=_order)",
+   "tests": [
+    "tests/test_backup_listing_293.py"
+   ],
+   "why": "the listing is newest first"
+  },
+  {
+   "id": "listing-excludes",
+   "file": "jav/runtime/backup.py",
+   "old": "        if not _STAMP.match(path.name) or path.name == exclude:",
+   "new": "        if not _STAMP.match(path.name):",
+   "tests": [
+    "tests/test_backup_listing_293.py"
+   ],
+   "why": "the listing leaves out the backup just made"
+  },
+  {
+   "id": "listing-refused-look",
+   "file": "jav/runtime/backup.py",
+   "old": "            if not path.is_dir():\n                continue\n        except OSError as exc:",
+   "new": "            if not path.is_dir():\n                continue\n        except KeyError as exc:",
+   "tests": [
+    "tests/test_backup_listing_293.py"
+   ],
+   "why": "a refused look at a backup folder never ends the run"
+  },
+  {
+   "id": "listing-names-unsure",
+   "file": "jav/runtime/backup.py",
+   "old": "            if unsure is not None:\n                unsure.append(path.name)\n",
+   "new": "            if unsure is not None:\n                pass\n",
+   "tests": [
+    "tests/test_backup_listing_293.py"
+   ],
+   "why": "a backup folder that cannot be looked at is named"
+  },
+  {
+   "id": "prune-oldest-first",
+   "file": "jav/runtime/backup.py",
+   "old": "    dirs = [p for p in reversed(_stamped(root)) if not _failed(p) and _kind(p) == kind]  # oldest first",
+   "new": "    dirs = [p for p in _stamped(root) if not _failed(p) and _kind(p) == kind]  # oldest first",
+   "tests": [
+    "tests/test_backup_listing_293.py",
+    "tests/test_ops_064.py"
+   ],
+   "why": "the pruning removes the oldest"
+  },
+  {
+   "id": "prune-failed-oldest-first",
+   "file": "jav/runtime/backup.py",
+   "old": "    failed = [p for p in reversed(_stamped(root)) if _known_failed(p) and _kind(p) == kind]  # oldest first",
+   "new": "    failed = [p for p in _stamped(root) if _known_failed(p) and _kind(p) == kind]  # oldest first",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "the failed backups' cap removes the oldest"
+  },
+  {
+   "id": "last-good-of-kind",
+   "file": "jav/runtime/backup.py",
+   "old": "        if _failed(candidate) or _kind(candidate) != kind:\n            continue\n        entries",
+   "new": "        if _failed(candidate):\n            continue\n        entries",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "the further folder's newest good copy is of the same kind"
+  },
+  {
+   "id": "unsure-ends-3",
+   "file": "jav/cli/maintenance_cli.py",
+   "old": "any(p.get(\"answers_lost\") or p.get(\"answers_unsure\") for p in places)",
+   "new": "any(p.get(\"answers_lost\") for p in places)",
+   "tests": [
+    "tests/test_backup_listing_293.py",
+    "tests/test_backup_answers_292.py"
+   ],
+   "why": "a backup that could not be read ends with 3"
+  },
+  {
+   "id": "copy-none-claims-nothing",
+   "file": "jav/runtime/backup.py",
+   "old": "        lost, unsure = (_answers_lost(target_root, exclude=target.name, now=answers_now) if answers_now is not None\n",
+   "new": "        lost, unsure = (_answers_lost(target_root, exclude=target.name, now=answers_now or {}) if True\n",
+   "tests": [
+    "tests/test_backup_answers_292.py"
+   ],
+   "why": "a failed local answers archive claims no loss at the second place"
+  },
+  {
+   "id": "kind-gone-whole",
+   "file": "jav/runtime/backup.py",
+   "old": "            if n > 0 and not now.get(k) and k not in lost:",
+   "new": "            if n > 0 and now.get(k, 0) < n and k not in lost:",
+   "tests": [
+    "tests/test_backup_listing_293.py"
+   ],
+   "why": "only a kind gone whole is told"
+  },
+  {
+   "id": "read-back-damaged",
+   "file": "jav/runtime/backup.py",
+   "old": "    except (OSError, ValueError, zipfile.BadZipFile) as exc:\n        log.warning(\"backup: the saved answers in %s could not be archived",
+   "new": "    except (OSError, ValueError) as exc:\n        log.warning(\"backup: the saved answers in %s could not be archived",
+   "tests": [
+    "tests/test_backup_listing_293.py"
+   ],
+   "why": "an archive whose read-back fails fails the answers part"
+  },
+  {
+   "id": "refused-look-logged",
+   "file": "jav/runtime/backup.py",
+   "old": "            log.warning(\"backup: whether %s holds a saved answers' archive cannot be told now (%s: %s); kept from this \"",
+   "new": "            log.debug(\"backup: whether %s holds a saved answers' archive cannot be told now (%s: %s); kept from this \"",
+   "tests": [
+    "tests/test_backup_answers_292.py"
+   ],
+   "why": "a refused look at an older archive is in the log"
+  }
+ ]
+}

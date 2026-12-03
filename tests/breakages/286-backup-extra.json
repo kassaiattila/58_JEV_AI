@@ -262,8 +262,8 @@
   {
    "id": "last-good-not-the-new-backup",
    "file": "jav/runtime/backup.py",
-   "old": "and p.name != exclude\n                             and not _failed(p) and _kind(p) == kind)",
-   "new": "\n                             and not _failed(p) and _kind(p) == kind)",
+   "old": "    for candidate in _stamped(root, exclude=exclude):\n        if _failed(candidate) or _kind(candidate) != kind:",
+   "new": "    for candidate in _stamped(root):\n        if _failed(candidate) or _kind(candidate) != kind:",
    "tests": [
     "tests/test_backup_extra_286.py"
    ],
@@ -272,8 +272,8 @@
   {
    "id": "last-good-newest-first",
    "file": "jav/runtime/backup.py",
-   "old": "and _kind(p) == kind),\n                            key=_order, reverse=True):",
-   "new": "and _kind(p) == kind),\n                            key=_order):",
+   "old": "    for candidate in _stamped(root, exclude=exclude):\n        if _failed(candidate) or _kind(candidate) != kind:",
+   "new": "    for candidate in reversed(_stamped(root, exclude=exclude)):\n        if _failed(candidate) or _kind(candidate) != kind:",
    "tests": [
     "tests/test_backup_extra_286.py"
    ],
@@ -373,7 +373,7 @@
   {
    "id": "exit-3-for-a-warning",
    "file": "jav/cli/maintenance_cli.py",
-   "old": "    return 3 if m.get(\"warnings\") or m.get(\"answers_lost\") or (copy or {}).get(\"answers_lost\") else 0\n",
+   "old": "    return 3 if m.get(\"warnings\") or any(p.get(\"answers_lost\") or p.get(\"answers_unsure\") for p in places) else 0\n",
    "new": "    return 0\n",
    "tests": [
     "tests/test_backup_extra_docs_285.py"
@@ -383,8 +383,8 @@
   {
    "id": "copy-failure-outranks-a-warning",
    "file": "jav/cli/maintenance_cli.py",
-   "old": "        return 2\n    return 3 if",
-   "new": "        return 3\n    return 3 if",
+   "old": "        return 2\n    places = ",
+   "new": "        return 3\n    places = ",
    "tests": [
     "tests/test_backup_extra_286.py"
    ],
@@ -453,8 +453,8 @@
   {
    "id": "cap-only-known-failed",
    "file": "jav/runtime/backup.py",
-   "old": "_STAMP.match(p.name) and _known_failed(p)",
-   "new": "_STAMP.match(p.name) and _failed(p)",
+   "old": "if _known_failed(p) and _kind(p) == kind]",
+   "new": "if _failed(p) and _kind(p) == kind]",
    "tests": [
     "tests/test_backup_extra_286.py"
    ],
@@ -473,8 +473,8 @@
   {
    "id": "last-good-same-kind-and-good",
    "file": "jav/runtime/backup.py",
-   "old": "                             and not _failed(p) and _kind(p) == kind),",
-   "new": "                             ),",
+   "old": "        if _failed(candidate) or _kind(candidate) != kind:\n            continue\n        entries",
+   "new": "        if False:\n            continue\n        entries",
    "tests": [
     "tests/test_backup_extra_286.py"
    ],
@@ -573,8 +573,8 @@
   {
    "id": "prune-by-number",
    "file": "jav/runtime/backup.py",
-   "old": "    dirs = sorted((p for p in root.iterdir() if p.is_dir() and _STAMP.match(p.name) and not _failed(p) and _kind(p) == kind),\n                  key=_order)",
-   "new": "    dirs = sorted((p for p in root.iterdir() if p.is_dir() and _STAMP.match(p.name) and not _failed(p) and _kind(p) == kind),\n                  key=lambda p: p.name)",
+   "old": "    return sorted(found, key=_order, reverse=True)",
+   "new": "    return sorted(found, key=lambda p: p.name, reverse=True)",
    "tests": [
     "tests/test_backup_extra_286.py"
    ],
@@ -583,8 +583,8 @@
   {
    "id": "prune-failed-by-number",
    "file": "jav/runtime/backup.py",
-   "old": "and _kind(p) == kind), key=_order)",
-   "new": "and _kind(p) == kind), key=lambda p: p.name)",
+   "old": "    return sorted(found, key=_order, reverse=True)",
+   "new": "    return sorted(found, key=lambda p: p.name, reverse=True)",
    "tests": [
     "tests/test_backup_extra_286.py"
    ],
@@ -593,8 +593,8 @@
   {
    "id": "last-good-by-number",
    "file": "jav/runtime/backup.py",
-   "old": "and _kind(p) == kind),\n                            key=_order, reverse=True):",
-   "new": "and _kind(p) == kind),\n                            key=lambda p: p.name, reverse=True):",
+   "old": "    return sorted(found, key=_order, reverse=True)",
+   "new": "    return sorted(found, key=lambda p: p.name, reverse=True)",
    "tests": [
     "tests/test_backup_extra_286.py"
    ],

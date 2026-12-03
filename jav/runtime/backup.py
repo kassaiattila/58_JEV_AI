@@ -44,9 +44,10 @@ service's in its own folder, the kept GPT answers under `answers/<provider>/`; t
 too-large marks are no answers). A kind an earlier good backup still holds but the new one does not (the folder, or a
 part of it, emptied) is told in the log and the manifest (`answers_lost`, with the newest backup still holding it),
 and that backup is kept from pruning, here and at the second place, by every backup while the kind is missing. The
-earlier archives are read themselves, so a backup made before 292 counts too; one whose archive cannot be read at
-that moment (a refused read, say at the second place) is kept from that run's pruning and named (`answers_unsure`),
-since it may be the only holder. To end it, unpack the named backup's archive into `runs/cache/` (or delete that
+earlier archives are read themselves, so a backup made before 292 counts too; one that cannot be read at that
+moment (its archive, a look at it, or its manifest while it holds an archive: a refused read, say at the second place)
+is named (`answers_unsure`) and kept from pruning while it cannot be read, since it may be the only holder (293: the
+command then ends with 3 too). To end it, unpack the named backup's archive into `runs/cache/` (or delete that
 backup by hand when the answers were removed on purpose). Only a kind gone whole is told: one cut down to a few
 answers (a few asked again after the folder emptied) is not.
 
@@ -455,9 +456,9 @@ def _archive_answers(folder: Path, target: Path) -> dict[str, Any] | None:
 def answer_kind(name: str) -> str | None:
     """292: the kind of saved answer an archived name (relative to `runs/cache/`) is, or None for the folder's own
     records: JEV's answers lie in the folder itself (`jev`), each other judgement service's in its own folder (named
-    so), the kept GPT answers in `answers/<provider>/` (named so); the model versions record (a name starting with
-    `_`, at any depth) and the too-large marks (under a `too_large` folder, at any depth) are no answers (the names
-    the JEV adapter gives them: `config.CACHE_VERSIONS_FILE`, `config.CACHE_TOO_LARGE_DIR`)."""
+    so), the kept GPT answers in `answers/<provider>/` (named so); the model versions record (by its exact name, at
+    any depth) and the too-large marks (under a `too_large` folder, at any depth) are no answers (the names the JEV
+    adapter gives them: `config.CACHE_VERSIONS_FILE`, `config.CACHE_TOO_LARGE_DIR`)."""
     parts = name.split("/")
     if not parts[-1].endswith(".json") or parts[-1] == config.CACHE_VERSIONS_FILE or config.CACHE_TOO_LARGE_DIR in parts[:-1]:
         return None
@@ -487,8 +488,7 @@ def _answers_lost(root: Path, *, exclude: str, now: Mapping[str, int]) -> tuple[
     unsure: list[str] = []
     if not root.is_dir():
         return lost, unsure
-    for candidate in sorted((p for p in root.iterdir() if p.is_dir() and _STAMP.match(p.name) and p.name != exclude),
-                            key=_order, reverse=True):
+    for candidate in _stamped(root, exclude=exclude, unsure=unsure):
         archive = candidate / ANSWERS_ARCHIVE
         try:  # a refused look (a stat the share or the permissions refuse) is "cannot be read now", never the run's end
             present = archive.is_file()
@@ -594,9 +594,9 @@ def _last_good(root: Path, folder: str, *, exclude: str, kind: str) -> str | Non
     the further folder `folder`: its folder name, or None. Review F3: of the same kind and a good one, so that the
     pruning that would remove it is the one told to keep it. A 285 manifest names the folder only in its `source`."""
     named = f"{folder} (further internal documents)"
-    for candidate in sorted((p for p in root.iterdir() if p.is_dir() and _STAMP.match(p.name) and p.name != exclude
-                             and not _failed(p) and _kind(p) == kind),
-                            key=_order, reverse=True):
+    for candidate in _stamped(root, exclude=exclude):
+        if _failed(candidate) or _kind(candidate) != kind:
+            continue
         entries = (_manifest(candidate) or {}).get("files")  # a good backup's manifest; an old one without: no copy
         if isinstance(entries, list) and any(isinstance(e, dict) and e.get("integrity") == "ok"
                                              and (e.get("folder") == folder or e.get("source") == named) for e in entries):
@@ -712,7 +712,8 @@ def _copy(src_dir: Path, target_root: Path, keep: int, *, prune: bool = True, ki
     only failed ones beyond the newest `FAILED_KEEP`). 286: the newest copy there holding a good archive of each
     further folder the backup left out (`left_out`) is kept from pruning. 292: so is the newest copy there holding a
     kind of saved answer the backup lacks (`answers_now`, the kinds it holds; None: not known, nothing kept for it),
-    named in the result (`answers_lost`)."""
+    named in the result (`answers_lost`), and a copy there that may hold one but cannot be read now (`answers_unsure`,
+    kept from that run's pruning)."""
     target = target_root / src_dir.name
     # 265 (code review CORE-03): copied under a `.part` name, checked, then put in place in one step; a failure leaves
     # no half-copied folder under the backup's own name (whose manifest said "ok" and which the pruning kept as good)
@@ -859,14 +860,35 @@ def _order(backup_dir: Path) -> tuple[str, int]:
     return name[:15], int(name[16:]) if len(name) > 15 else 1
 
 
+def _stamped(root: Path, *, exclude: str | None = None, unsure: list[str] | None = None) -> list[Path]:
+    """293: our own timestamp-named backup folders under `root` (not `exclude`), newest first (`_order`); the one
+    listing of the lost answers' search, the further folders' newest good copy and the pruning. A folder whose look is
+    refused (on Python 3.12 `Path.is_dir` raises on a refused stat) is left out, so no pruning removes it and no run
+    ends on it; it is logged, and named in `unsure` when the caller keeps one (it may hold saved answers)."""
+    found = []
+    for path in root.iterdir():
+        if not _STAMP.match(path.name) or path.name == exclude:
+            continue
+        try:
+            if not path.is_dir():
+                continue
+        except OSError as exc:
+            log.warning("backup: the backup folder %s cannot be looked at now (%s: %s); it is left alone", path,
+                        type(exc).__name__, exc)
+            if unsure is not None:
+                unsure.append(path.name)
+            continue
+        found.append(path)
+    return sorted(found, key=_order, reverse=True)
+
+
 def _prune(root: Path, keep: int, kind: str = "manual", *, protect: Collection[str] = (),
            stuck: list[str] | None = None) -> list[str]:
     """The latest `keep` backups of the same `kind` are kept (160: manual ones never push out the daily ones); only our
     own timestamp-named folders may be deleted. A backup that failed its integrity check (066) does not count; 286: of
     those the newest `FAILED_KEEP` stay for looking into the failure. 286: a backup named in `protect` (the newest good
     copy of a further folder the latest backup left out) stays too."""
-    dirs = sorted((p for p in root.iterdir() if p.is_dir() and _STAMP.match(p.name) and not _failed(p) and _kind(p) == kind),
-                  key=_order)
+    dirs = [p for p in reversed(_stamped(root)) if not _failed(p) and _kind(p) == kind]  # oldest first
     stuck = [] if stuck is None else stuck  # 287: what this run could not remove, so the sweep does not try it twice
     removed = []
     for old in dirs[:-keep]:
@@ -881,8 +903,7 @@ def _prune(root: Path, keep: int, kind: str = "manual", *, protect: Collection[s
 def _prune_failed(root: Path, kind: str, *, stuck: list[str] | None = None) -> list[str]:
     """286 (the owner's decision of 2026-12-01): failed backups of `kind` beyond the newest `FAILED_KEEP` are removed,
     so a lasting fault cannot fill the disk; the good backups, and one whose manifest cannot be read, are not touched."""
-    failed = sorted((p for p in root.iterdir() if p.is_dir() and _STAMP.match(p.name) and _known_failed(p)
-                     and _kind(p) == kind), key=_order)
+    failed = [p for p in reversed(_stamped(root)) if _known_failed(p) and _kind(p) == kind]  # oldest first
     stuck = [] if stuck is None else stuck
     removed = []
     for old in failed[:-FAILED_KEEP]:
