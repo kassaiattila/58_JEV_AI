@@ -43,7 +43,7 @@ from decimal import ROUND_CEILING, Decimal
 from pathlib import Path
 from typing import Any
 
-from jav.core import calls, config, devstate, providers, store
+from jav.core import calls, config, devstate, overall_budget, providers, store
 from jav.evals import goldens, jev_estimate
 
 log = logging.getLogger(__name__)
@@ -388,7 +388,7 @@ def _run(selected: list[goldens.Golden], engine: str, model: str, cache_dir: Pat
     sets: list[dict[str, Any]] = []
     with keys_withheld(), jev_estimate.only_adapter(adapter), native_judge_stood_in(adapter), \
             config.use_chat_model(lambda: stand_in_model(gpt, expected_output)), counting_gpt(gpt), \
-            jev_estimate.runs_redirected(out, RAW_RUN_MODULES), store.use_store(copy), \
+            jev_estimate.runs_redirected(out, RAW_RUN_MODULES), store.use_store(copy), overall_budget.not_counted(), \
             (out / "estimate.log").open("w", encoding="utf-8", newline="\n") as fh:
         print(WITHHELD_NOTE, file=fh, flush=True)
         try:

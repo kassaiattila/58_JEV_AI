@@ -1060,6 +1060,12 @@ label.inline { display: inline-flex; align-items: center; gap: var(--sp-2); }
    as one table, the opened version's rules and items */
 .price-currency .picker-trigger { min-width: 112px; }
 .form-row .price-vat { flex: 0 0 128px; }
+/* 289: the overall budget's two changes under its figures; the amount narrow, the reason wide */
+.budget-form { margin-top: var(--sp-4); max-width: 920px; }
+.budget-form h4 { margin: 0 0 var(--sp-2); font-size: var(--fs-sm); font-weight: 600; }
+.form-row .budget-amount { flex: 0 0 160px; }
+.budget-history { margin-top: var(--sp-3); }
+.budget-history .table { margin-top: var(--sp-2); }
 .template-upload .price-vat, .price-settings .price-vat { margin-bottom: 0; }
 .template-upload .price-currency .picker-label, .price-settings .price-currency .picker-label { color: var(--ink); font-weight: 600; }
 .price-table { table-layout: fixed; }

@@ -71,6 +71,18 @@ def run(case_file: Path, *, arm: str, jev: bool, budget_usd: Decimal, out_dir: P
 
 
 def main(argv: list[str] | None = None) -> int:
+    """289: a refusal by the owner's overall budget is said, not a traceback (the command line's entry does the
+    same for its commands)."""
+    from jav.core import calls
+
+    try:
+        return _main(argv)
+    except calls.OverallBudgetExceeded as exc:
+        print(f"Refused: {exc} (python -m jav.cli budget).")
+        return 2
+
+
+def _main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("cases", type=Path)
     ap.add_argument("--arm", choices=("S", "G"), required=True)

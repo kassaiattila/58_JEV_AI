@@ -55,6 +55,8 @@ const SHARED: SettingsSectionSpec[] = [
   // 218 (plan G-process-core P3e, DECISIONS 222): how the system decides on its own
   // 231 (U4d; the owner's decisions of 2026-10-29): the rule values' defaults are set here (until then read only, "Rules")
   { key: "rules", label: "Defaults", hint: "How the system decides on its own: each kind of decision and the values it decides with, which the installation may set as its defaults", group: "system", order: 360 },
+  // 289 (the owner's decisions of 2026-12-02): the overall budget of the paid calls, what is spent and what is left
+  { key: "budget", label: "Cost budget", hint: "What the owner approved for the paid calls per provider, what is spent and what is left; a run, measurement or command with a larger budget than what is left does not start", group: "system", order: 365 },
   // U3e: the running system itself (until then "System", now the name of its group)
   { key: "system", label: "Operations", hint: "Running version, worker status, database backup, all runs", group: "system", order: 370 },
 ];

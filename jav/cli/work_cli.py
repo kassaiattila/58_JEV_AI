@@ -18,6 +18,9 @@
   serve [--port P]                         local service (040 K2, 127.0.0.1 only; endpoint list: /api/openapi.json)
   calls-uncertain | calls-resolve <id> [--cost USD] --note N   paid calls with an uncertain outcome; manual resolution
                                                                (066 Á30)
+  budget | budget-set <budget> <usd> --note N --actor A | budget-correct <budget> <usd> --note N --actor A |
+  budget-import <folder|store> ...         the owner's overall budget per paid budget: what is spent and left; set it;
+                                           correct what is spent; read the calls of other store copies (289)
 
 The commands call the same business operations as the UI; the rules (revision conflict, readiness, approval) live in
 `jav.app.work`, not here. `--json` gives machine-readable output.
@@ -143,8 +146,9 @@ def cmd_run_start(args):
     if not offer["ready"]:
         print("Cannot start:\n" + "\n".join(f"  - {b['message']}" for b in offer["blockers"]))
         return 2
+    # 289: a refusal by the overall budget is said where the command line starts every command (`jav.cli.main`)
     res = work_runs.start_run(args.wp, mode=args.mode, expected_assignment_revision=ready["assignment_revision"],
-                         input_hash=offer["input_hash"], actor=args.actor, scope="pending" if args.pending else "all")
+                              input_hash=offer["input_hash"], actor=args.actor, scope="pending" if args.pending else "all")
     note = "(it existed already, the same run)" if res["deduped"] else "(new; the worker runs it: python -m jav.cli worker)"
     return _out(args, res, f"Run: {res['run_id']} {note}")
 
@@ -269,6 +273,60 @@ def cmd_calls_uncertain(args):
     return _out(args, {"uncertain": rows}, "\n".join(lines) or "No call with an uncertain outcome.")
 
 
+def _budget_lines(rows: list[dict[str, Any]]) -> str:
+    lines = []
+    for r in rows:
+        total = "not set" if r["total_usd"] is None else f"{_usd(r['total_usd'])} (version {r['version']})"
+        lines.append(f"{r['label']} ({r['budget']}): overall budget {total}")
+        lines.append(f"  spent: {_usd(r['spent_here_usd'])} in the call log, {_usd(r['spent_elsewhere_usd'])} elsewhere, "
+                     f"{_usd(r['corrections_usd'])} by correction; held for calls of unknown cost: {_usd(r['held_usd'])}")
+        if r["left_usd"] is not None:
+            lines.append(f"  left: {_usd(r['left_usd'])}")
+    return "\n".join(lines)
+
+
+def cmd_budget(args):
+    """289: the owner's overall budget per paid budget: what is set, spent, held and left."""
+    from jav.core import overall_budget
+    rows = overall_budget.status()
+    return _out(args, {"budgets": rows}, _budget_lines(rows))
+
+
+def _budget_change(args, change) -> int:
+    from jav.core import overall_budget
+    try:
+        row = change(args.budget, args.usd, note=args.note, actor=args.actor)
+    except (overall_budget.BudgetValueError, overall_budget.UnknownBudget) as exc:
+        print(f"Refused: {exc}.")
+        return 2
+    return _out(args, {"budget": row}, _budget_lines([row]))
+
+
+def cmd_budget_set(args):
+    """289: sets the overall budget (a new version, active at once, with who and why)."""
+    from jav.core import overall_budget
+    return _budget_change(args, overall_budget.set_total)
+
+
+def cmd_budget_correct(args):
+    """289: corrects what is spent (positive: spent where no call log shows it; negative: given back)."""
+    from jav.core import overall_budget
+    return _budget_change(args, overall_budget.correct)
+
+
+def cmd_budget_import(args):
+    """289: the calls of other store copies the work store's account does not hold yet, recorded once (read only)."""
+    from jav.core import overall_budget
+    out = overall_budget.import_stores([Path(p) for p in args.paths])
+    code = 0 if out["stores_read"] else 1  # no store read (none found, or each skipped): not a success
+    added = ", ".join(f"{b} {_usd(v)}" for b, v in out["added_usd"].items()) or "nothing new"
+    held = ", ".join(f"{b} {_usd(v)}" for b, v in out["held_usd"].items()) or "nothing new"
+    text = (f"Stores read: {out['stores_read']}; added as spent elsewhere: {added}; held for calls of unknown cost: {held}"
+            f"\nbackups left out (copies of the work store): {out['backups_left_out']}")
+    text += "".join(f"\nskipped: {s}" for s in out["skipped"])
+    return _out(args, out, text) or code
+
+
 def cmd_calls_resolve(args):
     from jav.core import calls
     try:
@@ -369,5 +427,17 @@ def register(sub) -> None:
     p.add_argument("invocation_id", type=int)
     p.add_argument("--cost", help="the actual cost in USD, if known")
     p.add_argument("--note", required=True)
+    add("budget", cmd_budget, "the owner's overall budget per paid budget: what is set, spent, held and left")
+    for name, fn, what in (("budget-set", cmd_budget_set, "set the overall budget (a new version, with who and why)"),
+                           ("budget-correct", cmd_budget_correct,
+                            "correct what is spent (positive: spent where no call log shows it; negative: given back)")):
+        p = add(name, fn, what)
+        p.add_argument("budget", help="openai (OpenAI Decisions spends it too), jev or azure_di")
+        p.add_argument("usd")
+        p.add_argument("--note", required=True, help="why it changes")
+        p.add_argument("--actor", required=True)
+    p = add("budget-import", cmd_budget_import, "read the paid calls of other store copies (folders searched for "
+                                                 "*.sqlite) into the overall budget's account, once each")
+    p.add_argument("paths", nargs="+")
     p = add("serve", cmd_serve, "the local service for the interface (127.0.0.1 only)")
     p.add_argument("--port", type=int)

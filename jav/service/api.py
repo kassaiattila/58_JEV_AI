@@ -43,7 +43,7 @@ from jav.service import local_picker
 from jav.app import app_settings, capabilities, corrections, package_release, rule_defaults, work, work_views
 from jav.ai import policy
 from jav.documents import isolated_pdf
-from jav.core import access, cfg, config, dates, display, numbers, observability, store, version
+from jav.core import access, calls, cfg, config, dates, display, numbers, observability, store, version
 from jav.core.config import PROJECT_ROOT
 from jav.runtime import pdf_status, worker
 from jav.service.service_shared import ForbiddenPath, In, JavJSONResponse, UnknownUser, access_guard, error, settings
@@ -298,6 +298,10 @@ def _add_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(work.RevisionConflict)
     async def conflict(_request: Request, exc: work.RevisionConflict):
         return error(409, "revision_conflict", str(exc), **message_fields(exc))
+
+    @app.exception_handler(calls.OverallBudgetExceeded)  # 289: a paid start above what is left of the overall budget
+    async def overall_budget_exceeded(_request: Request, exc: calls.OverallBudgetExceeded):
+        return error(409, "overall_budget_exceeded", str(exc), **message_fields(exc))
 
     @app.exception_handler(work.NotReady)
     async def not_ready(_request: Request, exc: work.NotReady):

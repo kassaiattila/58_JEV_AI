@@ -8,12 +8,14 @@ import { ConfirmButton } from "../../components/ConfirmButton";
 import { useLoad } from "../../hooks";
 import { t, useLocale } from "../../i18n";
 import { when } from "../../labels";
+import { parseUsd } from "../../logic/usdAmount";
 
-/** A cost typed by a person: empty = unknown (the maximum stays committed); otherwise a non-negative dollar amount. */
+/** A cost typed by a person: empty = unknown (the maximum stays committed); otherwise a non-negative dollar amount
+ *  below 1000 (289: by the shared rule, `logic/usdAmount.ts`). */
 export function parseCost(text: string): { ok: boolean; value: string | null } {
-  const s = text.trim().replace(",", ".");
-  if (!s) return { ok: true, value: null };
-  return /^\d{1,3}(\.\d{1,6})?$/.test(s) ? { ok: true, value: s } : { ok: false, value: null };
+  if (!text.trim()) return { ok: true, value: null };
+  const value = parseUsd(text, { digits: 3 });
+  return { ok: value !== null, value };
 }
 
 function CallRow({ call, onDone }: { call: UncertainCall; onDone: () => void }) {

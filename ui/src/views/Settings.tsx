@@ -28,6 +28,7 @@ import { AzurePanel } from "./settings/AzurePanel";
 import { EnginePanel } from "./settings/EnginePanel";
 import { FoldersPanel } from "./settings/FoldersPanel";
 import { LetterFramesPanel } from "./settings/LetterFramesPanel";
+import { OverallBudgetCard, OverallBudgetPanel } from "./settings/OverallBudgetPanel";
 import { OutputTemplatesPanel } from "./settings/OutputTemplatesPanel";
 import { PartnersPanel } from "./settings/PartnersPanel";
 import { ProcessSettingsPanel } from "./settings/ProcessSettingsPanel";
@@ -117,6 +118,7 @@ export function Settings({ section, item, tab, open: part }: { section: Settings
                 <RecipesPanel />
               </>
             ) : null}
+            {current.key === "budget" ? <OverallBudgetPanel /> : null}
             {current.key === "rules" ? <RulesPanel item={item} /> : null}
             {current.key === "outputs" ? <OutputTemplatesPanel item={item} tab={tab} /> : null}
             {current.key === "letters" ? <LetterFramesPanel item={item} tab={tab} /> : null}
@@ -180,6 +182,8 @@ function SystemPanel() {
     <div className="stage-stack">
       {/* 263 (F4): a person's to-do first - the paid calls whose outcome waits to be settled */}
       <UncertainCallsPanel when="any" />
+      {/* 289: what is left of the owner's overall budget, before the lists */}
+      <OverallBudgetCard />
       {/* 231 (U2a; the owner's decision of 2026-10-28: one work list, the cases): the lists away from the daily work */}
       <section className="card wide" aria-label={t("Earlier work")}>
         <h3>{t("Earlier work")}</h3>

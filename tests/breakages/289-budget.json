@@ -1,0 +1,455 @@
+{
+ "meta": {
+  "stage": "289",
+  "branch": "budget-289",
+  "note": "Plan 289: the owner's overall budget - the account, the check where a budget opens and before a run starts, the commands, the service and the Cost budget page."
+ },
+ "breakages": [
+  {
+   "id": "estimate-jev-not-counted",
+   "file": "jav/evals/jev_estimate.py",
+   "old": "    with store.use_store(out / \"estimate.sqlite\"), only_adapter(adapter), runs_redirected(out), \\\n            overall_budget.not_counted():",
+   "new": "    with store.use_store(out / \"estimate.sqlite\"), only_adapter(adapter), runs_redirected(out):",
+   "tests": [
+    "tests/test_overall_budget_guard_289.py"
+   ],
+   "why": "the free JEV estimate opens no paid budget and spends nothing"
+  },
+  {
+   "id": "estimate-round-not-counted",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "store.use_store(copy), overall_budget.not_counted(), \\",
+   "new": "store.use_store(copy), \\",
+   "tests": [
+    "tests/test_overall_budget_guard_289.py"
+   ],
+   "why": "the free estimate of a measurement round opens no paid budget and spends nothing"
+  },
+  {
+   "id": "guard-refuses",
+   "file": "jav/core/calls.py",
+   "old": "    if room is not None and rise > 0 and rise > room:",
+   "new": "    if False:",
+   "tests": [
+    "tests/test_overall_budget_guard_289.py",
+    "tests/test_overall_budget_cli_289.py"
+   ],
+   "why": "a budget above what is left does not open"
+  },
+  {
+   "id": "guard-rise-only",
+   "file": "jav/core/calls.py",
+   "old": "        _within_overall(provider, Decimal(limit_usd) - (Decimal(before[\"limit_usd\"]) if before else Decimal(0)))",
+   "new": "        _within_overall(provider, Decimal(limit_usd))",
+   "tests": [
+    "tests/test_overall_budget_guard_289.py"
+   ],
+   "why": "a budget already open is checked by its rise"
+  },
+  {
+   "id": "guard-new-only",
+   "file": "jav/core/calls.py",
+   "old": "        if c.execute(\"SELECT 1 FROM budgets WHERE scope=? AND provider=?\", (scope, provider)).fetchone() is None:\n            _within_overall(provider, Decimal(limit_usd))",
+   "new": "        _within_overall(provider, Decimal(limit_usd))",
+   "tests": [
+    "tests/test_overall_budget_guard_289.py"
+   ],
+   "why": "completing a half-finished start keeps the budget there"
+  },
+  {
+   "id": "guard-pooled",
+   "file": "jav/core/calls.py",
+   "old": "    for budget, amount in providers.pooled(amounts).items():",
+   "new": "    for budget, amount in amounts.items():",
+   "tests": [
+    "tests/test_overall_budget_guard_289.py"
+   ],
+   "why": "a run's budgets are checked together per budget they spend"
+  },
+  {
+   "id": "service-409",
+   "file": "jav/service/api.py",
+   "old": "return error(409, \"overall_budget_exceeded\", str(exc), **message_fields(exc))",
+   "new": "return error(500, \"overall_budget_exceeded\", str(exc), **message_fields(exc))",
+   "tests": [
+    "tests/test_overall_budget_guard_289.py"
+   ],
+   "why": "the service answers a refused start with 409"
+  },
+  {
+   "id": "record-same-store-skipped",
+   "file": "jav/core/overall_budget.py",
+   "old": "    if not counted() or store.current_path().resolve() == store.STORE_PATH.resolve():\n        return\n    try:",
+   "new": "    if not counted():\n        return\n    try:",
+   "tests": [
+    "tests/test_overall_budget_289.py"
+   ],
+   "why": "a call of the work store itself is not recorded twice"
+  },
+  {
+   "id": "record-open-held",
+   "file": "jav/core/overall_budget.py",
+   "old": "        if row is not None:\n            _record(",
+   "new": "        if row is not None and row[\"status\"] not in (\"reserved\", \"uncertain\"):\n            _record(",
+   "tests": [
+    "tests/test_overall_budget_289.py",
+    "tests/test_overall_budget_guard_289.py"
+   ],
+   "why": "a call of unknown outcome on a copy is held"
+  },
+  {
+   "id": "record-settled-taken",
+   "file": "jav/core/overall_budget.py",
+   "old": "\" AND (excluded.known=1 OR excluded.usd <> overall_budget_elsewhere.usd)\"",
+   "new": "\" AND 0\"",
+   "tests": [
+    "tests/test_overall_budget_289.py",
+    "tests/test_overall_budget_guard_289.py"
+   ],
+   "why": "a held call takes its cost once settled"
+  },
+  {
+   "id": "record-never-raises",
+   "file": "jav/core/overall_budget.py",
+   "old": "    except Exception as exc:  # noqa: BLE001 - a side record after the paid call: logged with its cause, never in the caller's way",
+   "new": "    except (OSError, sqlite3.Error) as exc:",
+   "tests": [
+    "tests/test_overall_budget_289.py"
+   ],
+   "why": "a failed record is told, never raised"
+  },
+  {
+   "id": "resolve-recorded",
+   "file": "jav/core/calls.py",
+   "old": "        overall_budget.record_call(invocation_id)  # 289: settled on another store: the account takes its cost\n",
+   "new": "",
+   "tests": [
+    "tests/test_overall_budget_guard_289.py"
+   ],
+   "why": "a call settled by hand on a copy reaches the account"
+  },
+  {
+   "id": "import-open-held",
+   "file": "jav/core/overall_budget.py",
+   "old": "                rows = list(other.execute(_CALL))",
+   "new": "                rows = [r for r in other.execute(_CALL) if r[\"status\"] not in (\"reserved\", \"uncertain\")]",
+   "tests": [
+    "tests/test_overall_budget_289.py"
+   ],
+   "why": "an open call of another store is read as held"
+  },
+  {
+   "id": "import-backups-left-out",
+   "file": "jav/core/overall_budget.py",
+   "old": "        if \"backups\" in f.parts:",
+   "new": "        if False:",
+   "tests": [
+    "tests/test_overall_budget_289.py"
+   ],
+   "why": "a backup, a copy of the work store, adds nothing"
+  },
+  {
+   "id": "import-missing-path-said",
+   "file": "jav/core/overall_budget.py",
+   "old": "            skipped.append(f\"{p}: no such file or folder\")",
+   "new": "            pass",
+   "tests": [
+    "tests/test_overall_budget_289.py",
+    "tests/test_overall_budget_cli_289.py"
+   ],
+   "why": "a path that does not exist is named"
+  },
+  {
+   "id": "set-stale-refused",
+   "file": "jav/core/overall_budget.py",
+   "old": "            if (active[\"version\"] if active else 0) != expected_version:",
+   "new": "            if False:",
+   "tests": [
+    "tests/test_overall_budget_289.py",
+    "tests/test_overall_budget_service_289.py"
+   ],
+   "why": "a stale page's save does not overwrite a newer overall budget"
+  },
+  {
+   "id": "ui-panel-mounted",
+   "file": "ui/src/views/Settings.tsx",
+   "old": "            {current.key === \"budget\" ? <OverallBudgetPanel /> : null}\n",
+   "new": "",
+   "tests": [
+    "ui/src/overallBudget289.test.tsx"
+   ],
+   "why": "the cost budget opens in its Settings section"
+  },
+  {
+   "id": "ui-card-mounted",
+   "file": "ui/src/views/Settings.tsx",
+   "old": "      <OverallBudgetCard />\n",
+   "new": "",
+   "tests": [
+    "ui/src/overallBudget289.test.tsx"
+   ],
+   "why": "the Operations page shows what is left"
+  },
+  {
+   "id": "ui-version-sent",
+   "file": "ui/src/views/settings/OverallBudgetPanel.tsx",
+   "old": "expected_version: b.version ?? 0 }",
+   "new": "expected_version: 0 }",
+   "tests": [
+    "ui/src/overallBudget289.test.tsx"
+   ],
+   "why": "a save sends the version the page read"
+  },
+  {
+   "id": "ui-used-up-said",
+   "file": "ui/src/views/settings/OverallBudgetPanel.tsx",
+   "old": "  if (Number(b.left_usd) <= 0)\n",
+   "new": "  if (false)\n",
+   "tests": [
+    "ui/src/overallBudget289.test.tsx"
+   ],
+   "why": "a used-up budget is said"
+  },
+  {
+   "id": "run-start-checked-first",
+   "file": "jav/app/work_runs.py",
+   "old": "            calls.within_overall(ready[\"budget\"])\n",
+   "new": "",
+   "tests": [
+    "tests/test_overall_budget_guard_289.py"
+   ],
+   "why": "a refused run start leaves no run behind"
+  },
+  {
+   "id": "run-start-late-refusal-stops",
+   "file": "jav/app/work_runs.py",
+   "old": "        cancel_run(run_id, actor=actor)\n        raise",
+   "new": "        raise",
+   "tests": [
+    "tests/test_overall_budget_guard_289.py"
+   ],
+   "why": "a refusal after the run's row stops the run"
+  },
+  {
+   "id": "command-line-checked-first",
+   "file": "jav/cli/__init__.py",
+   "old": "    if budgets and not within_overall(budgets):\n        return 2\n",
+   "new": "",
+   "tests": [
+    "tests/test_overall_budget_cli_289.py"
+   ],
+   "why": "every paid command above what is left stops before it starts"
+  },
+  {
+   "id": "command-line-refusal-said",
+   "file": "jav/cli/__init__.py",
+   "old": "        print(f\"Refused: {exc} (python -m jav.cli budget).\")\n        return 2",
+   "new": "        raise",
+   "tests": [
+    "tests/test_overall_budget_cli_289.py"
+   ],
+   "why": "a refusal inside a command is said, not a traceback"
+  },
+  {
+   "id": "command-azure-budget-seen",
+   "file": "jav/cli/cli_options.py",
+   "old": "(\"azure_budget_usd\", \"azure_di\")",
+   "new": "(\"azure_budget_usd_unused\", \"azure_di\")",
+   "tests": [
+    "tests/test_overall_budget_cli_289.py"
+   ],
+   "why": "an Azure budget is seen as a paid budget too"
+  },
+  {
+   "id": "command-none-said",
+   "file": "jav/cli/cli_options.py",
+   "old": "f\"Overall budget: none applies to {providers.label(provider)} (work store {store.STORE_PATH}); only this \"",
+   "new": "\"\"",
+   "tests": [
+    "tests/test_overall_budget_cli_289.py"
+   ],
+   "why": "a command without an overall budget says so, with the store it read"
+  },
+  {
+   "id": "recover-recorded",
+   "file": "jav/core/calls.py",
+   "old": "    for invocation_id in recovered:  # 289: on another store, the account takes each call's state now\n        overall_budget.record_call(invocation_id)\n",
+   "new": "",
+   "tests": [
+    "tests/test_overall_budget_guard_289.py"
+   ],
+   "why": "the start-up recovery on a copy reaches the account"
+  },
+  {
+   "id": "recover-reserved-included",
+   "file": "jav/core/calls.py",
+   "old": "        recovered += [r[\"id\"] for r in c.execute(\"SELECT id FROM invocations WHERE status='reserved'\" + stopped, live)]\n",
+   "new": "",
+   "tests": [
+    "tests/test_overall_budget_guard_289.py"
+   ],
+   "why": "a reservation the recovery makes uncertain is held"
+  },
+  {
+   "id": "import-read-only",
+   "file": "jav/core/overall_budget.py",
+   "old": "            with store.read_only(), store.connect(f) as other:",
+   "new": "            with store.connect(f) as other:",
+   "tests": [
+    "tests/test_overall_budget_289.py"
+   ],
+   "why": "another store is only read"
+  },
+  {
+   "id": "import-no-call-log-said",
+   "file": "jav/core/overall_budget.py",
+   "old": "                    skipped.append(f\"{f}: no call log (not a store of this system)\")\n",
+   "new": "",
+   "tests": [
+    "tests/test_overall_budget_289.py"
+   ],
+   "why": "a file without a call log is named"
+  },
+  {
+   "id": "amount-two-ways",
+   "file": "jav/core/overall_budget.py",
+   "old": "    if not isinstance(value, Decimal) and _TWO_WAYS.fullmatch(text):",
+   "new": "    if False:",
+   "tests": [
+    "tests/test_overall_budget_289.py",
+    "tests/test_overall_budget_service_289.py"
+   ],
+   "why": "an amount that reads two ways is refused"
+  },
+  {
+   "id": "ui-two-ways",
+   "file": "ui/src/logic/usdAmount.ts",
+   "old": "  if (twoWays(text)) return null;\n",
+   "new": "",
+   "tests": [
+    "ui/src/overallBudget289.test.tsx"
+   ],
+   "why": "the interface refuses an amount that reads two ways"
+  },
+  {
+   "id": "ui-zero-total",
+   "file": "ui/src/views/settings/OverallBudgetPanel.tsx",
+   "old": "  if (!(total > 0)) return 100;",
+   "new": "  if (false) return 100;",
+   "tests": [
+    "ui/src/overallBudget289.test.tsx"
+   ],
+   "why": "an overall budget of 0 shows as used up"
+  },
+  {
+   "id": "ui-card-error",
+   "file": "ui/src/views/settings/OverallBudgetPanel.tsx",
+   "old": "      {d.error ? <p className=\"notice error\">{d.error.message}</p> : null}\n      {d.data && !set.length",
+   "new": "      {d.data && !set.length",
+   "tests": [
+    "ui/src/overallBudget289.test.tsx"
+   ],
+   "why": "the Operations card names a failed read"
+  },
+  {
+   "id": "guard-rise-positive",
+   "file": "jav/core/calls.py",
+   "old": "    if room is not None and rise > 0 and rise > room:",
+   "new": "    if room is not None and rise > room:",
+   "tests": [
+    "tests/test_overall_budget_guard_289.py"
+   ],
+   "why": "an overspent overall budget still lets a lower or unchanged budget be set"
+  },
+  {
+   "id": "detect-golden-answerer",
+   "file": "jav/cli/measure_cli.py",
+   "old": "p.set_defaults(fn=cmd_detect_golden, budget_usd_of=_answerer_budget)",
+   "new": "p.set_defaults(fn=cmd_detect_golden)",
+   "tests": [
+    "tests/test_overall_budget_cli_289.py"
+   ],
+   "why": "detect-golden's budget is checked against the answering engine's"
+  },
+  {
+   "id": "repeated-start-half-run-stopped",
+   "file": "jav/app/work_runs.py",
+   "old": "            cancel_run(existing[\"run_id\"], actor=actor)\n            raise",
+   "new": "            raise",
+   "tests": [
+    "tests/test_overall_budget_guard_289.py"
+   ],
+   "why": "a half-started run that cannot get its budget is stopped"
+  },
+  {
+   "id": "import-nothing-read-fails",
+   "file": "jav/cli/work_cli.py",
+   "old": "code = 0 if out[\"stores_read\"] else 1",
+   "new": "code = 0",
+   "tests": [
+    "tests/test_overall_budget_cli_289.py"
+   ],
+   "why": "an import that read no store is no success"
+  },
+  {
+   "id": "tool-extract-refusal-said",
+   "file": "jav/evals/extract_cases.py",
+   "old": "        print(f\"Refused: {exc} (python -m jav.cli budget).\")\n        return 2",
+   "new": "        raise",
+   "tests": [
+    "tests/test_overall_budget_cli_289.py"
+   ],
+   "why": "the case-list measurement says a refusal"
+  },
+  {
+   "id": "tool-probe-refusal-said",
+   "file": "jav/evals/document_injection_probe.py",
+   "old": "        print(f\"Refused: {exc} (python -m jav.cli budget).\")\n        return 2",
+   "new": "        raise",
+   "tests": [
+    "tests/test_overall_budget_cli_289.py"
+   ],
+   "why": "the injection probe says a refusal"
+  },
+  {
+   "id": "no-work-store-nothing-written",
+   "file": "jav/core/overall_budget.py",
+   "old": "    return not _off.get() and store.STORE_PATH.is_file()",
+   "new": "    return not _off.get()",
+   "tests": [
+    "tests/test_overall_budget_289.py"
+   ],
+   "why": "without a work store nothing is recorded"
+  },
+  {
+   "id": "import-once-across-stores",
+   "file": "jav/core/overall_budget.py",
+   "old": "            kept[key] = known\n",
+   "new": "",
+   "tests": [
+    "tests/test_overall_budget_289.py"
+   ],
+   "why": "a call held by two stores is reported once"
+  },
+  {
+   "id": "command-not-a-number-left",
+   "file": "jav/cli/cli_options.py",
+   "old": "            except InvalidOperation:\n                continue",
+   "new": "            except ValueError:\n                continue",
+   "tests": [
+    "tests/test_overall_budget_cli_289.py"
+   ],
+   "why": "a budget that is not a number is left to the command"
+  },
+  {
+   "id": "ui-panel-error",
+   "file": "ui/src/views/settings/OverallBudgetPanel.tsx",
+   "old": "      {d.error ? <p className=\"notice error\" role=\"alert\">{d.error.message}</p> : null}\n",
+   "new": "",
+   "tests": [
+    "ui/src/overallBudget289.test.tsx"
+   ],
+   "why": "the Cost budget page names a failed read"
+  }
+ ]
+}

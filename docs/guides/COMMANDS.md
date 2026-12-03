@@ -24,6 +24,8 @@ python -m jav.cli email <folder> | email-golden | email-determinism --n 3 | emai
 python -m jav.cli email-ingest-server --port 8931 --run [--jev-budget-usd X]   # receiver for scripts/outlook_bridge.ps1 (8901 = legacy Docker); without a budget only earlier answers
 python -m jav.cli recipes | wp-* | run-* | worker [--once] | worker-status | worker-stop   # work package → run (jav/cli/work_cli.py)
 python -m jav.cli calls-uncertain | calls-resolve <id> [--cost USD] --note N   # settle a paid call with an uncertain outcome by hand
+python -m jav.cli budget | budget-set <budget> <usd> --note N --actor A | budget-correct <budget> <usd> --note N --actor A   # the owner's overall budget: what is spent and left; set it; correct what is spent
+python -m jav.cli budget-import <folder|store> ...   # the paid calls of other store copies into the overall budget's account, once each (read only)
 python -m jav.cli duplicates [--write] | own-tax [--write] | reconcile [--golden]   # duplicate invoices | an own tax number as the supplier's (--write: open their to-dos) | invoice <-> statement line pairs (counts)
 python -m jav.cli reconcile-ai <package> [--engine jev|decisions|gpt|both (default: the application's engine, with GPT beside a judgement service)] [--jev-budget-usd X] [--budget-usd Y] [--redo | --stale] [--incoming] | --evaluate | --golden   # AI proposals for a package's lines (without a budget: free estimate; only the new lines, the kind once per partner; incoming money its own kinds) | their hits against a person's decisions (free) | the incoming kinds on invented lines (with a budget)
 python -m jav.cli fx-rates [--fetch FROM TO] [--currency C]             # stored MNB exchange rates (counts) | fetch a span (free; only dates and codes leave)

@@ -93,6 +93,9 @@ def start_run(wp_id: str, *, mode: str, expected_assignment_revision: int, input
             raise explained(work.NotReady, "another run of the package is still going; start the pending items after it",
                             [{"code": "run_active", "message": "Another run of the package is still going."}])
         if not existing:
+            # 289: a new run only (a repeated start returns the run there), in the run row's transaction: a refused
+            # start leaves nothing behind, the default settings saved above included
+            calls.within_overall(ready["budget"])
             c.execute("INSERT INTO runs(run_id, workpackage_id, dedup_key, mode, assignment_revision, recipe_id, recipe_version, recipe_hash,"
                       " recipe, params, input, input_hash, status, actor, actor_id, created_at, plan, scope)"
                       " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,'queued',?,?,?,?,?)",
@@ -104,9 +107,17 @@ def start_run(wp_id: str, *, mode: str, expected_assignment_revision: int, input
                 workflow_cases.package_reopened(c, wp_id, human_tasks.person(actor), "a new live run of its package")
     if existing:
         # 063: if the previous start broke off after the run row, the repeated start fills in the budget and the jobs
-        _ensure_run_work(existing["run_id"], json.loads(existing["input"])["items"], ready["budget"], replace_budget=False)
+        try:
+            _ensure_run_work(existing["run_id"], json.loads(existing["input"])["items"], ready["budget"], replace_budget=False)
+        except calls.OverallBudgetExceeded:  # 289: the half-started run cannot get its budget: it is stopped
+            cancel_run(existing["run_id"], actor=actor)
+            raise
         return {"run_id": existing["run_id"], "deduped": True}
-    _ensure_run_work(run_id, snapshot["items"], ready["budget"], replace_budget=True)
+    try:
+        _ensure_run_work(run_id, snapshot["items"], ready["budget"], replace_budget=True)
+    except calls.OverallBudgetExceeded:  # 289: what is left changed after the check: no run stays queued without work
+        cancel_run(run_id, actor=actor)
+        raise
     return {"run_id": run_id, "deduped": False}
 
 
