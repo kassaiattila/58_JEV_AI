@@ -2,13 +2,13 @@
  "meta": {
   "stage": "290",
   "branch": "answers-290",
-  "note": "Plan 290: a reusable call's answer kept in the answer folder, reused on another store, never a stand-in's, and the answers of stores' call logs brought in; the stores found one way."
+  "note": "Plan 290: a reusable call's answer kept in the answer folder, reused on another store, never a stand-in's, and the answers of stores' call logs brought in; the stores found one way. 291: the lines brought up to date with the latest-asked rule."
  },
  "breakages": [
   {
    "id": "save-after-live-call",
    "file": "jav/core/calls.py",
-   "old": "        answer_store.save(provider, request_hash, answer, model=out.model)",
+   "old": "        answer_store.save(provider, request_hash, answer, model=out.model, asked_at=asked_at)",
    "new": "        pass",
    "tests": [
     "tests/test_answer_store_290.py"
@@ -38,8 +38,8 @@
   {
    "id": "reuse-reads-folder",
    "file": "jav/core/calls.py",
-   "old": "        kept = answer_store.load(provider, request_hash)",
-   "new": "        kept = None",
+   "old": "    kept = answer_store.load(provider, request_hash)\n    asked_at = None if hit",
+   "new": "    kept = None\n    asked_at = None if hit",
    "tests": [
     "tests/test_answer_store_290.py",
     "tests/test_answer_store_estimate_290.py"
@@ -59,8 +59,8 @@
   {
    "id": "store-answer-first",
    "file": "jav/core/calls.py",
-   "old": "    if hit is not None:\n        origin: int | None = int(hit[\"id\"])",
-   "new": "    if hit is not None and False:\n        origin: int | None = int(hit[\"id\"])",
+   "old": "    elif hit is not None:\n        origin, model_actual, payload =",
+   "new": "    elif hit is not None and False:\n        origin, model_actual, payload =",
    "tests": [
     "tests/test_answer_store_290.py"
    ],
@@ -69,8 +69,8 @@
   {
    "id": "reused-from-log-kept",
    "file": "jav/core/calls.py",
-   "old": "        answer_store.save(provider, request_hash, json.loads(payload), model=model_actual)\n",
-   "new": "",
+   "old": "        answer_store.save(provider, request_hash, json.loads(hit[\"payload\"]), model=hit[\"model_actual\"], asked_at=asked_at)\n",
+   "new": "        pass\n",
    "tests": [
     "tests/test_answer_store_290.py"
    ],
@@ -89,21 +89,23 @@
   {
    "id": "never-overwrite-sound",
    "file": "jav/core/answer_store.py",
-   "old": "        if damaged and load(provider, request_hash) is not None:\n            return False",
-   "new": "        if False:\n            return False",
+   "old": "        if kept is not None and not later(when, asked(kept)):\n            return NEWER",
+   "new": "        if False:\n            return NEWER",
    "tests": [
     "tests/test_answer_store_290.py",
-    "tests/test_answer_store_import_290.py"
+    "tests/test_answer_store_import_290.py",
+    "tests/test_answer_store_latest_291.py"
    ],
    "why": "a sound kept answer is never overwritten"
   },
   {
    "id": "damaged-replaced",
    "file": "jav/core/answer_store.py",
-   "old": "keep_existing=not damaged)",
-   "new": "keep_existing=True)",
+   "old": "        kept = load(provider, request_hash)  # kept before",
+   "new": "        kept = load(provider, request_hash) or {}  # kept before",
    "tests": [
-    "tests/test_answer_store_290.py"
+    "tests/test_answer_store_290.py",
+    "tests/test_answer_store_latest_291.py"
    ],
    "why": "a damaged kept answer is replaced by the next answer"
   },
@@ -131,8 +133,8 @@
   {
    "id": "not-saved-honoured",
    "file": "jav/core/answer_store.py",
-   "old": "    if path is None or _off.get():\n        return False\n    try:",
-   "new": "    if path is None:\n        return False\n    try:",
+   "old": "    if path is None or _off.get():\n        return SKIPPED",
+   "new": "    if path is None:\n        return SKIPPED",
    "tests": [
     "tests/test_answer_store_290.py"
    ],
@@ -182,20 +184,22 @@
   {
    "id": "load-checks-response",
    "file": "jav/core/answer_store.py",
-   "old": "             and isinstance(kept.get(\"answer\"), dict) and \"response\" in kept[\"answer\"])",
-   "new": "             and isinstance(kept.get(\"answer\"), dict))",
+   "old": "    if not (isinstance(answer, dict) and \"response\" in answer):",
+   "new": "    if not isinstance(answer, dict):",
    "tests": [
-    "tests/test_answer_store_290.py"
+    "tests/test_answer_store_290.py",
+    "tests/test_answer_store_latest_291.py"
    ],
    "why": "a kept answer without its response is not used"
   },
   {
    "id": "load-refuses-nan",
    "file": "jav/core/answer_store.py",
-   "old": "            json.dumps(kept[\"answer\"], allow_nan=False)  # as the call log saves it",
-   "new": "            json.dumps(kept[\"answer\"])  # as the call log saves it",
+   "old": "        json.dumps(answer, allow_nan=False)  # as the call log saves it",
+   "new": "        json.dumps(answer)  # as the call log saves it",
    "tests": [
-    "tests/test_answer_store_290.py"
+    "tests/test_answer_store_290.py",
+    "tests/test_answer_store_latest_291.py"
    ],
    "why": "a kept value JSON cannot carry is refused, not a failed call"
   },
@@ -295,8 +299,8 @@
   {
    "id": "import-succeeded-only",
    "file": "jav/core/answer_store.py",
-   "old": "\" ON a.kind=? AND a.artifact_id=CAST(i.id AS TEXT) WHERE i.status='succeeded'\"",
-   "new": "\" ON a.kind=? AND a.artifact_id=CAST(i.id AS TEXT) WHERE 1=1\"",
+   "old": "\" JOIN artifacts a ON a.kind=? AND a.artifact_id=CAST(i.id AS TEXT) WHERE i.status='succeeded'\"",
+   "new": "\" JOIN artifacts a ON a.kind=? AND a.artifact_id=CAST(i.id AS TEXT) WHERE 1=1\"",
    "tests": [
     "tests/test_answer_store_import_290.py"
    ],
@@ -305,8 +309,8 @@
   {
    "id": "import-counts-already",
    "file": "jav/core/answer_store.py",
-   "old": "            if load(r[\"provider\"], r[\"request_hash\"]) is not None:\n                already += 1\n            elif save(",
-   "new": "            if save(",
+   "old": "\"already_kept\": counts[NEWER],",
+   "new": "\"already_kept\": 0,",
    "tests": [
     "tests/test_answer_store_import_290.py"
    ],
@@ -325,8 +329,8 @@
   {
    "id": "import-not-kept-counted",
    "file": "jav/core/answer_store.py",
-   "old": "            else:\n                not_kept += 1\n",
-   "new": "",
+   "old": "\"not_kept\": counts[FAILED] + counts[SKIPPED],",
+   "new": "\"not_kept\": 0,",
    "tests": [
     "tests/test_answer_store_import_290.py"
    ],

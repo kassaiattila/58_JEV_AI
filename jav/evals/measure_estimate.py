@@ -352,7 +352,7 @@ def estimate_round(selected: list[goldens.Golden], *, engine: str = "jev", store
                                   f"({type(exc).__name__}: {exc})") from exc
         model = config.JEV_MODEL
     started = datetime.now()
-    out = out or config.RUNS_DIR / f"{started:%Y%m%d_%H%M%S}_measure_estimate"
+    out = out or config.RUNS_DIR / store_copies.estimate_folder("measure", started)
     out.mkdir(parents=True, exist_ok=True)
     copy = out / STORE_COPY
     left: list[str] = []

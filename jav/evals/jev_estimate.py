@@ -41,6 +41,7 @@ from typing import Any
 from typesafe_sdk import Choice, Noul, SystemOneResponse
 
 from jav.ai.jev import JevAdapter, use_adapter
+from jav.core import store_copies
 from jav.core.config import CACHE_DIR, JEV_RETRY, JEV_USD_PER_MTOK, RUNS_DIR
 
 TOKENS_PER_CHAR = Decimal("0.4")  # about 2.5 characters per token (JEV_PLAYBOOK §3)
@@ -265,7 +266,7 @@ def report(result: dict[str, Any]) -> str:
 
 
 def estimate(steps: list[str], out: Path, *, decisions: bool = False, cache_dir: Path | None = None) -> dict[str, Any]:
-    from jav.core import overall_budget, store, store_copies
+    from jav.core import overall_budget, store
 
     out.mkdir(parents=True, exist_ok=True)
     cache = cache_dir if cache_dir is not None else CACHE_DIR
@@ -295,7 +296,7 @@ def main(argv: list[str] | None = None) -> int:
                     help="also translate every request for OpenAI Decisions (never sent): limits, state, cost")
     ap.add_argument("--cache-dir", help="the JEV answer cache to read (default: this checkout's runs/cache)")
     args = ap.parse_args(argv)
-    out = Path(args.out) if args.out else RUNS_DIR / f"{datetime.now():%Y%m%d_%H%M%S}_jev_estimate"
+    out = Path(args.out) if args.out else RUNS_DIR / store_copies.estimate_folder("jev", datetime.now())
     result = estimate(args.steps, out, decisions=args.decisions,
                       cache_dir=Path(args.cache_dir) if args.cache_dir else None)
     print("\n" + report(result))

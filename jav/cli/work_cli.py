@@ -335,8 +335,8 @@ def cmd_answers_save(args):
     out = answer_store.import_stores([Path(p) for p in args.paths])
     # no store read (none found, or each skipped), or an answer that could not be written (logged): not a success
     code = 0 if out["stores_read"] and not out["not_kept"] else 1
-    text = (f"Stores read: {out['stores_read']}; answers kept: {out['kept']} (already kept: {out['already_kept']}; not "
-            f"kept, see the log: {out['not_kept']}) in "
+    text = (f"Stores read: {out['stores_read']}; answers kept: {out['kept']} (an older one replaced: {out['replaced']};"
+            f" already kept, as new or newer: {out['already_kept']}; not kept, see the log: {out['not_kept']}) in "
             f"{answer_store.folder()}\nbackups left out (copies of the work store): {out['backups_left_out']}"
             f"\nestimate stores left out (stand-in answers): {out['estimates_left_out']}")
     text += "".join(f"\nskipped: {s}" for s in out["skipped"])

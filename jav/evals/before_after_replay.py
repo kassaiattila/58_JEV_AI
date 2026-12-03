@@ -546,6 +546,17 @@ def _answers(cache: Path) -> int:
     return sum(1 for p in cache.glob("*.json") if p.name != jev.MODEL_VERSIONS_FILE) if cache.is_dir() else 0
 
 
+def _kept_answer_facts(folder: Path) -> dict[str, Any]:
+    """291: GPT's kept answers a replay reads (`answer_store`): their folder, how many, and a digest of their names,
+    sizes and change times, which an answer replaced by a later one changes although the count stays."""
+    files = sorted(folder.glob("*.json")) if folder.is_dir() else []
+    digest = hashlib.sha256()
+    for p in files:
+        st = p.stat()
+        digest.update(f"{p.name}:{st.st_size}:{st.st_mtime_ns}\n".encode("utf-8"))
+    return {"path": str(folder), "answers": len(files), "digest": digest.hexdigest()[:16]}
+
+
 def _cache_facts(cache: Path) -> dict[str, Any]:
     from jav.ai import jev
 
@@ -597,6 +608,8 @@ def _recorded_caches(meta: dict[str, Any]) -> dict[str, dict[str, Any]]:
             out[provider] = meta[key]
     if isinstance(meta.get("ocr_cache"), dict):
         out["ocr"] = meta["ocr_cache"]
+    if isinstance(meta.get("gpt_answers"), dict):  # 291: GPT's kept answers (`answer_store`)
+        out["gpt_answers"] = meta["gpt_answers"]
     return out
 
 
@@ -618,7 +631,7 @@ def cache_differences(before: dict[str, Any], after: dict[str, Any]) -> list[str
     for name in sorted(set(a) & set(b)):
         x, y = a[name], b[name]
         out += [f"{name} cache {fact}: {x[fact]} -> {y[fact]}"
-                for fact in ("path", "answers", "files") if fact in x and fact in y and x[fact] != y[fact]]
+                for fact in ("path", "answers", "files", "digest") if fact in x and fact in y and x[fact] != y[fact]]
         if (old := _models(x)) is not None and (new := _models(y)) is not None and old != new:
             out.append(f"{name} cache models: {old} -> {new}")
     return out
@@ -629,7 +642,8 @@ def running_snapshot(baseline: Path, work_dir: Path, out: Path, *, size: int = S
     """Replay a sample of the backed-up store's items on a fresh copy, offline and from earlier answers only, and
     write the results to `out` (JSON lines, the static snapshot's format). `jev_cache`: the answer cache folder read
     (default: the work one, `runs/cache`): JEV's answers in it, the OpenAI Decisions' in its `decisions` folder
-    (`answer_caches`); it is only read, since no live answer can come. 284 (W1): a cache that holds no answer although
+    (`answer_caches`), and GPT's kept answers in its `answers` folder (`answer_store`, `gpt_answers`); it is only read,
+    since no live answer can come, and nothing is kept there (`answer_store.not_saved`). 284 (W1): a cache that holds no answer although
     the backup's ledger has answers of its service stops the replay before it starts (`empty_caches`).
 
     Returns the counts and the gate: `passed` is False when a replayed run made a call that was not an earlier answer
@@ -644,7 +658,7 @@ def running_snapshot(baseline: Path, work_dir: Path, out: Path, *, size: int = S
     from jav.documents import ocr
     from jav.service.api import create_app
     from jav.core.config import CACHE_DIR
-    from jav.core import calls
+    from jav.core import answer_store, calls
 
     registrations.load_all()  # 173 (plan 170 E2): the worker's registrations (a package kind's rule), as when it starts
     for path in (out, work_dir):
@@ -657,6 +671,8 @@ def running_snapshot(baseline: Path, work_dir: Path, out: Path, *, size: int = S
                             + "; ".join(empty) + ". Replay where the shared run folder is linked (a worktree: "
                             "`runs` linked to the main folder's), or name the cache folder with --jev-cache")
     judges = _judge_folders(cache)
+    gpt = cache / answer_store.FOLDER / "openai"
+    gpt_answers = _kept_answer_facts(gpt)
     ocr_cache = {"path": str(ocr.CACHE_DIR),
                  "files": sum(1 for _ in Path(ocr.CACHE_DIR).glob("*.json")) if Path(ocr.CACHE_DIR).is_dir() else 0}
     copy = before_after.fresh_copy(baseline, work_dir)
@@ -667,6 +683,8 @@ def running_snapshot(baseline: Path, work_dir: Path, out: Path, *, size: int = S
         with offline(copy.parent), ExitStack() as adapters:
             for adapter, folder in judges.values():  # every judgement service reads its answers from the named folder
                 adapters.enter_context(jev.use_adapter(adapter(cache_dir=folder)))
+            adapters.enter_context(answer_store.use_root(cache))  # 291: GPT's kept answers too, read only
+            adapters.enter_context(answer_store.not_saved())
             # two rounds: the newest unit of every stratum first; the rest of the sample then goes only to the strata
             # whose first unit had every earlier answer (an older unit of a stratum was asked in the same or an older
             # wording, so where the newest lacks an answer, the older ones lack it too)
@@ -694,7 +712,7 @@ def running_snapshot(baseline: Path, work_dir: Path, out: Path, *, size: int = S
                         "units": len(units), "items": sum(len(u.item_ids) for u in units),
                         "strata": len({u.stratum for u in units}), "answered_strata": len(answered),
                         "answer_caches": {provider: _cache_facts(folder) for provider, (_, folder) in judges.items()},
-                        "ocr_cache": ocr_cache,
+                        "ocr_cache": ocr_cache, "gpt_answers": gpt_answers,
                         "gate": gate,
                         "missing_answers": missing, "same_as_original": same, "live": found[:50]}
                 f.write(json.dumps({"meta": meta}, ensure_ascii=False) + "\n")

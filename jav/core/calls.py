@@ -451,7 +451,7 @@ def budget_usage(scope: str) -> dict[str, Any]:
         return {"scope": scope, "committed_usd": _committed(c, scope), "providers": per}
 
 
-REUSED_NOTE = "reused_answer"  # 090: `reused_answer:<id of the call whose answer was reused>`
+REUSED_NOTE = answer_store.REUSED_NOTE  # 090: `reused_answer:<id of the call whose answer was reused>`
 
 
 def is_reused(note: str | None) -> bool:
@@ -467,30 +467,52 @@ def answer_key(provider: str, model: str | None, *parts: str) -> str:
     return hashlib.sha256(json.dumps([provider, model, *parts], ensure_ascii=False).encode("utf-8")).hexdigest()
 
 
-SAVED_ORIGIN = "saved"
+SAVED_ORIGIN = answer_store.SAVED_ORIGIN
 """290: the origin noted on a row reused from the answer folder (`reused_answer:saved`), not from a call of this log."""
+
+
+def _asked_at(c, row) -> str | None:
+    """291: when the answer of a call-log row was asked: its own call's time, or, for an answer it copied (090), its
+    original call's, followed back through this log; None when it came from the answer folder or its original call is
+    not in this log (each step goes to an earlier call, so the walk ends)."""
+    note, created, row_id = row["note"], row["created_at"], int(row["id"])
+    while True:
+        origin = answer_store.origin_of(note)
+        if origin is None:
+            return created
+        if not isinstance(origin, int) or origin >= row_id:
+            return None  # `saved`: from the answer folder (or a note naming no earlier call)
+        prev = c.execute("SELECT note, created_at FROM invocations WHERE id=?", (origin,)).fetchone()
+        if prev is None:
+            return None
+        note, created, row_id = prev["note"], prev["created_at"], origin
 
 
 def _reuse_earlier(c, *, run_id: str, step_id: str, attempt: int, provider: str, model: str | None,
                    request_hash: str, budget_scope: str | None) -> tuple[int, int | None, Any] | None:
     """090: the latest succeeded answer of another call to the same question, copied as this step's answer (cost 0,
     noted with its origin, the saved response beside it so that the step replays within its run); None if there is
-    none. Runs inside the reservation's transaction. 290: this log's answer comes first and is kept in the answer
-    folder too (`answer_store`); without one, an answer kept there (asked on another store: a measurement's copy) is
-    taken, its origin `saved` (None as the call it came from)."""
-    hit = c.execute("SELECT i.id, i.model_actual, a.payload FROM invocations i JOIN artifacts a ON a.kind=?"
-                    " AND a.artifact_id=CAST(i.id AS TEXT) WHERE i.provider=? AND i.request_hash=? AND i.status='succeeded'"
-                    " ORDER BY i.id DESC LIMIT 1", (RESPONSE_KIND, provider, request_hash)).fetchone()
+    none. Runs inside the reservation's transaction. 290: an answer kept in the answer folder (`answer_store`; asked
+    on another store: a measurement's copy) counts too, its origin `saved` (None as the call it came from), and this
+    log's latest answer is kept there as well. 291: the answer asked later of the two is taken, as the folder keeps
+    it; at the same time, this log's; when this log's answer came from the folder or its original call is unknown,
+    the folder's (which only ever moves to a later answer)."""
+    hit = c.execute("SELECT i.id, i.model_actual, i.note, i.created_at, a.payload FROM invocations i JOIN artifacts a"
+                    " ON a.kind=? AND a.artifact_id=CAST(i.id AS TEXT) WHERE i.provider=? AND i.request_hash=?"
+                    " AND i.status='succeeded' ORDER BY i.id DESC LIMIT 1", (RESPONSE_KIND, provider, request_hash)).fetchone()
+    kept = answer_store.load(provider, request_hash)
+    asked_at = None if hit is None else _asked_at(c, hit)
     if hit is not None:
-        origin: int | None = int(hit["id"])
-        model_actual, payload = hit["model_actual"], hit["payload"]
-        answer_store.save(provider, request_hash, json.loads(payload), model=model_actual)
-    else:
-        kept = answer_store.load(provider, request_hash)
-        if kept is None:
-            return None
-        origin, model_actual = None, kept.get("model")
+        answer_store.save(provider, request_hash, json.loads(hit["payload"]), model=hit["model_actual"], asked_at=asked_at)
+    if kept is not None and (hit is None or asked_at is None
+                             or answer_store.later(answer_store.asked(kept), answer_store.parse_time(asked_at))):
+        origin: int | None = None
+        model_actual = kept.get("model")
         payload = json.dumps(kept["answer"], ensure_ascii=False, sort_keys=True, allow_nan=False)
+    elif hit is not None:
+        origin, model_actual, payload = int(hit["id"]), hit["model_actual"], hit["payload"]
+    else:
+        return None
     now = _now()
     cur = c.execute(
         "INSERT INTO invocations(run_id, step_id, attempt, provider, model_requested, model_actual, request_hash, budget_scope,"
@@ -696,11 +718,14 @@ def invoke(*, run_id: str, step_id: str, provider: str, model: str | None, max_c
             f" note=COALESCE(?, note), finished_at=? WHERE id=? AND status IN {_OPEN}",
             (out.model, out.input_tokens, out.output_tokens, None if out.cost_usd is None else str(out.cost_usd),
              int(out.cost_usd is not None), OVERRUN_NOTE if overrun else None, _now(), inv_id)).rowcount
+        # 291: asked when the call was reserved, as a later import of this log counts it; read where it was closed
+        asked_at = (c.execute("SELECT created_at FROM invocations WHERE id=?", (inv_id,)).fetchone()["created_at"]
+                    if closed and reusable and request_hash else None)
     if not closed:
         log.warning("call %s/%s answered (cost %s) after it was settled by hand; the settlement stays", run_id, step_id,
                     out.cost_usd)
     elif reusable and request_hash:  # 290: kept in the answer folder too, for a run on another store (never raises)
-        answer_store.save(provider, request_hash, answer, model=out.model)
+        answer_store.save(provider, request_hash, answer, model=out.model, asked_at=asked_at)
     overall_budget.record_call(inv_id)  # 289: made on another store (a measurement's copy): into the work store's
     if overrun:
         log.warning("call %s/%s cost %s, above its reserved maximum %s", run_id, step_id, out.cost_usd, max_cost_usd)

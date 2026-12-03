@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import sqlite3
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -23,7 +24,13 @@ from jav.core import store
 BACKUPS = "backups"
 ESTIMATE_STORE = "estimate-store.sqlite"  # the measurement round's free estimate (`jav/evals/measure_estimate.py`)
 JEV_ESTIMATE_STORE = "estimate.sqlite"  # the JEV estimate (`jav/evals/jev_estimate.py`)
-ESTIMATE_FOLDER = "_estimate"  # the end of an estimate's output folder name (`<stamp>_measure_estimate`)
+ESTIMATE_FOLDER = "_estimate"  # the end of an estimate's output folder name (`estimate_folder`)
+
+
+def estimate_folder(kind: str, started: datetime) -> str:
+    """291: the name of a free estimate's output folder (`<stamp>_measure_estimate`, `<stamp>_jev_estimate`), which
+    `stand_in` recognises by its end."""
+    return f"{started:%Y%m%d_%H%M%S}_{kind}{ESTIMATE_FOLDER}"
 
 
 @dataclass

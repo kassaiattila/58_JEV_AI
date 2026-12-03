@@ -23,7 +23,7 @@ from typesafe_sdk import Choice, SystemOneResponse
 
 from jav.evals import before_after, before_after_replay
 from jav.app import work, work_readiness, work_recipes, work_runs
-from jav.core import store
+from jav.core import answer_store, store
 from jav.ai import jev as jev_mod
 from jav.runtime import worker
 from jav.core import queue
@@ -195,7 +195,8 @@ def test_a_store_that_never_asked_anyone_needs_no_answer_cache(tmp_path) -> None
 
 def test_the_decisions_answers_follow_the_named_cache_and_the_record_names_every_cache(processed, monkeypatch) -> None:
     """284 (W1): `--jev-cache` names the answer cache folder, the Decisions answers in its `decisions` folder; the
-    record names each cache read and how many files it held."""
+    record names each cache read and how many files it held. 291: GPT's kept answers are read from its `answers`
+    folder, nothing is kept there during the replay, and the record names it too."""
     tmp, cache = processed["tmp"], processed["cache"]
     (cache / "decisions").mkdir()
     (cache / "decisions" / ("1" * 64 + ".json")).write_text("{}", encoding="utf-8")
@@ -206,9 +207,15 @@ def test_the_decisions_answers_follow_the_named_cache_and_the_record_names_every
     (ocr_cache / ("3" * 64 + ".json")).write_text("{}", encoding="utf-8")
     monkeypatch.setattr(ocr, "CACHE_DIR", ocr_cache)
 
+    gpt: list[tuple[Path, str]] = []
+    (cache / "answers" / "openai").mkdir(parents=True)
+    (cache / "answers" / "openai" / ("4" * 64 + ".json")).write_text("{}", encoding="utf-8")  # one kept GPT answer
+
     def watched(units):
         with jev_mod.use_judge("decisions"):
             seen.append(Path(jev_mod.get_adapter().cache_dir))
+        gpt.append((answer_store.folder(), answer_store.save("openai", "0" * 64, {"response": 1}, model=None,
+                                                             asked_at=None)))
         replay(units)
 
     monkeypatch.setattr(before_after_replay, "_replay", watched)
@@ -222,6 +229,10 @@ def test_the_decisions_answers_follow_the_named_cache_and_the_record_names_every
     assert answers >= 1 and recorded["jev"]["path"] == str(cache) and recorded["jev"]["answers"] == answers
     assert recorded["openai_decisions"] == {"path": str(cache / "decisions"), "answers": 1, "versions": {}}
     assert meta["ocr_cache"] == {"path": str(ocr_cache), "files": 1}  # the one read, not the work copy
+    assert gpt and set(gpt) == {(cache / "answers", answer_store.SKIPPED)}  # the named folder, read only
+    gpt_facts = meta["gpt_answers"]
+    assert {k: gpt_facts[k] for k in ("path", "answers")} == {"path": str(cache / "answers" / "openai"), "answers": 1}
+    assert len(gpt_facts["digest"]) == 16  # names, sizes and change times: a replaced answer changes it
 
 
 def test_every_judgement_service_of_the_registry_reads_its_own_cache(processed, monkeypatch) -> None:
@@ -274,6 +285,14 @@ def test_the_diff_warns_when_two_replays_read_different_caches(tmp_path, capsys)
     assert before_after_replay.cache_differences(facts, other) == ["ocr cache path: o -> p",
                                                                    "openai_decisions cache answers: 2 -> 0"]
     assert before_after_replay.cache_differences({}, other) == []
+    with_gpt = {**facts, "gpt_answers": {"path": "a/answers/openai", "answers": 3}}  # 291: GPT's kept answers
+    assert before_after_replay.cache_differences(facts, with_gpt) == []  # a record before 291 names none
+    assert before_after_replay.cache_differences(with_gpt, {**facts, "gpt_answers": {
+        "path": "a/answers/openai", "answers": 4}}) == ["gpt_answers cache answers: 3 -> 4"]
+    replaced = {**facts, "gpt_answers": {"path": "a/answers/openai", "answers": 3, "digest": "0123456789abcdef"}}
+    assert before_after_replay.cache_differences(replaced, {**facts, "gpt_answers": {
+        "path": "a/answers/openai", "answers": 3, "digest": "fedcba9876543210"}}) == [
+        "gpt_answers cache digest: 0123456789abcdef -> fedcba9876543210"]  # the same count, an answer replaced
     resolved_again = {"jev-latest": {**pinned["jev-latest"], "resolved_at": "2026-12-01T08:00:00+00:00"}}
     later = {"answer_caches": {**facts["answer_caches"], "jev": {"path": "a", "answers": 5, "versions": resolved_again}},
              "ocr_cache": facts["ocr_cache"]}
