@@ -31,7 +31,7 @@ import json
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -128,6 +128,7 @@ AUTO = "case-budget"  # the machine that starts a run within its cap, acting for
 def budget_caps(usd: Any, error: type[Exception]) -> dict[str, str]:
     """261: a budget's cap per provider ({provider: USD}, each a known provider and an amount not below zero), as text."""
     from jav.app.workflow_records import PROVIDERS  # lazy: the workflows build on the packages this module makes
+    from jav.core import calls
 
     if not (isinstance(usd, Mapping) and usd):
         raise explained(error, "a run's budget names its cap per provider and who approved it")
@@ -135,12 +136,10 @@ def budget_caps(usd: Any, error: type[Exception]) -> dict[str, str]:
     for provider, amount in sorted(usd.items()):
         if provider not in PROVIDERS:
             raise explained(error, "unknown provider of a budget: {{provider}}", provider=repr(provider))
-        try:
-            cap = Decimal(str(amount))
-        except InvalidOperation as exc:
+        try:  # 297: the one check of a budget's amount (`calls.budget_amount`), said as this record's error
+            cap = calls.budget_amount(amount)
+        except calls.BudgetAmountInvalid as exc:
             raise explained(error, "a budget is an amount in USD: {{amount}}", amount=repr(amount)) from exc
-        if not cap.is_finite() or cap < 0:
-            raise explained(error, "a budget is an amount in USD: {{amount}}", amount=repr(amount))
         caps[provider] = str(cap)
     return caps
 

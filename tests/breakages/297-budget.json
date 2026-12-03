@@ -1,0 +1,69 @@
+{
+ "meta": {
+  "stage": "297",
+  "branch": "budget-uto-297",
+  "note": "T-keret-uto-294's smaller items, without the owner's questions."
+ },
+ "breakages": [
+  {
+   "id": "probe-unknown-provider",
+   "file": "jav/evals/document_injection_probe.py",
+   "old": "    if provider not in providers.budgets():\n",
+   "new": "    if False:\n",
+   "tests": [
+    "tests/test_budget_leftovers_297.py"
+   ],
+   "why": "a limit for an unknown provider is refused"
+  },
+  {
+   "id": "smoke-refusal-said",
+   "file": "smoke_test.py",
+   "old": "    except calls.OverallBudgetExceeded as exc:  # 297: said as the commands say it, not as a traceback\n",
+   "new": "    except ZeroDivisionError as exc:  # 297: said as the commands say it, not as a traceback\n",
+   "tests": [
+    "tests/test_budget_leftovers_297.py"
+   ],
+   "why": "the smoke test says an overall budget's refusal"
+  },
+  {
+   "id": "caps-one-check",
+   "file": "jav/app/document_processing.py",
+   "old": "            cap = calls.budget_amount(amount)\n",
+   "new": "            cap = Decimal(str(amount))\n",
+   "tests": [
+    "tests/test_budget_leftovers_297.py"
+   ],
+   "why": "a run's budget cap is read by the one amount check (NaN is no budget)"
+  },
+  {
+   "id": "first-look-said",
+   "file": "jav/ai/jev_version.py",
+   "old": "        return True, f\"{pinned} pinned; {WATCH_ALIAS} not looked up yet{_failed_look(st)}\"",
+   "new": "        return True, f\"{pinned} pinned; {WATCH_ALIAS} not looked up yet\"",
+   "tests": [
+    "tests/test_budget_leftovers_297.py"
+   ],
+   "why": "a first look that failed is said"
+  },
+  {
+   "id": "failed-look-falls-back-to-the-log",
+   "file": "jav/ai/jev_version.py",
+   "old": "    why = st.get(\"look_failed_reason\") or \"no answer from JEV, see the backup log\"\n",
+   "new": "    why = st.get(\"look_failed_reason\")\n",
+   "tests": [
+    "tests/test_budget_leftovers_297.py"
+   ],
+   "why": "a failure without a known reason points at the backup log"
+  },
+  {
+   "id": "recheck-falls-back",
+   "file": "jav/app/rule_proposal_runs.py",
+   "old": "    if recheck and not engine.judged:\n",
+   "new": "    if not engine.judged:\n",
+   "tests": [
+    "tests/test_budget_leftovers_297.py"
+   ],
+   "why": "only a recheck falls back to the registry's default engine"
+  }
+ ]
+}
