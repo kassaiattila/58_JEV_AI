@@ -1,0 +1,60 @@
+{
+ "meta": {
+  "stage": "296",
+  "branch": "backup-uto-296",
+  "note": "T-mentes-uto-293: a refused look at a removal's leftover is named and left; the 293 reviews' tests."
+ },
+ "breakages": [
+  {
+   "id": "leftover-look-guarded",
+   "file": "jav/runtime/backup.py",
+   "old": "        except OSError as exc:\n            log.warning(\"backup: the leftover %s could not be looked at",
+   "new": "        except KeyError as exc:\n            log.warning(\"backup: the leftover %s could not be looked at",
+   "tests": [
+    "tests/test_backup_guard_296.py"
+   ],
+   "why": "a refused look at a leftover never fails the backup"
+  },
+  {
+   "id": "leftover-refused-named",
+   "file": "jav/runtime/backup.py",
+   "old": "            if stuck is not None:\n                stuck.append(name)\n            continue\n",
+   "new": "            continue\n",
+   "tests": [
+    "tests/test_backup_guard_296.py"
+   ],
+   "why": "a leftover whose look is refused is named"
+  },
+  {
+   "id": "leftover-removing-swept",
+   "file": "jav/runtime/backup.py",
+   "old": "        if not (part or (name.endswith(REMOVING) and _STAMP.match(name[:-len(REMOVING)]))):\n",
+   "new": "        if not part:\n",
+   "tests": [
+    "tests/test_backup_leftovers_287.py"
+   ],
+   "why": "a removal's leftover is still swept"
+  },
+  {
+   "id": "leftover-part-waits",
+   "file": "jav/runtime/backup.py",
+   "old": "            if not path.is_dir() or (part and time.time() - path.stat().st_mtime <= PART_STALE_S):\n",
+   "new": "            if not path.is_dir():\n",
+   "tests": [
+    "tests/test_backup_leftovers_287.py"
+   ],
+   "why": "a copy that may still be running is not swept"
+  },
+  {
+   "id": "listing-refused-left-out",
+   "file": "jav/runtime/backup.py",
+   "old": "                unsure.append(path.name)\n            continue\n",
+   "new": "                unsure.append(path.name)\n",
+   "tests": [
+    "tests/test_backup_guard_296.py",
+    "tests/test_backup_listing_293.py"
+   ],
+   "why": "a backup folder whose look is refused is left out of the listing"
+  }
+ ]
+}

@@ -483,7 +483,8 @@ def _answers_lost(root: Path, *, exclude: str, now: Mapping[str, int]) -> tuple[
     backup; it is named, as it may be the only holder). Read from the archives themselves, so a backup made before 292
     counts too; a damaged archive is passed over (named in the log only: its holder could not restore it anyway), and
     so is a failed backup. A refused look at whether a backup holds an archive counts as an archive that cannot be read
-    now. Each is named in the log."""
+    now, and so does a refused look at the backup folder itself (293, `_stamped`: it goes into `unsure`). Each is named
+    in the log."""
     lost: dict[str, str] = {}
     unsure: list[str] = []
     if not root.is_dir():
@@ -916,23 +917,25 @@ def _leftovers(root: Path, stuck: list[str] | None) -> list[str]:
     """What stopped runs left beside the backups, swept after every backup (a failed one too) and at the second
     location: 272 (K5, the rest of CORE-03) a copy left half way (`<stamp>.part`, an hour old, so not one that may still
     be running); 287 (T-backup-uto2-286) a removal left half way (`<stamp>.removing`). One gone meanwhile is skipped;
-    one that cannot be removed yet stays for a later run, named in `stuck` (it was counted as removed before 287)."""
+    one that cannot be removed yet stays for a later run, named in `stuck` (it was counted as removed before 287). 296
+    (T-mentes-uto-293): one whose look is refused (on Python 3.12 `Path.is_dir` raises on a refused stat) is named in
+    `stuck` and left for a later run, a removal's leftover as a copy's: never a failed backup."""
     removed = []
     for path in sorted(root.iterdir()):
         name = path.name
-        if name.endswith(".part") and _STAMP.match(name[:-5]):
-            try:
-                if not path.is_dir() or time.time() - path.stat().st_mtime <= PART_STALE_S:
-                    continue
-            except FileNotFoundError:
-                continue  # removed meanwhile (another run)
-            except OSError as exc:
-                log.warning("backup: the leftover %s could not be looked at, a later backup tries again: %s: %s", path,
-                            type(exc).__name__, exc)
-                if stuck is not None:
-                    stuck.append(name)
+        part = name.endswith(".part") and bool(_STAMP.match(name[:-5]))
+        if not (part or (name.endswith(REMOVING) and _STAMP.match(name[:-len(REMOVING)]))):
+            continue
+        try:
+            if not path.is_dir() or (part and time.time() - path.stat().st_mtime <= PART_STALE_S):
                 continue
-        elif not (name.endswith(REMOVING) and _STAMP.match(name[:-len(REMOVING)]) and path.is_dir()):
+        except FileNotFoundError:
+            continue  # removed meanwhile (another run)
+        except OSError as exc:
+            log.warning("backup: the leftover %s could not be looked at, a later backup tries again: %s: %s", path,
+                        type(exc).__name__, exc)
+            if stuck is not None:
+                stuck.append(name)
             continue
         if stuck is not None and name in stuck:
             continue  # this run already tried it

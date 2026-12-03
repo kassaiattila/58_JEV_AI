@@ -2,7 +2,8 @@
  "meta": {
   "stage": "287",
   "branch": "release-guard-287",
-  "note": "Plan 287 stage A: the UI build's freshness, the backup's leftovers, run ids without names, dev tools."
+  "note": "Plan 287 stage A: the UI build's freshness, the backup's leftovers, run ids without names, dev tools.",
+  "retargeted": "296: the sweep's two branches joined under one guarded look; the lines retargeted to it"
  },
  "breakages": [
   {
@@ -149,8 +150,8 @@
   {
    "id": "remnants-swept",
    "file": "jav/runtime/backup.py",
-   "old": "        elif not (name.endswith(REMOVING) and",
-   "new": "        elif not (name.endswith(\".never\") and",
+   "old": "        if not (part or (name.endswith(REMOVING) and",
+   "new": "        if not (part or (name.endswith(\".never\") and",
    "tests": [
     "tests/test_backup_leftovers_287.py"
    ],
@@ -159,8 +160,8 @@
   {
    "id": "remnants-only-stamp-named",
    "file": "jav/runtime/backup.py",
-   "old": "name.endswith(REMOVING) and _STAMP.match(name[:-len(REMOVING)]) and path.is_dir()",
-   "new": "name.endswith(REMOVING) and path.is_dir()",
+   "old": "name.endswith(REMOVING) and _STAMP.match(name[:-len(REMOVING)])))",
+   "new": "name.endswith(REMOVING)))",
    "tests": [
     "tests/test_backup_leftovers_287.py"
    ],
@@ -169,8 +170,8 @@
   {
    "id": "remnants-only-folders",
    "file": "jav/runtime/backup.py",
-   "old": "_STAMP.match(name[:-len(REMOVING)]) and path.is_dir())",
-   "new": "_STAMP.match(name[:-len(REMOVING)]))",
+   "old": "            if not path.is_dir() or (part and",
+   "new": "            if (part and",
    "tests": [
     "tests/test_backup_leftovers_287.py"
    ],
@@ -179,8 +180,8 @@
   {
    "id": "part-gone-meanwhile-skipped",
    "file": "jav/runtime/backup.py",
-   "old": "            except FileNotFoundError:\n                continue  # removed meanwhile (another run)",
-   "new": "            except FileExistsError:\n                continue  # removed meanwhile (another run)",
+   "old": "        except FileNotFoundError:\n            continue  # removed meanwhile (another run)",
+   "new": "        except FileExistsError:\n            continue  # removed meanwhile (another run)",
    "tests": [
     "tests/test_backup_leftovers_287.py"
    ],
@@ -349,7 +350,7 @@
   {
    "id": "stale-copy-unreadable-named",
    "file": "jav/runtime/backup.py",
-   "old": "                if stuck is not None:\n                    stuck.append(name)\n",
+   "old": "            if stuck is not None:\n                stuck.append(name)\n",
    "new": "",
    "tests": [
     "tests/test_backup_leftovers_287.py"

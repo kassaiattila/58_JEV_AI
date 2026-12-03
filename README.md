@@ -2,7 +2,7 @@
 
 A multilingual framework for AI flows that read documents and emails. It combines Burr (flow orchestration), Pydantic AI (GPT) and JEV/TypeSafe (typed judgements), keeps its data in a local SQLite database, and runs on Windows. The Hungarian invoice flows — document type recognition, invoice data extraction and email intent — are the reference flows against which the framework's quality is measured.
 
-**Current stable version: `v1.91.2`** (2026-12-03). What each release brought: [changelog](CHANGELOG.md).
+**Current stable version: `v1.91.3`** (2026-12-03). What each release brought: [changelog](CHANGELOG.md).
 
 ## Plain-language summary
 
