@@ -125,6 +125,18 @@ def _no_real_jev_cache(tmp_path_factory):
 
 
 @pytest.fixture(autouse=True)
+def _own_full_run_lock(tmp_path_factory):
+    """295: the machine's full test run lock (`preflight.FULL_RUN_LOCK`) is the tests' own: the suite itself runs under
+    the real one (`test-worktree`, `preflight`), and a breakage run now takes it too, so a test that runs one would be
+    refused. Its own patch, as the JEV cache's (288), so a test's `monkeypatch.undo()` keeps it."""
+    from jav.devtools import preflight
+
+    with pytest.MonkeyPatch.context() as own:
+        own.setattr(preflight, "FULL_RUN_LOCK", tmp_path_factory.getbasetemp() / "full-run.lock")
+        yield
+
+
+@pytest.fixture(autouse=True)
 def _no_live_decisions(monkeypatch):
     """265 (plan L): a test never sends a question to OpenAI Decisions (a paid call): the adapter's own client is
     refused; a test that needs answers hands the adapter a client with a local transport (`httpx2.MockTransport`)."""

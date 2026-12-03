@@ -2,7 +2,8 @@
  "meta": {
   "stage": "286",
   "branch": "test-guard-286",
-  "note": "The deliberate breakages of plan 286's stage A (the test run's guard), one per switch it adds."
+  "note": "The deliberate breakages of plan 286's stage A (the test run's guard), one per switch it adds.",
+  "retargeted": "295: the lines the code moved away from retargeted to the same behaviour's place (T-elavult-rontassorok)"
  },
  "breakages": [
   {
@@ -158,8 +159,8 @@
   {
    "id": "coverage-same-state-only",
    "file": "jav/devtools/test_worktree.py",
-   "old": "        if isinstance(record, dict) and record.get(\"state\") == state:\n",
-   "new": "        if isinstance(record, dict):\n",
+   "old": "        elif record.get(\"state\") == state:\n",
+   "new": "        elif True:\n",
    "tests": [
     "tests/test_test_parts_286.py"
    ],
@@ -418,8 +419,8 @@
   {
    "id": "one-run-at-a-time",
    "file": "jav/devtools/breakages.py",
-   "old": "        with lock.single_instance(root / RUN_LOCK):\n            if done := restore_left(root):",
-   "new": "        with lock.single_instance(root / \"elsewhere.lock\"):\n            if done := restore_left(root):",
+   "old": "        with lock.single_instance(root / RUN_LOCK), _machine():\n            if done := restore_left(root):",
+   "new": "        with lock.single_instance(root / \"elsewhere.lock\"), _machine():\n            if done := restore_left(root):",
    "tests": [
     "tests/test_breakages_ui_286.py"
    ],
@@ -428,7 +429,7 @@
   {
    "id": "restore-only-the-breakages-text",
    "file": "jav/devtools/breakages.py",
-   "old": "    if now is not None and _text_digest(now) == broken_sha256:\n",
+   "old": "    if now is not None and text_sha256(now) == broken_sha256:\n",
    "new": "    if now is not None:\n",
    "tests": [
     "tests/test_breakages_ui_286.py"
@@ -678,8 +679,8 @@
   {
    "id": "restore-never-remakes-a-deleted-file",
    "file": "jav/devtools/breakages.py",
-   "old": "    if now is not None and _text_digest(now) == broken_sha256:\n",
-   "new": "    if now is None or _text_digest(now) == broken_sha256:\n",
+   "old": "    if now is not None and text_sha256(now) == broken_sha256:\n",
+   "new": "    if now is None or text_sha256(now) == broken_sha256:\n",
    "tests": [
     "tests/test_breakages_ui_286.py"
    ],
@@ -737,9 +738,9 @@
   },
   {
    "id": "cut-short-record-has-no-state",
-   "file": "jav/devtools/test_worktree.py",
-   "old": "    except (OSError, ValueError):\n        return None  # no record",
-   "new": "    except OSError:\n        return None  # no record",
+   "file": "jav/core/jsonfile.py",
+   "old": "    except (OSError, ValueError) as exc:\n",
+   "new": "    except OSError as exc:\n",
    "tests": [
     "tests/test_test_parts_286.py"
    ],

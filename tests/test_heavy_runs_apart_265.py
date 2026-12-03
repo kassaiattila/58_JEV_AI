@@ -21,6 +21,6 @@ def test_a_comparison_refuses_beside_a_full_run(tmp_path, monkeypatch, capsys) -
         assert maintenance_cli.cmd_before_after_snapshot(args) == 2
         assert maintenance_cli.cmd_before_after_replay(args) == 2
     said = capsys.readouterr().out
-    assert said.count("a full test run or another comparison is going on this machine") == 2
+    assert said.count("a full test run, a breakage run or another comparison is going on this machine") == 2
     assert maintenance_cli.cmd_before_after_snapshot(args) == 2  # free again: now it fails on the missing backup
     assert "no snapshot:" in capsys.readouterr().out and not (tmp_path / "o.jsonl").exists()

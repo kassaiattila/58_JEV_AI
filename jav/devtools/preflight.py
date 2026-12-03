@@ -4,13 +4,14 @@ Steps: pytest (subprocess; 189: in several processes with pytest-xdist) and, at 
 of the UI (`ui/`, if installed) → Burr contract lint → config
 versions + hash → handoff freshness (docs/handoffs/, only a notice since 040) → git state → data guard (071) →
 language guard (073) → dependency audit age and findings (075) → the pinned JEV version against the provider's moving
-name (200, a notice) → Ruff ratchet (`pyproject.toml` `max_findings`) → regeneration of `docs/STATE.md` (the control
+name (200, a notice) → every breakage kit's lines in place (295) → Ruff ratchet (`pyproject.toml` `max_findings`) → regeneration of `docs/STATE.md` (the control
 screen, written to a file). Exit code 0 = everything green. The session protocol (CLAUDE.md §2) asks for this first;
 the handoff only references STATE.md, it does not copy it.
 """
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
 import os
 import re
@@ -25,7 +26,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from xml.etree import ElementTree
 
-from jav.core import cfg, devstate
+from jav.core import cfg, devstate, lock
 from jav.devtools.admin import flow_lint_summary, write_state
 from jav.core.config import PROJECT_ROOT
 
@@ -319,6 +320,42 @@ def ui_build_status(ui_root: Path | None = None) -> tuple[bool, str]:
     return True, stale or "the UI build is as new as its sources"
 
 
+STALE_SHOWN = 5  # 295: the stale kit lines named on the start-up check's line; the rest are counted
+
+
+def breakage_kits_status(root: Path | None = None) -> tuple[bool, str]:
+    """295 (T-elavult-rontassorok): every line of every breakage kit (`tests/breakages/*.json`) still in its file exactly
+    once, so each kit can be run again after a fixing round (the runner refuses a whole kit for one stale line). A stale
+    line is named with its kit; a failure of the check, so that a change that moves a kit's line retargets it in the
+    same commit. A breakage a stopped run left in a file with uncommitted changes is named as such."""
+    from jav.devtools import breakages
+
+    root = root or PROJECT_ROOT
+    kits = sorted((root / breakages.KITS).glob("*.json"))
+    if not kits:
+        return True, "no breakage kit"
+    if lock.is_held(root / breakages.RUN_LOCK):  # review: its breakage is in the source right now
+        return False, ("a breakage run is going in this folder: the kits are checked once it ends (commit nothing "
+                       "meanwhile: the breakage it applies is in the source)")
+    loaded, problems = [], []
+    for kit in kits:  # one by one, as the runner takes them: two stages' kits may name a breakage alike
+        try:
+            loaded.append((kit, breakages.load([kit], root)))
+        except breakages.BreakageError as exc:
+            problems.append(str(exc))
+    note = ""
+    try:
+        dirty = breakages.uncommitted(sorted({b.file for _, found in loaded for b in found}), root)
+    except breakages.BreakageError as exc:  # no repository or no git: lines are only counted, and that is said
+        dirty, note = [], f" (note: {exc}; a breakage left in place is not told from a stale line)"
+    problems += [f"{kit.name} {problem}" for kit, found in loaded for problem in breakages.stale(found, root, dirty=dirty)]
+    if not problems:
+        return True, f"{len(kits)} kit(s), {sum(len(found) for _, found in loaded)} line(s), every line in place{note}"
+    more = f"; and {len(problems) - STALE_SHOWN} more" if len(problems) > STALE_SHOWN else ""
+    return False, (f"{len(problems)} stale line(s) (`python -m jav.devtools.breakages check <kit>`): "
+                   + "; ".join(problems[:STALE_SHOWN]) + more + note)
+
+
 def backup_folders_status() -> tuple[bool, str]:
     """286: the backup's further folders (`JAV_BACKUP_EXTRA_DOCS`) checked as the next daily backup will take them. A
     notice, never a failure of the check: a folder left out is the backup's warning, not a fault of the code."""
@@ -460,10 +497,15 @@ def full_run_lock():
     worktree's, from any folder): two at once ran out of memory, and one wiped the other's shared test worktree. A lock
     file in the system's temporary folder (`FULL_RUN_LOCK`); `lock.AlreadyRunning` when another run holds it. 265 (R4-b):
     a before/after snapshot or replay holds it too: beside a full test run it slowed the isolated readers and the timers
-    of six tests into failures."""
+    of six tests into failures. 295: a breakage run holds it too (`breakages._machine`): a full test run carries the
+    uncommitted changes, and with them a breakage applied at that moment."""
     from jav.core import lock
 
     return lock.single_instance(FULL_RUN_LOCK)
+
+
+HEAVY_RUN = ("another full test run, a before/after comparison or a breakage run is going on this machine; run the "
+             "start-up check after it (`--skip-pytest` runs the other checks now)")
 
 
 def preflight(*, skip_pytest: bool = False) -> int:
@@ -471,7 +513,13 @@ def preflight(*, skip_pytest: bool = False) -> int:
     results: list[tuple[str, bool, str]] = []
 
     if not skip_pytest:
-        with full_run_lock():
+        held = contextlib.ExitStack()
+        try:
+            held.enter_context(full_run_lock())
+        except lock.AlreadyRunning:  # 295 (review): refused by name, as the test worktree and a breakage run are
+            print(f"no start-up check: {HEAVY_RUN}")
+            return 2
+        with held:
             tests, ui = run_tests(log_folder())
         assert tests is not None  # pytest runs unless told otherwise
         ok, summary = tests
@@ -509,6 +557,9 @@ def preflight(*, skip_pytest: bool = False) -> int:
 
     ok, msg = merge_gate_status()
     results.append(("merge gate", ok, msg))
+
+    ok, msg = breakage_kits_status()
+    results.append(("breakage kits", ok, msg))
 
     ok, msg = python_env_status()
     results.append(("python", ok, msg))

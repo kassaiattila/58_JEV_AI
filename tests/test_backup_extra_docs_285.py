@@ -125,11 +125,18 @@ def test_a_folder_that_holds_the_backups_is_refused_as_its_part(db, holder) -> N
     assert str(held) in entry["integrity"] and not (Path(m["dir"]) / "extra-docs-1.zip").exists()
 
 
-def test_a_scheduled_backup_with_a_given_config_takes_no_folder_from_the_environment(db, monkeypatch) -> None:
+def test_a_scheduled_backup_with_a_given_config_takes_no_folder_from_the_local_settings(db, monkeypatch) -> None:
+    """295 (a breakage it missed): since 286 the folders come from the local settings file as it is now, so the file
+    names one here, and this process's own value too; with a config given, neither is taken."""
     from jav.core import doc_scope
 
     monkeypatch.setattr(doc_scope, "internal_doc_files", lambda root: [])
-    monkeypatch.setenv(backup.EXTRA_DOCS_ENV, str(_folder(db / "plugin", {"plan.md": "invented"})))
+    plugin = _folder(db / "plugin", {"plan.md": "invented"})
+    settings = db / "local-settings.env"
+    settings.write_text(f"{backup.EXTRA_DOCS_ENV}={plugin}\n", encoding="utf-8")
+    monkeypatch.setattr(backup, "local_settings_file", lambda: settings)
+    monkeypatch.setenv(backup.EXTRA_DOCS_ENV, str(plugin))
+    assert backup.configured_extra_docs(fresh=True) == [plugin]  # without the config it would be taken
     m = backup.scheduled(config={"keep": 2, "with_docs": True}, kind="manual")
     assert m["ok"] and not any(f["file"].startswith("extra-docs-") for f in m["files"])
 

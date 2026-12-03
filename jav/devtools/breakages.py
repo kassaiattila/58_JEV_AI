@@ -21,7 +21,10 @@ tests or Python tests, never both. Before each breakage is applied, a note with 
 (`runs/breakages/in-progress.json`) and removed once the file is back; a run stopped in between (the machine stopped
 one for memory on 2026-12-01 and left a breakage in the source) leaves the note, and the next `run` or `check`, or
 `restore`, puts the file back from it, but only when the file still holds exactly what the breakage made of it. One run
-at a time in a folder (a lock beside the note).
+at a time in a folder (a lock beside the note). 295: and none beside another heavy run on the machine: a run holds the
+full test run's lock too (`preflight.full_run_lock`), so a full test run (`test-worktree`, `preflight`), which carries
+the uncommitted changes and with them a breakage applied at that moment, and a breakage run never go side by side;
+whichever comes second is refused by name.
 
 Layer: development tool; it edits only the files a kit names, one breakage at a time, and puts each back from the copy
 it read (never with git), refusing to start while such a file has uncommitted changes, so that an interrupted run is
@@ -31,6 +34,7 @@ visible in `git status`, and is put back from the note it left.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import subprocess
@@ -51,6 +55,10 @@ NOT_RUN = 2  # the code a UI run gets when its tests could not run (pytest's for
 UI_PREFIX = "ui/"  # 286: a test under it is the UI's, run with vitest
 NOTE = Path("runs") / "breakages" / "in-progress.json"  # 286: the original of the file a breakage is applied to
 RUN_LOCK = Path("runs") / "breakages" / "run.lock"
+KITS = Path("tests") / "breakages"  # 295: where the kits are kept; the start-up check reads every one
+HEAVY_RUN = ("a full test run, a before/after comparison or a breakage run in another folder holds this machine "
+             "(`test-worktree`, `preflight`); run the breakages after it: a full test run carries the uncommitted "
+             "changes, and with them a breakage applied at that moment")
 TESTS_TIMEOUT_S = 15 * 60  # 286: one breakage's tests; a kit's sets take seconds, a looping breakage forever
 
 
@@ -97,6 +105,8 @@ def load(paths: Sequence[Path], root: Path = PROJECT_ROOT) -> list[Breakage]:
             missing = [k for k in ("id", "file", "old", "new", "tests") if k not in entry]
             if missing:
                 raise BreakageError(f"{path}: breakage {n} lacks {', '.join(missing)}")
+            if not (isinstance(entry["file"], str) and entry["file"]):  # 295 (review): never a TypeError below
+                raise BreakageError(f"{path}: breakage {entry['id']} names no file")
             tests = entry["tests"]
             if not (isinstance(tests, list) and tests and all(isinstance(t, str) and t for t in tests)):
                 raise BreakageError(f"{path}: breakage {entry['id']} names no tests")
@@ -274,15 +284,29 @@ def _tail(output: str, lines: int = 12) -> str:
     return "\n".join(output.strip().splitlines()[-lines:])
 
 
+def _machine() -> contextlib.ExitStack:
+    """295 (T-rontas-probasor-egyszerre): the machine's full test run lock, held for the whole breakage run, or
+    `BreakageError` (`HEAVY_RUN`) when another heavy run holds it. A full test run takes the same lock, so it is refused
+    while a breakage run goes."""
+    from jav.devtools import preflight  # here: the start-up check reads the kits through this module
+
+    held = contextlib.ExitStack()
+    try:
+        held.enter_context(preflight.full_run_lock())
+    except lock.AlreadyRunning:
+        raise BreakageError(HEAVY_RUN) from None
+    return held
+
+
 def run(breakages: Sequence[Breakage], *, root: Path = PROJECT_ROOT, runner: Runner | None = None,
         check_git: bool = True) -> list[Outcome]:
     """Every breakage applied alone and its tests run; each file is put back from its copy, whatever happens.
     `BreakageError` before anything is broken: a stale line, a file with uncommitted changes, or tests that fail
     without any breakage (then every breakage would look caught). 286: one run at a time in a folder; a breakage a
     stopped run left is put back first (`restore_left`, said on the output), and each breakage's note is kept while it
-    is applied."""
+    is applied. 295: never beside a full test run on the machine (`_machine`)."""
     try:
-        with lock.single_instance(root / RUN_LOCK):
+        with lock.single_instance(root / RUN_LOCK), _machine():
             if done := restore_left(root):
                 print(f"note: {done}")
             return _run(breakages, root=root, run_tests=runner or default_runner(root), check_git=check_git)

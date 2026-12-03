@@ -1,0 +1,158 @@
+{
+ "meta": {
+  "stage": "295",
+  "note": "a breakage run and a full test run never side by side; the start-up check names every stale kit line (T-rontas-probasor-egyszerre, T-elavult-rontassorok)"
+ },
+ "breakages": [
+  {
+   "id": "run-takes-the-machine",
+   "file": "jav/devtools/breakages.py",
+   "old": "        with lock.single_instance(root / RUN_LOCK), _machine():\n",
+   "new": "        with lock.single_instance(root / RUN_LOCK):\n",
+   "tests": [
+    "tests/test_breakages_machine_295.py"
+   ],
+   "why": "a breakage run holds the machine's full test run lock"
+  },
+  {
+   "id": "machine-refusal-named",
+   "file": "jav/devtools/breakages.py",
+   "old": "    except lock.AlreadyRunning:\n        raise BreakageError(HEAVY_RUN) from None",
+   "new": "    except ZeroDivisionError:\n        raise BreakageError(HEAVY_RUN) from None",
+   "tests": [
+    "tests/test_breakages_machine_295.py"
+   ],
+   "why": "a held machine is said as such, not as another run in this folder"
+  },
+  {
+   "id": "full-run-names-the-breakage-run",
+   "file": "jav/devtools/test_worktree.py",
+   "old": "\"another full test run, a before/after comparison or a breakage run is going on this \"",
+   "new": "\"another full test run is going on this \"",
+   "tests": [
+    "tests/test_breakages_machine_295.py"
+   ],
+   "why": "a full test run refused beside a breakage run names it"
+  },
+  {
+   "id": "tests-own-full-run-lock",
+   "file": "tests/conftest.py",
+   "old": "        own.setattr(preflight, \"FULL_RUN_LOCK\", tmp_path_factory.getbasetemp() / \"full-run.lock\")\n",
+   "new": "",
+   "tests": [
+    "tests/test_breakages_machine_295.py::test_the_tests_have_a_full_run_lock_of_their_own"
+   ],
+   "why": "a test never takes the machine's real lock"
+  },
+  {
+   "id": "kits-stale-fails",
+   "file": "jav/devtools/preflight.py",
+   "old": "    if not problems:\n        return True, f\"{len(kits)} kit(s), ",
+   "new": "    if True:\n        return True, f\"{len(kits)} kit(s), ",
+   "tests": [
+    "tests/test_breakages_machine_295.py"
+   ],
+   "why": "a stale kit line fails the start-up check"
+  },
+  {
+   "id": "kits-one-by-one",
+   "file": "jav/devtools/preflight.py",
+   "old": "            loaded.append((kit, breakages.load([kit], root)))",
+   "new": "            loaded.append((kit, breakages.load(kits, root)))",
+   "tests": [
+    "tests/test_breakages_machine_295.py"
+   ],
+   "why": "two stages' kits may name a breakage alike"
+  },
+  {
+   "id": "kits-unreadable-named",
+   "file": "jav/devtools/preflight.py",
+   "old": "            problems.append(str(exc))\n",
+   "new": "            pass\n",
+   "tests": [
+    "tests/test_breakages_machine_295.py"
+   ],
+   "why": "a kit that cannot be read is named"
+  },
+  {
+   "id": "kits-more-counted",
+   "file": "jav/devtools/preflight.py",
+   "old": "    more = f\"; and {len(problems) - STALE_SHOWN} more\" if len(problems) > STALE_SHOWN else \"\"",
+   "new": "    more = \"\"",
+   "tests": [
+    "tests/test_breakages_machine_295.py"
+   ],
+   "why": "the stale lines past those named are counted"
+  },
+  {
+   "id": "kits-on-the-start-up-check",
+   "file": "jav/devtools/preflight.py",
+   "old": "    ok, msg = breakage_kits_status()\n    results.append((\"breakage kits\", ok, msg))\n",
+   "new": "",
+   "tests": [
+    "tests/test_preflight_python_env_281.py"
+   ],
+   "why": "the start-up check says the kits' line"
+  },
+  {
+   "id": "kits-left-named",
+   "file": "jav/devtools/preflight.py",
+   "old": "for problem in breakages.stale(found, root, dirty=dirty)]",
+   "new": "for problem in breakages.stale(found, root, dirty=())]",
+   "tests": [
+    "tests/test_breakages_machine_295.py::test_the_start_up_check_names_a_breakage_a_stopped_run_left"
+   ],
+   "why": "a breakage a stopped run left is named as such, not as a stale line"
+  },
+  {
+   "id": "kits-without-git-counted",
+   "file": "jav/devtools/preflight.py",
+   "old": "    except breakages.BreakageError as exc:  # no repository or no git: lines are only counted, and that is said\n",
+   "new": "    except ZeroDivisionError as exc:  # no repository or no git: lines are only counted, and that is said\n",
+   "tests": [
+    "tests/test_breakages_machine_295.py"
+   ],
+   "why": "without a repository the lines are only counted"
+  },
+  {
+   "id": "kits-without-git-said",
+   "file": "jav/devtools/preflight.py",
+   "old": "        dirty, note = [], f\" (note: {exc}; a breakage left in place is not told from a stale line)\"\n",
+   "new": "        dirty, note = [], \"\"\n",
+   "tests": [
+    "tests/test_breakages_machine_295.py"
+   ],
+   "why": "a git that cannot answer is said on the line"
+  },
+  {
+   "id": "kits-wait-for-a-run",
+   "file": "jav/devtools/preflight.py",
+   "old": "    if lock.is_held(root / breakages.RUN_LOCK):  # review: its breakage is in the source right now\n",
+   "new": "    if False:  # review: its breakage is in the source right now\n",
+   "tests": [
+    "tests/test_breakages_machine_295.py::test_the_start_up_check_waits_for_a_breakage_run_going_in_its_folder"
+   ],
+   "why": "a breakage run going in the folder is said, not taken for a stale line"
+  },
+  {
+   "id": "preflight-refused-by-name",
+   "file": "jav/devtools/preflight.py",
+   "old": "        except lock.AlreadyRunning:  # 295 (review): refused by name, as the test worktree and a breakage run are\n",
+   "new": "        except ZeroDivisionError:  # 295 (review): refused by name, as the test worktree and a breakage run are\n",
+   "tests": [
+    "tests/test_breakages_machine_295.py::test_the_start_up_check_is_refused_by_name_beside_another_heavy_run"
+   ],
+   "why": "a start-up check that comes second is refused by name"
+  },
+  {
+   "id": "kit-file-is-text",
+   "file": "jav/devtools/breakages.py",
+   "old": "            if not (isinstance(entry[\"file\"], str) and entry[\"file\"]):  # 295 (review): never a TypeError below\n",
+   "new": "            if False:  # 295 (review): never a TypeError below\n",
+   "tests": [
+    "tests/test_breakages_machine_295.py::test_a_kit_naming_no_file_is_named_not_a_traceback"
+   ],
+   "why": "a kit naming no file is refused by name"
+  }
+ ]
+}
