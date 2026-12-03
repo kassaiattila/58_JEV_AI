@@ -8,7 +8,8 @@ import argparse
 import json
 from pathlib import Path
 
-from jav.cli.cli_options import REFERENCE_TYPE, budget_args, engine_args, engine_of, s_without_judge, type_pack_help, under_budget
+from jav.cli.cli_options import (REFERENCE_TYPE, budget_args, engine_args, engine_of, s_without_judge, type_pack_help, under_budget,
+                                 usd_arg)
 
 
 def cmd_candidates(args: argparse.Namespace) -> int:
@@ -356,7 +357,7 @@ def register(sub) -> None:
     p.add_argument("--no-cache", action="store_true")
     engine_args(p, measurement=True)  # 086: GPT recognises the type
     p.add_argument("--keys-only", action="store_true", help="with --engine gpt, offer the types by their keys only")
-    p.add_argument("--budget-usd", help="hard budget for the whole measurement, for the budget of the provider that "
+    p.add_argument("--budget-usd", type=usd_arg, help="hard budget for the whole measurement, for the budget of the provider that "
                                         "answers (JEV's with --engine jev, OpenAI's otherwise: GPT's and OpenAI "
                                         "Decisions'); the other providers and Azure get none")
     p.add_argument("--cases", help="A local case list (JSON, outside git) instead of the golden set")
@@ -387,8 +388,8 @@ def register(sub) -> None:
     p.add_argument("--no-cache", action="store_true")
     p.add_argument("--limit", type=int)
     engine_args(p, measurement=True)  # 089: GPT recognises the intent
-    p.add_argument("--budget-usd", help="hard OpenAI budget for the whole measurement")
-    p.add_argument("--jev-budget-usd", help="hard JEV budget for the whole measurement; with either budget, a provider "
+    p.add_argument("--budget-usd", type=usd_arg, help="hard OpenAI budget for the whole measurement")
+    p.add_argument("--jev-budget-usd", type=usd_arg, help="hard JEV budget for the whole measurement; with either budget, a provider "
                                             "without one (Azure always) cannot be called")
     p.set_defaults(fn=cmd_email_golden)
     p = sub.add_parser("email-inbox", help="M3: walks the inbox/<mailbox>/<msgid>/ folders (after an Outlook download), resumable")
@@ -416,12 +417,12 @@ def register(sub) -> None:
     p.add_argument("--limit", type=int, default=8)
     p.add_argument("--no-cache", action="store_true")
     engine_args(p, measurement=True)  # 089: GPT answers the injection question
-    p.add_argument("--budget-usd", help="hard OpenAI budget for the whole probe (JEV and Azure get none)")
+    p.add_argument("--budget-usd", type=usd_arg, help="hard OpenAI budget for the whole probe (JEV and Azure get none)")
     p.set_defaults(fn=cmd_email_injection_probe)
     p = sub.add_parser("verifier-probe", help="a calibration probe of the JEV verifier on the golden extractions (without OpenAI); raw run runs/*_verifier_probe.jsonl")
     p.add_argument("--no-cache", action="store_true")
     p.add_argument("--type", default=REFERENCE_TYPE, help=type_help)
-    p.add_argument("--jev-budget-usd", help="hard JEV budget for the whole probe (no other provider can be called)")
+    p.add_argument("--jev-budget-usd", type=usd_arg, help="hard JEV budget for the whole probe (no other provider can be called)")
     p.set_defaults(fn=cmd_verifier_probe)
     p = sub.add_parser("golden", help="M2 golden for one path and type pack (runs/[<type>_]golden_<path>.jsonl)")
     p.add_argument("--arm", choices=["S", "G"], required=True)
@@ -429,8 +430,8 @@ def register(sub) -> None:
     p.add_argument("--tracker", action="store_true")
     p.add_argument("--no-cache", action="store_true")
     engine_args(p, measurement=True)  # 086: the G path verified by the code alone (runs/*_golden_G_nojev.jsonl)
-    p.add_argument("--budget-usd", help="hard OpenAI budget for the whole measurement")
-    p.add_argument("--jev-budget-usd", help="hard JEV budget for the whole measurement; with either budget, a provider "
+    p.add_argument("--budget-usd", type=usd_arg, help="hard OpenAI budget for the whole measurement")
+    p.add_argument("--jev-budget-usd", type=usd_arg, help="hard JEV budget for the whole measurement; with either budget, a provider "
                                             "without one (Azure always) cannot be called")
     p.add_argument("--synthetic", action="store_true", help="the synthetic golden cases of the type "
                                                              "(configs/golden_synthetic.json) instead of the legacy set")

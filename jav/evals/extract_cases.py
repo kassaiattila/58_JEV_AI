@@ -80,6 +80,9 @@ def main(argv: list[str] | None = None) -> int:
     except calls.OverallBudgetExceeded as exc:
         print(f"Refused: {exc} (python -m jav.cli budget).")
         return 2
+    except calls.BudgetAmountInvalid as exc:  # 294: one that came in past the options' own type
+        print(f"Refused: {exc}.")
+        return 2
 
 
 def _main(argv: list[str] | None = None) -> int:

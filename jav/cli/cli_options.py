@@ -15,20 +15,25 @@ _BUDGET_ARGS = (("jev_budget_usd", "jev"), ("budget_usd", "openai"), ("azure_bud
 
 def given_budgets(args: argparse.Namespace) -> dict[str, Decimal]:
     """289: the paid budgets a command was given (`--jev-budget-usd`, `--budget-usd`, `--azure-budget-usd`), by
-    provider; a command whose `--budget-usd` is another provider's names it (`budget_usd_of`, detect-golden: the
-    answering engine's); one that is not a number is left to the command, which says so."""
-    out = {}
+    provider; a command whose option is another provider's budget names it (`<option>_of`: detect-golden's
+    `--budget-usd` is the answering engine's, 294: a rule proposal's `--jev-budget-usd` the judging engine's, OpenAI
+    Decisions' an OpenAI budget). Two options of one provider add up. 294: the options' own type (`usd_arg`) refuses
+    one that is no amount of 0 or more before this; one that comes in otherwise is left out here and refused by the
+    call log, by name."""
+    out: dict[str, Decimal] = {}
     for name, provider in _BUDGET_ARGS:
         raw = getattr(args, name, None)
-        if raw and name == "budget_usd" and callable(getattr(args, "budget_usd_of", None)):
-            provider = args.budget_usd_of(args)
-        if raw:
-            try:
-                value = Decimal(str(raw))
-            except InvalidOperation:
-                continue
-            if value.is_finite():  # NaN or infinity: not an amount either
-                out[provider] = value
+        if not raw:
+            continue
+        named = getattr(args, f"{name}_of", None)
+        if callable(named):
+            provider = named(args)
+        try:
+            value = Decimal(str(raw))
+        except InvalidOperation:
+            continue
+        if value.is_finite():  # NaN or infinity: not an amount either
+            out[provider] = out.get(provider, Decimal(0)) + value
     return out
 
 
@@ -72,11 +77,24 @@ def under_budget(args: argparse.Namespace, name: str, *, reuse: bool | None = No
         yield
 
 
+def usd_arg(raw: str) -> str:
+    """294: the type of every paid budget option: an amount of 0 USD or more (`calls.budget_amount`), else the
+    command stops before it does anything, saying so (argparse's own error, exit 2). The text is kept as given."""
+    from jav.core import calls
+
+    try:
+        calls.budget_amount(raw)
+    except calls.BudgetAmountInvalid as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from exc
+    return raw
+
+
 def budget_args(p: argparse.ArgumentParser) -> None:
     """160: the sub-budgets of a command that can make paid calls (`under_budget`)."""
-    p.add_argument("--jev-budget-usd", help="hard JEV budget for the command; without any budget only earlier answers count")
-    p.add_argument("--budget-usd", help="hard OpenAI budget for the command (GPT and OpenAI Decisions spend from it); "
-                                        "Azure is never called from here")
+    p.add_argument("--jev-budget-usd", type=usd_arg,
+                   help="hard JEV budget for the command; without any budget only earlier answers count")
+    p.add_argument("--budget-usd", type=usd_arg, help="hard OpenAI budget for the command (GPT and OpenAI Decisions "
+                                                      "spend from it); Azure is never called from here")
 
 
 def engine_args(p: argparse.ArgumentParser, *, measurement: bool) -> None:

@@ -46,7 +46,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from decimal import ROUND_CEILING, Decimal
+from decimal import ROUND_CEILING, Decimal, InvalidOperation
 from pathlib import Path
 from typing import IO, Any, Callable
 
@@ -116,6 +116,23 @@ class BudgetExceeded(RuntimeError):
 
 class OverallBudgetExceeded(BudgetExceeded):
     """289: a budget opened (or raised) by more than what is left of the owner's overall budget; nothing was opened."""
+
+
+class BudgetAmountInvalid(ValueError):
+    """294: a paid budget that is no amount of 0 USD or more (not a number, NaN, infinite or negative); nothing was
+    opened."""
+
+
+def budget_amount(value: Decimal | str | float | int) -> Decimal:
+    """294: a paid budget's amount, checked: a finite number of 0 USD or more, else `BudgetAmountInvalid`. The one
+    check of a budget's amount, before any comparison (a NaN cannot be compared: Python's `Decimal` raises on it)."""
+    try:
+        amount = Decimal(str(value))
+    except (InvalidOperation, ValueError):
+        amount = None
+    if amount is None or not amount.is_finite() or amount < 0:
+        raise explained(BudgetAmountInvalid, "a budget must be an amount of 0 USD or more: {{value}}", value=value)
+    return amount
 
 
 class UncertainAttempt(RuntimeError):
@@ -365,16 +382,18 @@ def estimate_max_cost(*, input_bytes: int, max_output_tokens: int, usd_per_mtok:
 def set_budget(scope: str, provider: str, limit_usd: Decimal) -> None:
     """Opens the budget, or sets its limit anew. 289: by no more than is left of the overall budget (the rise only, for
     one already open), else `OverallBudgetExceeded` and nothing changes."""
+    limit_usd = budget_amount(limit_usd)  # 294: refused by name before anything is read or compared
     with store.connect() as c:
         before = c.execute("SELECT limit_usd FROM budgets WHERE scope=? AND provider=?", (scope, provider)).fetchone()
-        _within_overall(provider, Decimal(limit_usd) - (Decimal(before["limit_usd"]) if before else Decimal(0)))
+        _within_overall(provider, limit_usd - (Decimal(before["limit_usd"]) if before else Decimal(0)))
         c.execute("INSERT INTO budgets(scope, provider, limit_usd, created_at) VALUES (?,?,?,?)"
                   " ON CONFLICT(scope, provider) DO UPDATE SET limit_usd=excluded.limit_usd", (scope, provider, str(limit_usd), _now()))
 
 
 def ensure_budget(scope: str, provider: str, limit_usd: Decimal) -> None:
     """063: adds a budget only if there is none yet (to complete a half-finished run start; an existing one stays).
-    289: a new one by no more than is left of the overall budget."""
+    289: a new one by no more than is left of the overall budget. 294: its amount checked first (`budget_amount`)."""
+    limit_usd = budget_amount(limit_usd)
     with store.connect() as c:
         if c.execute("SELECT 1 FROM budgets WHERE scope=? AND provider=?", (scope, provider)).fetchone() is None:
             _within_overall(provider, Decimal(limit_usd))
@@ -386,8 +405,9 @@ def within_overall(amounts: dict[str, Decimal]) -> None:
     """289: refuses (`OverallBudgetExceeded`) budgets that together, per budget they spend from (OpenAI Decisions' in
     OpenAI's), are more than what is left of the overall budget; before a run's row is written, so a refused start
     leaves nothing behind."""
-    for budget, amount in providers.pooled(amounts).items():
-        _within_overall(budget, Decimal(amount))
+    checked = {provider: budget_amount(amount) for provider, amount in amounts.items()}  # 294: each one first
+    for budget, amount in providers.pooled(checked).items():
+        _within_overall(budget, amount)
 
 
 def _within_overall(provider: str, rise: Decimal) -> None:

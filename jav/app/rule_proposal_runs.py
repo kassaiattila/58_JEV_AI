@@ -15,6 +15,7 @@ one made on a page that shows an older state is refused.
   command line runs it at once: `process`); `process_job`, `abandon` (the worker's job, named by
   `jav/runtime/app_jobs.py`).
 - `runs(document_ref=None)`, `run(run_id)`: the views.
+- `judge_budget_provider(recheck=)`: the provider the request's judgement cap (`--jev-budget-usd`) is spent by (294).
 - `accept(id, actor=, expected_state=, confirmed=, ident=)`, `correct(id, rule, ...)`, `reject(id, reason, ...)`.
 
 Layer: application operation over the queue, the call log, the registry and the decision journal.
@@ -41,7 +42,8 @@ from jav.core.clock import utc_stamp as _now
 from jav.core.user_messages import Said, explained, said, said_back, said_fields
 from jav.documents import page_text
 
-__all__ = ["JOB_KIND", "KIND", "ProposalError", "ProposalRefused", "abandon", "accept", "correct", "naming", "process",
+__all__ = ["JOB_KIND", "KIND", "ProposalError", "ProposalRefused", "abandon", "accept", "correct", "judge_budget_provider",
+           "judging_engine", "naming", "process",
            "process_job", "recheck", "reject", "run", "runs", "start"]
 
 JOB_KIND = "rule_propose"
@@ -217,7 +219,7 @@ def process(run_id: str) -> dict[str, Any]:
         pages = page_text.read_pages(row["path"], markers(row["file_sha256"]))
         if pages.sha256 != row["file_sha256"]:
             raise explained(ProposalError, "the file changed since the run was asked: {{path}}", path=row["path"])
-        engine = engines.get(app_settings.engine_default())
+        engine = judging_engine(recheck=False)
         limits = _judge_limits({k: Decimal(v) for k, v in json.loads(row["limits"] or "{}").items()}, engine)
         name = _stand_in_set(row["proposer"])
         scope = f"rule-proposal-{run_id}"
@@ -260,6 +262,24 @@ def _stored_pages(row: Any) -> page_text.DocumentPages:
 JUDGE_LIMIT = "jev"  # the request's cap of the check by a judgement service (the form names it JEV's)
 
 
+def judging_engine(*, recheck: bool) -> engines.Engine:
+    """294: the engine whose judgement service checks proposals: the application engine (265); a recheck falls back to
+    the registry's default (JEV) when that engine has none, as it did before 265 (274), while a new run then checks
+    nothing."""
+    engine = engines.get(app_settings.engine_default())
+    if recheck and not engine.judged:
+        engine = engines.get(engines.default_id())
+    return engine
+
+
+def judge_budget_provider(*, recheck: bool = False) -> str:
+    """294: the provider the request's judgement cap (`JUDGE_LIMIT`, the commands' `--jev-budget-usd`) is spent by:
+    the judging engine's service (OpenAI Decisions' spends from OpenAI's budget), JEV when none judges; so the
+    commands check it against the right overall budget before they start."""
+    engine = judging_engine(recheck=recheck)
+    return str(engine.judge_provider) if engine.judged else JUDGE_LIMIT
+
+
 def _judge_limits(limits: dict[str, Decimal], engine: engines.Engine) -> dict[str, Decimal]:
     """265 (plan L): the request's cap of the check by a judgement service (`jev`) is the application engine's service's
     (OpenAI Decisions' is spent from OpenAI's budget, `calls.outside_run`); an engine without one leaves it as it is."""
@@ -289,9 +309,7 @@ def recheck(run_id: str, *, document_ref: str | None = None, jev_budget: Decimal
         rows = c.execute("SELECT * FROM rule_proposals WHERE run_id=? AND state='proposed' ORDER BY n", (run_id,)).fetchall()
     updates = []
     scope = f"rule-proposal-recheck-{run_id}"
-    engine = engines.get(app_settings.engine_default())
-    if not engine.judged:
-        engine = engines.get(engines.default_id())  # 274: the registry's default (JEV) judges, as it did before 265
+    engine = judging_engine(recheck=True)
     judging = bool(jev_budget) and engine.judged
     with calls.outside_run(scope, {str(engine.judge_provider): jev_budget} if judging else {}) as scope:
         for p in rows:

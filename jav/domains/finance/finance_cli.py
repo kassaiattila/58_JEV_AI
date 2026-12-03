@@ -7,7 +7,7 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-from jav.cli.cli_options import engine_of
+from jav.cli.cli_options import engine_of, usd_arg
 
 BUDGET_FLAGS = "jev: --jev-budget-usd, decisions and gpt: --budget-usd"  # 265: OpenAI Decisions spends OpenAI's
 
@@ -211,8 +211,8 @@ def register(sub) -> None:
                    help="Default: the application's engine, with GPT beside one with a judgement service (JEV, OpenAI "
                         "Decisions); both: that engine (else JEV) and GPT; --golden: JEV and GPT")
     p.add_argument("--no-jev", dest="engine", action="store_const", const="gpt", help="the same as --engine gpt")
-    p.add_argument("--jev-budget-usd", help="the JEV sub-budget of the measurement (USD)")
-    p.add_argument("--budget-usd", help="the OpenAI sub-budget of the measurement (USD; GPT's and OpenAI Decisions')")
+    p.add_argument("--jev-budget-usd", type=usd_arg, help="the JEV sub-budget of the measurement (USD)")
+    p.add_argument("--budget-usd", type=usd_arg, help="the OpenAI sub-budget of the measurement (USD; GPT's and OpenAI Decisions')")
     p.add_argument("--max-lines", type=int, help="ask only the first N lines")
     p.add_argument("--no-cache", action="store_true", help="JEV: no cached answers (live calls)")
     p.add_argument("--redo", action="store_true", help="ask the lines that have an answer again (default: only the new ones)")
