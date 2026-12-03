@@ -300,7 +300,7 @@ def _run_reservations(c: sqlite3.Connection) -> dict[str, Decimal]:
     reserved maximum; never below 0), so runs side by side never go past the overall budget together. A run's own
     calls are checked against its own budget only (the overall budget is checked when a budget opens or rises), so a
     running run is never refused what its budget holds. A store without runs holds nothing."""
-    if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='runs'").fetchone() is None:
+    if not store.has_table(c, "runs"):
         return {}
     marks = ",".join("?" * len(OPEN_RUNS))
     rows = c.execute(f"SELECT b.scope, b.provider, b.limit_usd FROM budgets b JOIN runs r ON r.run_id = b.scope"
@@ -325,8 +325,7 @@ def status(budget_id: str | None = None) -> list[dict[str, Any]]:
     if not store.STORE_PATH.is_file():
         return [_row(b, None, {}, [], [], [], Decimal(0)) for b in wanted]
     with _work() as c:
-        if not c.in_transaction:  # 298 (review): one snapshot, so a call made meanwhile is in both reads or in neither
-            c.execute("BEGIN")
+        store.begin_read(c)  # 298 (review): one snapshot, so a call made meanwhile is in both reads or in neither
         calls = c.execute("SELECT provider, status, cost_usd, cost_known, max_cost_usd FROM invocations").fetchall()
         elsewhere = c.execute("SELECT budget_id, usd, known FROM overall_budget_elsewhere").fetchall()
         corrections = c.execute("SELECT * FROM overall_budget_corrections ORDER BY id DESC").fetchall()

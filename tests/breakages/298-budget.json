@@ -58,7 +58,7 @@
   {
    "id": "no-runs-table",
    "file": "jav/core/overall_budget.py",
-   "old": "    if c.execute(\"SELECT 1 FROM sqlite_master WHERE type='table' AND name='runs'\").fetchone() is None:\n        return {}\n",
+   "old": "    if not store.has_table(c, \"runs\"):\n        return {}\n",
    "new": "",
    "tests": [
     "tests/test_overall_budget_runs_298.py::test_a_store_without_runs_holds_nothing"
@@ -108,12 +108,22 @@
   {
    "id": "status-one-snapshot",
    "file": "jav/core/overall_budget.py",
-   "old": "        if not c.in_transaction:  # 298 (review): one snapshot, so a call made meanwhile is in both reads or in neither\n            c.execute(\"BEGIN\")\n",
+   "old": "        store.begin_read(c)  # 298 (review): one snapshot, so a call made meanwhile is in both reads or in neither\n",
    "new": "",
    "tests": [
     "tests/test_overall_budget_runs_298.py::test_what_is_left_reads_the_calls_and_the_runs_in_one_snapshot"
    ],
    "why": "what is left reads the calls and the runs in one snapshot"
+  },
+  {
+   "id": "read-snapshot-once",
+   "file": "jav/core/store.py",
+   "old": "    if not c.in_transaction:\n        c.execute(\"BEGIN\")\n",
+   "new": "    c.execute(\"BEGIN\")\n",
+   "tests": [
+    "tests/test_overall_budget_runs_298.py::test_a_read_snapshot_begins_only_outside_a_transaction"
+   ],
+   "why": "a read snapshot begins only outside a transaction"
   }
  ]
 }

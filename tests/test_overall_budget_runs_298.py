@@ -206,3 +206,16 @@ def test_what_is_left_reads_the_calls_and_the_runs_in_one_snapshot(wp, monkeypat
     assert _row("jev")["left_usd"] == Decimal("1.30")  # read apart: 1.50 (the call missing, its run holding 0.20 less)
     monkeypatch.setattr(ob, "_run_reservations", real)
     assert _row("jev")["left_usd"] == Decimal("1.30")  # afterwards: 0.20 spent, 0.50 reserved
+
+
+def test_a_read_snapshot_begins_only_outside_a_transaction(tmp_path) -> None:
+    """The store's helper for one snapshot (298): it begins a read transaction, and inside one (a write lock, a shared
+    session's block) it does nothing rather than fail."""
+    with closing(sqlite3.connect(str(tmp_path / "snapshot.sqlite"))) as c:
+        store.begin_read(c)
+        assert c.in_transaction
+        store.begin_read(c)  # already in one: nothing
+        c.commit()
+        store.begin_immediate(c)
+        store.begin_read(c)  # under a write lock: nothing
+        assert c.in_transaction
