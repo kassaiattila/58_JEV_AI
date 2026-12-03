@@ -1,0 +1,160 @@
+"""292: the backup counts the saved answers by kind, and a kind an earlier backup still holds but the new one lacks
+(the answer folder, or a part of it, emptied) is told and its newest holder kept from pruning, here and at the second
+place, by every backup until the kind is back. Since 290 the kept GPT answers share the folder with JEV's, so a JEV
+part gone would not show in the folder's total.
+
+Invented answers only.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import shutil
+import zipfile
+from pathlib import Path
+
+import pytest
+
+from jav.app import work
+from jav.cli import main
+from jav.core import config, store
+from jav.runtime import backup
+
+
+@pytest.fixture()
+def db(tmp_path: Path):
+    with store.use_store(tmp_path / "s.sqlite"):
+        work.create_workpackage(name="Backed up", source_kind="manual", source_ref=None)
+        yield tmp_path
+
+
+def _answers(folder: Path, *, jev: bool = True, decisions: bool = True, gpt: bool = True) -> None:
+    (folder / "too_large").mkdir(parents=True, exist_ok=True)
+    (folder / "_model_versions.json").write_text("{}", encoding="utf-8")
+    (folder / "too_large" / "t1.json").write_text("{}", encoding="utf-8")
+    if jev:
+        for n in (1, 2):
+            (folder / f"j{n}.json").write_text('{"answer": "invented"}', encoding="utf-8")
+    if decisions:
+        (folder / "decisions").mkdir(exist_ok=True)
+        (folder / "decisions" / "d1.json").write_text('{"answer": "invented"}', encoding="utf-8")
+        (folder / "decisions" / "_model_versions.json").write_text("{}", encoding="utf-8")
+    if gpt:
+        (folder / "answers" / "openai").mkdir(parents=True, exist_ok=True)
+        (folder / "answers" / "openai" / "g1.json").write_text('{"answer": "invented"}', encoding="utf-8")
+
+
+def _drop_jev(folder: Path) -> None:
+    for p in folder.glob("j*.json"):
+        p.unlink()
+
+
+def _names(root: Path) -> list[str]:
+    return sorted(p.name for p in root.iterdir() if p.is_dir() and backup._STAMP.match(p.name))
+
+
+@pytest.mark.parametrize(("name", "kind"), [
+    ("j1.json", "jev"), ("decisions/d1.json", "decisions"), ("answers/openai/g1.json", "answers/openai"),
+    ("_model_versions.json", None), ("decisions/_model_versions.json", None), ("too_large/t1.json", None),
+    ("decisions/too_large/t2.json", None), ("notes.txt", None)])
+def test_each_archived_name_is_an_answer_of_its_kind_or_a_record_of_the_folder(name, kind) -> None:
+    assert backup.answer_kind(name) == kind
+
+
+def test_the_archive_s_answers_are_counted_by_kind(db) -> None:
+    _answers(config.CACHE_DIR)
+    m = backup.backup(out_root=db / "local", keep=3)
+    (entry,) = [f for f in m["files"] if f["file"] == backup.ANSWERS_ARCHIVE]
+    assert entry["answers"] == {"jev": 2, "decisions": 1, "answers/openai": 1}
+    assert m["answers_now"] == entry["answers"] and m["answers_lost"] == {}
+
+
+def test_a_kind_gone_is_told_and_its_newest_holder_kept_until_it_is_back(db, caplog) -> None:
+    root = db / "local"
+    _answers(config.CACHE_DIR)
+    first = Path(backup.backup(out_root=root, keep=1)["dir"]).name
+    _drop_jev(config.CACHE_DIR)  # the JEV part empties; the folder's other answers stay
+    with caplog.at_level(logging.WARNING, logger="jav.runtime.backup"):
+        second = backup.backup(out_root=root, keep=1)
+    assert second["ok"] and second["answers_lost"] == {"jev": first}
+    assert any("kind jev are gone" in r.getMessage() and first in r.getMessage() for r in caplog.records)
+    assert first in _names(root)  # kept from pruning although keep is 1
+    third = backup.backup(out_root=root, keep=1)  # still gone: still told, still kept
+    assert third["answers_lost"] == {"jev": first} and first in _names(root)
+    assert Path(second["dir"]).name not in _names(root)  # a backup that does not hold them is pruned as before
+    _answers(config.CACHE_DIR)  # unpacked again
+    fourth = backup.backup(out_root=root, keep=1)
+    assert fourth["answers_lost"] == {} and _names(root) == [Path(fourth["dir"]).name]
+
+
+def test_a_folder_emptied_whole_loses_every_kind(db) -> None:
+    root = db / "local"
+    _answers(config.CACHE_DIR)
+    first = Path(backup.backup(out_root=root, keep=1)["dir"]).name
+    shutil.rmtree(config.CACHE_DIR)
+    config.CACHE_DIR.mkdir()
+    m = backup.backup(out_root=root, keep=1)
+    assert m["answers_now"] == {} and m["answers_lost"] == {"jev": first, "decisions": first, "answers/openai": first}
+    assert backup.ANSWERS_ARCHIVE not in [f["file"] for f in m["files"]]
+
+
+def test_a_backup_made_before_292_counts_by_its_archive(db) -> None:
+    root = db / "local"
+    _answers(config.CACHE_DIR, decisions=False, gpt=False)
+    old = Path(backup.backup(out_root=root, keep=1)["dir"])
+    manifest = json.loads((old / "manifest.json").read_text(encoding="utf-8"))
+    for f in manifest["files"]:
+        f.pop("answers", None)  # a manifest written before 292 has no count by kind
+    manifest.pop("answers_now")
+    manifest.pop("answers_lost")
+    (old / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    _drop_jev(config.CACHE_DIR)
+    assert backup.backup(out_root=root, keep=1)["answers_lost"] == {"jev": old.name}
+
+
+def test_an_archive_that_cannot_be_read_is_passed_over_for_an_older_holder(db, caplog) -> None:
+    root = db / "local"
+    _answers(config.CACHE_DIR)
+    older = Path(backup.backup(out_root=root, keep=5)["dir"]).name
+    newer = Path(backup.backup(out_root=root, keep=5)["dir"])
+    (newer / backup.ANSWERS_ARCHIVE).write_bytes(b"not a zip archive")  # damaged after its own check
+    _drop_jev(config.CACHE_DIR)
+    with caplog.at_level(logging.WARNING, logger="jav.runtime.backup"):
+        m = backup.backup(out_root=root, keep=5)
+    assert m["answers_lost"] == {"jev": older}
+    assert any("cannot be read" in r.getMessage() and newer.name in r.getMessage() for r in caplog.records)
+
+
+def test_the_second_place_keeps_its_own_newest_holder(db) -> None:
+    root, second = db / "local", db / "nas"
+    _answers(config.CACHE_DIR)
+    first = Path(backup.backup(out_root=root, keep=1, copy_to=second)["dir"]).name
+    _drop_jev(config.CACHE_DIR)
+    m = backup.backup(out_root=root, keep=1, copy_to=second)
+    assert m["copy"]["ok"] and m["copy"]["answers_lost"] == {"jev": first}
+    assert first in _names(second)
+    with zipfile.ZipFile(second / first / backup.ANSWERS_ARCHIVE) as z:
+        assert "j1.json" in z.namelist()
+
+
+def test_an_archive_that_failed_claims_no_loss(db, monkeypatch) -> None:
+    root = db / "local"
+    _answers(config.CACHE_DIR)
+    backup.backup(out_root=root, keep=5)
+    monkeypatch.setattr(backup, "_archive_answers", lambda folder, target: {
+        "file": target.name, "source": str(folder), "bytes": 0, "entries": 0, "integrity": "OSError: invented"})
+    m = backup.backup(out_root=root, keep=5)
+    assert not m["ok"] and m["answers_now"] is None and m["answers_lost"] == {}
+
+
+def test_the_command_says_a_kind_gone_and_ends_with_a_warning(db, capsys) -> None:
+    root = db / "local"
+    _answers(config.CACHE_DIR)
+    assert main(["backup", "--out", str(root), "--keep", "1"]) == 0
+    first = _names(root)[0]
+    _drop_jev(config.CACHE_DIR)
+    assert main(["backup", "--out", str(root), "--keep", "1"]) == 3
+    out = capsys.readouterr().out
+    assert (f"warning: the saved answers of kind jev are gone; the backup {first} here still holds them "
+            f"({backup.ANSWERS_ARCHIVE}) and is kept from pruning: unpack it into runs/cache/") in out

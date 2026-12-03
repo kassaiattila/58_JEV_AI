@@ -39,6 +39,14 @@ value. Its check counts like the internal documents' check, and the hash check o
 folder as `answer-cache.zip`. They were never backed up, and the folder once emptied with no cause found: every golden
 set measured before that had no earlier answer left, and only a paid measurement could bring them back.
 
+292: each backup counts the archive's answers by kind (`answer_kind`: JEV's in the folder itself, each other judgement
+service's in its own folder, the kept GPT answers under `answers/<provider>/`; the model versions record and the
+too-large marks are no answers). A kind an earlier good backup still holds but the new one does not (the folder, or a
+part of it, emptied) is told in the log and the manifest (`answers_lost`, with the newest backup still holding it),
+and that backup is kept from pruning, here and at the second place, by every backup while the kind is missing. The
+earlier archives are read themselves, so a backup made before 292 counts too. To end it, unpack the named backup's
+archive into `runs/cache/` (or delete that backup by hand when the answers were removed on purpose).
+
 Restore (manual, after stopping the service and the worker): copy the saved `jav.sqlite` back under `store/`, the
 `sources/` folder back to `store/sources/`, unpack `native-artifacts.zip` into `store/`, `answer-cache.zip` into
 `runs/cache/`, and `internal-docs.zip` and `local-env.zip` into the project root; details: `docs/guides/SETUP.md`,
@@ -71,14 +79,15 @@ import shutil
 import time
 import sqlite3
 import zipfile
-from collections.abc import Collection, Sequence
+from collections import Counter
+from collections.abc import Collection, Mapping, Sequence
 from contextlib import closing
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from jav.documents import source_instances
-from jav.core import cfg, config, doc_scope, store
+from jav.core import answer_store, cfg, config, doc_scope, store
 from jav.core.config import PROJECT_ROOT
 from jav.core.digest import file_sha256 as _sha256
 
@@ -143,7 +152,8 @@ def backup(*, out_root: Path | None = None, with_burr: bool = False, keep: int |
         manifest["copy"] = None
     elif manifest["store_ok"]:  # 090: a valid store copy goes there even with missing sources, but prunes nothing
         manifest["copy"] = _copy(Path(manifest["dir"]), Path(copy_to), keep, prune=manifest["ok"], kind=kind,
-                                 left_out=[w["folder"] for w in manifest["warnings"]])
+                                 left_out=[w["folder"] for w in manifest["warnings"]],
+                                 answers_now=manifest.get("answers_now"))
     else:  # a failed backup must not push out a good one in the second location either
         manifest["copy"] = {"dir": None, "ok": False, "verified": False, "skipped": True,
                             "error": "skipped: the local backup failed its integrity check"}
@@ -321,12 +331,20 @@ def _local(root: Path, *, with_burr: bool, keep: int, docs_root: Path | None = N
         answers = _archive_answers(answers_dir, dest / ANSWERS_ARCHIVE) if answers_dir is not None else None
         if answers is not None:
             files.append(answers)
+        # 292: the kinds of answer held now (none when the folder is missing or empty); unknown when the archive failed
+        held_now = None if answers_dir is None or (answers is not None and answers["integrity"] != "ok") else (
+            answers.get("answers", {}) if answers is not None else {})
+        lost = _answers_lost(root, exclude=dest.name, now=held_now) if held_now is not None else {}
+        for answer_kind_, holder in lost.items():
+            log.warning("backup: the saved answers of kind %s are gone from %s, while the backup %s still holds them "
+                        "(%s): unpack it into that folder; it is kept from pruning until then", answer_kind_,
+                        answers_dir, holder, ANSWERS_ARCHIVE)
         # 286: a further folder's problem is a warning; the backup's success is that of its other parts
         warnings = [{"file": x["file"], "folder": x["folder"], "code": x.get("code", "unreadable"), "detail": x["integrity"]}
                     for x in files if x.get("part") == FURTHER and x["integrity"] != "ok"]
         core_ok = all(x["integrity"] == "ok" for x in files if x.get("part") != FURTHER)
         manifest = {"created_at": _now(), "dir": str(dest), "kind": kind, "files": files, "store_ok": store_ok,
-                    "ok": core_ok, "warnings": warnings}
+                    "ok": core_ok, "warnings": warnings, "answers_now": held_now, "answers_lost": lost}
         if not manifest["ok"]:  # 090: the status line says what failed (an integrity failure has no exception text)
             manifest["error"] = "; ".join(f"{x['file']}: {x['integrity']}" for x in files
                                           if x["integrity"] != "ok" and x.get("part") != FURTHER)
@@ -342,7 +360,8 @@ def _local(root: Path, *, with_burr: bool, keep: int, docs_root: Path | None = N
         keep_for = {w["folder"]: _last_good(root, w["folder"], exclude=dest.name, kind=kind) for w in manifest["warnings"]}
         for w in manifest["warnings"]:  # 286: where the newest good copy of a left-out folder is, kept from pruning
             w["last_good"] = keep_for[w["folder"]]
-        manifest["removed"] = _prune(root, keep, kind, protect={d for d in keep_for.values() if d}, stuck=stuck)
+        protect = {d for d in keep_for.values() if d} | set(lost.values())  # 292: the newest holder of a lost kind
+        manifest["removed"] = _prune(root, keep, kind, protect=protect, stuck=stuck)
     else:  # 066: no good backup is pruned after a failed one; 286: but only the newest failed ones stay
         manifest["removed"] = _prune_failed(root, kind, stuck=stuck)
     if stuck:
@@ -417,12 +436,61 @@ def _archive_answers(folder: Path, target: Path) -> dict[str, Any] | None:
         found = [p for p in _walk(folder) if not p.name.endswith(".tmp")]
         if not found:
             return None
-        return _zip([(p, p.relative_to(folder).as_posix()) for p in found], target,
-                    f"{folder} (the judgement service's saved answers)", gone_ok=True)
-    except (OSError, ValueError) as exc:
+        entry = _zip([(p, p.relative_to(folder).as_posix()) for p in found], target,
+                     f"{folder} (the judgement service's saved answers)", gone_ok=True)
+        if entry["integrity"] == "ok":  # 292: the answers it holds, by kind, read back from the archive
+            entry["answers"] = _answer_kinds(target)
+        return entry
+    except (OSError, ValueError, zipfile.BadZipFile) as exc:
         log.warning("backup: the saved answers in %s could not be archived: %s: %s", folder, type(exc).__name__, exc)
         return {"file": target.name, "source": str(folder), "bytes": 0, "entries": 0,
                 "integrity": f"{type(exc).__name__}: {exc}"}
+
+
+def answer_kind(name: str) -> str | None:
+    """292: the kind of saved answer an archived name (relative to `runs/cache/`) is, or None for the folder's own
+    records: JEV's answers lie in the folder itself (`jev`), each other judgement service's in its own folder (named
+    so), the kept GPT answers in `answers/<provider>/` (named so); the model versions record (a name starting with
+    `_`, at any depth) and the too-large marks (under a `too_large` folder, at any depth) are no answers."""
+    parts = name.split("/")
+    if not parts[-1].endswith(".json") or parts[-1].startswith("_") or "too_large" in parts[:-1]:
+        return None
+    if len(parts) == 1:
+        return "jev"
+    if parts[0] == answer_store.FOLDER and len(parts) == 3:
+        return f"{parts[0]}/{parts[1]}"
+    return parts[0]
+
+
+def _answer_kinds(archive: Path) -> dict[str, int]:
+    """292: the saved answers an archive holds, counted by kind (`answer_kind`)."""
+    with zipfile.ZipFile(archive) as z:
+        return dict(Counter(k for k in map(answer_kind, z.namelist()) if k is not None))
+
+
+def _answers_lost(root: Path, *, exclude: str, now: Mapping[str, int]) -> dict[str, str]:
+    """292: the kinds of saved answer an earlier good backup under `root` (of any kind; not `exclude`, the one just
+    made) holds but `now` does not, each with the newest backup holding it (its folder name). Read from the archives
+    themselves, so a backup made before 292 counts too; an archive that cannot be read is passed over, named in the
+    log (its own backup's check named it then)."""
+    lost: dict[str, str] = {}
+    if not root.is_dir():
+        return lost
+    for candidate in sorted((p for p in root.iterdir() if p.is_dir() and _STAMP.match(p.name) and p.name != exclude
+                             and not _failed(p)), key=_order, reverse=True):
+        archive = candidate / ANSWERS_ARCHIVE
+        if not archive.is_file():
+            continue
+        try:
+            kinds = _answer_kinds(archive)
+        except (OSError, ValueError, zipfile.BadZipFile) as exc:
+            log.warning("backup: the saved answers' archive %s cannot be read (%s: %s); passed over", archive,
+                        type(exc).__name__, exc)
+            continue
+        for k, n in kinds.items():
+            if n > 0 and not now.get(k) and k not in lost:
+                lost[k] = candidate.name
+    return lost
 
 
 def _archive_folder(folder: Path, target: Path, *, held: Sequence[Path] = ()) -> dict[str, Any]:
@@ -606,12 +674,14 @@ def _zip_integrity(path: Path) -> str:
 
 
 def _copy(src_dir: Path, target_root: Path, keep: int, *, prune: bool = True, kind: str = "manual",
-          left_out: Sequence[str] = ()) -> dict[str, Any]:
+          left_out: Sequence[str] = (), answers_now: Mapping[str, int] | None = None) -> dict[str, Any]:
     """064: copy of the finished local backup to the second location (e.g. NAS), verified by content hash; there too
     the latest `keep` backups are kept. On failure the local backup stays valid and the error goes into the manifest.
     090: without `prune` (the local backup misses a referenced source instance) no good backup is deleted there (286:
     only failed ones beyond the newest `FAILED_KEEP`). 286: the newest copy there holding a good archive of each
-    further folder the backup left out (`left_out`) is kept from pruning."""
+    further folder the backup left out (`left_out`) is kept from pruning. 292: so is the newest copy there holding a
+    kind of saved answer the backup lacks (`answers_now`, the kinds it holds; None: not known, nothing kept for it),
+    named in the result (`answers_lost`)."""
     target = target_root / src_dir.name
     # 265 (code review CORE-03): copied under a `.part` name, checked, then put in place in one step; a failure leaves
     # no half-copied folder under the backup's own name (whose manifest said "ok" and which the pruning kept as good)
@@ -631,13 +701,14 @@ def _copy(src_dir: Path, target_root: Path, keep: int, *, prune: bool = True, ki
         stuck: list[str] = []
         if sources is not None and sources["integrity"] != "ok":
             raise OSError(sources["integrity"])
+        lost = _answers_lost(target_root, exclude=target.name, now=answers_now) if answers_now is not None else {}
         if prune:
             protect = {d for d in (_last_good(target_root, f, exclude=target.name, kind=kind) for f in left_out) if d}
-            removed = _prune(target_root, keep, kind, protect=protect, stuck=stuck)
+            removed = _prune(target_root, keep, kind, protect=protect | set(lost.values()), stuck=stuck)
         else:
             removed = _prune_failed(target_root, kind, stuck=stuck)
         return {"dir": str(target), "ok": True, "verified": True, "removed": removed, "sources": sources,
-                **({"not_removed": stuck} if stuck else {})}
+                "answers_lost": lost, **({"not_removed": stuck} if stuck else {})}
     except OSError as exc:
         log.warning("backup copy to %s failed: %s", target_root, exc)
         shutil.rmtree(part, ignore_errors=True)

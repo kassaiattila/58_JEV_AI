@@ -26,12 +26,12 @@ import logging
 import re
 from collections import Counter
 from contextvars import ContextVar
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Iterable, Iterator, Literal
 
 from jav.core import config, jsonfile, store_copies
-from jav.core.clock import utc_stamp
+from jav.core.clock import parse_stamp, utc_stamp
 
 log = logging.getLogger("jav.core.answer_store")
 
@@ -89,14 +89,14 @@ def origin_of(note: str | None) -> int | str | None:
 
 
 def parse_time(stamp: object) -> datetime | None:
-    """A stored time (`clock.utc_stamp`'s ISO text) for comparing, in UTC; None when it is no such text."""
+    """A stored time (`clock.utc_stamp`'s ISO text) for comparing (`clock.parse_stamp`: one without an offset is
+    UTC); None when it is no such text."""
     if not isinstance(stamp, str):
         return None
     try:
-        moment = datetime.fromisoformat(stamp)
+        return parse_stamp(stamp)
     except ValueError:
         return None
-    return moment if moment.tzinfo is not None else moment.replace(tzinfo=timezone.utc)
 
 
 def asked(kept: dict[str, Any]) -> datetime | None:
@@ -128,6 +128,18 @@ def _sound_answer(answer: object) -> bool:
     return True
 
 
+def _readable(path: Path) -> bool:
+    """292: whether a kept file can be read at all (one gone meanwhile can: nothing is there to keep); a file held by
+    another process for a moment cannot, and is not taken for a damaged one."""
+    try:
+        path.read_bytes()
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    return True
+
+
 def save(provider: str, request_hash: str, answer: dict[str, Any], *, model: str | None,
          asked_at: str | None) -> Outcome:
     """Keeps an answer (the call log's saved response: `response`, `model`, tokens, `cost_usd`) asked at `asked_at`
@@ -150,6 +162,9 @@ def save(provider: str, request_hash: str, answer: dict[str, Any], *, model: str
         if not path.exists() and jsonfile.write_atomic(path, record, keep_existing=True):
             return KEPT
         kept = load(provider, request_hash)  # kept before, or by another process since the look above
+        if kept is None and not _readable(path):  # 292: held for a moment, not damaged: never replaced unseen
+            log.warning("the kept answer %s cannot be read now; it is not replaced, a later answer tries again", path)
+            return FAILED
         if kept is not None and not later(when, asked(kept)):
             return NEWER
         jsonfile.write_atomic(path, record)

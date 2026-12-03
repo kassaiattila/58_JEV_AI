@@ -9,7 +9,8 @@ it was. 281 (D1): the day a document prints as its date (the offer's, the quote'
 stored UTC time (`local_day`), so an approval shortly before or after midnight is dated the day it was made.
 
 - `utc_now()`, `utc_stamp()`: the current moment in UTC, and as the stored ISO text;
-- `local_day(stamp=None, tz=None)`: the local day (`YYYY-MM-DD`) of an ISO time stamp, of now when it is omitted.
+- `local_day(stamp=None, tz=None)`: the local day (`YYYY-MM-DD`) of an ISO time stamp, of now when it is omitted;
+- `parse_stamp(stamp)` (292): a stored ISO time stamp as a moment in time, for comparing.
 """
 
 from __future__ import annotations
@@ -34,10 +35,15 @@ def local_day(stamp: str | None = None, tz: tzinfo | None = None) -> str:
     before west of UTC). A text that is no ISO date or time stamp raises `ValueError`."""
     if stamp is not None and len(stamp) == 10:
         return date.fromisoformat(stamp).isoformat()
-    moment = utc_now() if stamp is None else datetime.fromisoformat(stamp)
-    if moment.tzinfo is None:
-        moment = moment.replace(tzinfo=timezone.utc)
+    moment = utc_now() if stamp is None else parse_stamp(stamp)
     return moment.astimezone(tz).date().isoformat()
 
 
-__all__ = ["local_day", "utc_now", "utc_stamp"]
+def parse_stamp(stamp: str) -> datetime:
+    """292: a stored ISO time stamp as a moment in time; one without an offset is read as UTC, the form every stored
+    time has, so stamps of either form compare. A text that is no ISO time stamp raises `ValueError`."""
+    moment = datetime.fromisoformat(stamp)
+    return moment if moment.tzinfo is not None else moment.replace(tzinfo=timezone.utc)
+
+
+__all__ = ["local_day", "parse_stamp", "utc_now", "utc_stamp"]
