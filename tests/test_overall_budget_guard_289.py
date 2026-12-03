@@ -228,6 +228,7 @@ def test_a_repeated_start_returns_the_run_even_after_it_spent(env) -> None:  # n
     with store.connect(store.STORE_PATH) as c:  # the run spent meanwhile: what is left is below its budget now
         c.execute("INSERT INTO invocations(run_id, step_id, attempt, provider, status, max_cost_usd, cost_usd, cost_known,"
                   " created_at) VALUES ('spent','s',1,'jev','succeeded','0.01','0.01',1,'2026-12-02T10:00:00+00:00')")
+    assert budget.get("jev", Decimal(0)) > 0 and overall_budget.left("jev") < budget["jev"]  # the check would refuse it
     again = _start(env["client"], wp["id"])  # a double click: the same run, nothing new opened
     assert again.status_code == 200 and again.json()["run_id"] == first.json()["run_id"] and again.json()["deduped"]
 
@@ -239,13 +240,21 @@ def test_a_refusal_after_the_run_s_row_stops_the_run(env, monkeypatch) -> None: 
     for b in ("openai", "jev"):
         overall_budget.set_total(b, "0", note="invented: nothing to spend", actor="Owner")
     wp = _ready_wp(env["client"], env["folder"])
-    monkeypatch.setattr(calls, "within_overall", lambda amounts: None)  # what is left changed after the check
-    r = _start(env["client"], wp["id"])
+    with monkeypatch.context() as late:  # what is left changed after the check
+        late.setattr(calls, "within_overall", lambda amounts: None)
+        r = _start(env["client"], wp["id"])
     assert r.status_code == 409, r.text
     with store.use_store(env["db"]), store.connect() as c:
         runs = c.execute("SELECT status, stopped_at FROM runs").fetchall()
     assert [(row["status"], row["stopped_at"] is not None) for row in runs] == [("cancelled", True)]
     assert work_runs.pending_items(wp["id"], "apply")  # its items wait for a new start, none counts as running
+    for b in ("openai", "jev"):
+        overall_budget.set_total(b, "50", note="invented: raised", actor="Owner")
+    again = _start(env["client"], wp["id"])  # the same start once the budget allows it: a new run, not the stopped one
+    assert again.status_code == 201, again.text
+    with store.use_store(env["db"]), store.connect() as c:
+        jobs = {r["run_id"]: r["n"] for r in c.execute("SELECT run_id, COUNT(*) AS n FROM jobs GROUP BY run_id")}
+    assert again.json()["run_id"] != runs_id(env["db"], "cancelled") and set(jobs) == {again.json()["run_id"]}
 
 
 def test_the_start_up_recovery_on_a_copy_records_each_call_s_state(owner, tmp_path) -> None:
@@ -290,4 +299,25 @@ def test_a_repeated_start_of_a_half_started_run_that_cannot_get_its_budget_stops
     assert again.status_code == 409, again.text
     with store.use_store(env["db"]), store.connect() as c:
         assert [r["status"] for r in c.execute("SELECT status FROM runs")] == ["cancelled"]
+
+
+def runs_id(db, status: str) -> str:
+    with store.use_store(db), store.connect() as c:
+        return c.execute("SELECT run_id FROM runs WHERE status=?", (status,)).fetchone()["run_id"]
+
+
+def test_a_stopped_run_is_never_filled_in_by_a_repeated_start(env) -> None:  # noqa: F811 - the fixture
+    from tests.test_api import _ready_wp, _start
+
+    wp = _ready_wp(env["client"], env["folder"])
+    first = _start(env["client"], wp["id"])
+    assert first.status_code == 201, first.text
+    with store.use_store(env["db"]), store.connect() as c:  # a half-started run stopped before this code freed its key
+        c.execute("DELETE FROM budgets")
+        c.execute("DELETE FROM jobs")
+        c.execute("UPDATE runs SET status='cancelled'")
+    again = _start(env["client"], wp["id"])
+    assert again.status_code == 200 and again.json()["deduped"]  # the stopped run, as it is
+    with store.use_store(env["db"]), store.connect() as c:
+        assert c.execute("SELECT COUNT(*) FROM jobs").fetchone()[0] == 0  # nothing to process, nothing to pay
 

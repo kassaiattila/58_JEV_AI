@@ -121,8 +121,9 @@ def test_other_stores_calls_are_imported_once_and_the_work_store_s_never(work, t
     out = ob.import_stores([tmp_path, work, tmp_path / "no-such-folder"])
     assert out["added_usd"] == {"openai": Decimal("0.40")} and out["stores_read"] == 1
     assert out["held_usd"] == {"jev": Decimal("0.02"), "openai": Decimal("0.70")} and out["backups_left_out"] == 1
-    assert len(out["skipped"]) == 2 and "broken.sqlite" in out["skipped"][1]
-    assert out["skipped"][0].endswith("no-such-folder: no such file or folder")
+    assert len(out["skipped"]) == 3 and out["skipped"][0].endswith("no-such-folder: no such file or folder")
+    assert any("broken.sqlite" in s for s in out["skipped"])
+    assert f"{work.resolve()}: the work store itself (its calls are in its own call log)" in out["skipped"]
     row = _by(ob.status())["openai"]
     assert (row["spent_elsewhere_usd"], row["held_usd"]) == (Decimal("0.40"), Decimal("0.95"))
     assert row["left_usd"] == Decimal("18.15")

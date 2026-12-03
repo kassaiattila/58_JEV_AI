@@ -221,16 +221,6 @@
    "why": "a refused run start leaves no run behind"
   },
   {
-   "id": "run-start-late-refusal-stops",
-   "file": "jav/app/work_runs.py",
-   "old": "        cancel_run(run_id, actor=actor)\n        raise",
-   "new": "        raise",
-   "tests": [
-    "tests/test_overall_budget_guard_289.py"
-   ],
-   "why": "a refusal after the run's row stops the run"
-  },
-  {
    "id": "command-line-checked-first",
    "file": "jav/cli/__init__.py",
    "old": "    if budgets and not within_overall(budgets):\n        return 2\n",
@@ -372,16 +362,6 @@
    "why": "detect-golden's budget is checked against the answering engine's"
   },
   {
-   "id": "repeated-start-half-run-stopped",
-   "file": "jav/app/work_runs.py",
-   "old": "            cancel_run(existing[\"run_id\"], actor=actor)\n            raise",
-   "new": "            raise",
-   "tests": [
-    "tests/test_overall_budget_guard_289.py"
-   ],
-   "why": "a half-started run that cannot get its budget is stopped"
-  },
-  {
    "id": "import-nothing-read-fails",
    "file": "jav/cli/work_cli.py",
    "old": "code = 0 if out[\"stores_read\"] else 1",
@@ -450,6 +430,66 @@
     "ui/src/overallBudget289.test.tsx"
    ],
    "why": "the Cost budget page names a failed read"
+  },
+  {
+   "id": "refused-run-stopped",
+   "file": "jav/app/work_runs.py",
+   "old": "    cancel_run(run_id, actor=actor)\n    with store.connect() as c:",
+   "new": "    with store.connect() as c:",
+   "tests": [
+    "tests/test_overall_budget_guard_289.py"
+   ],
+   "why": "a run refused after its row is stopped"
+  },
+  {
+   "id": "refused-run-key-freed",
+   "file": "jav/app/work_runs.py",
+   "old": "        c.execute(\"UPDATE runs SET dedup_key = dedup_key || ':refused:' || run_id WHERE run_id=?\", (run_id,))",
+   "new": "        pass",
+   "tests": [
+    "tests/test_overall_budget_guard_289.py"
+   ],
+   "why": "the same start once the budget allows makes a new run, not the stopped one"
+  },
+  {
+   "id": "stopped-run-not-filled-in",
+   "file": "jav/app/work_runs.py",
+   "old": "        if existing[\"status\"] in STOPPABLE:",
+   "new": "        if True:",
+   "tests": [
+    "tests/test_overall_budget_guard_289.py"
+   ],
+   "why": "a stopped run is never filled in by a repeated start"
+  },
+  {
+   "id": "command-non-finite-left",
+   "file": "jav/cli/cli_options.py",
+   "old": "            if value.is_finite():  # NaN or infinity: not an amount either\n                out[provider] = value",
+   "new": "            out[provider] = value",
+   "tests": [
+    "tests/test_overall_budget_cli_289.py"
+   ],
+   "why": "a budget that is no finite amount is left to the command"
+  },
+  {
+   "id": "import-work-store-named",
+   "file": "jav/core/overall_budget.py",
+   "old": "            skipped.append(f\"{f}: the work store itself (its calls are in its own call log)\")\n",
+   "new": "",
+   "tests": [
+    "tests/test_overall_budget_289.py"
+   ],
+   "why": "the work store given to the import is named, not silently left out"
+  },
+  {
+   "id": "tests-store-own-patch",
+   "file": "tests/conftest.py",
+   "old": "    with pytest.MonkeyPatch.context() as own:\n        own.setattr(store, \"STORE_PATH\", tmp_path_factory.mktemp(\"default-store\") / \"jav.sqlite\")\n        yield",
+   "new": "    yield",
+   "tests": [
+    "tests/test_tests_jev_cache_265.py"
+   ],
+   "why": "a test never points the code at the real store, an undo midway included"
   }
  ]
 }

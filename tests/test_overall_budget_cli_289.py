@@ -164,3 +164,15 @@ def test_the_stand_alone_paid_tools_say_a_refusal(module, capsys, monkeypatch) -
     assert tool.main([]) == 2
     assert capsys.readouterr().out.startswith("Refused: the JEV budget of 1 USD")
 
+
+@pytest.mark.parametrize("raw", ["NaN", "Infinity"])
+def test_a_budget_that_is_no_finite_amount_is_left_to_the_command(raw, capsys, monkeypatch) -> None:
+    import types
+
+    from jav.evals import goldens
+
+    overall_budget.set_total("openai", "1", note="invented", actor="Owner")
+    monkeypatch.setattr(goldens, "measure_round", lambda *a, **kw: types.SimpleNamespace(exit_code=0))
+    assert main(["measure", "reconcile:credit_kinds", "--budget-usd", raw]) == 0  # no traceback at the entry
+    assert "Overall budget:" not in capsys.readouterr().out
+

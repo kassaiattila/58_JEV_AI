@@ -63,14 +63,18 @@ def _no_ops_log(tmp_path_factory):
 
 
 @pytest.fixture(autouse=True)
-def _no_default_store(tmp_path_factory, monkeypatch):
+def _no_default_store(tmp_path_factory):
     """153 (review F1): a test never opens the real store (`store/jav.sqlite`: personal data, used by the running
     service and worker). 38 tests did, through code that reads the default store (the call-site pages' ledger figures, a
     documents table's directions): they ran the schema set-up on it and read its ledger. The default store is now a
-    temporary file per test; a test that needs a store names it (`store.use_store`) or uses this empty one."""
+    temporary file per test; a test that needs a store names it (`store.use_store`) or uses this empty one. 289: its own
+    patch, so a test that undoes its `monkeypatch` midway (`monkeypatch.undo()`) keeps the temporary store - five tests
+    did, and the overall budget's account then recorded their calls in the real store."""
     from jav.core import store
 
-    monkeypatch.setattr(store, "STORE_PATH", tmp_path_factory.mktemp("default-store") / "jav.sqlite")
+    with pytest.MonkeyPatch.context() as own:
+        own.setattr(store, "STORE_PATH", tmp_path_factory.mktemp("default-store") / "jav.sqlite")
+        yield
 
 
 @pytest.fixture(autouse=True)

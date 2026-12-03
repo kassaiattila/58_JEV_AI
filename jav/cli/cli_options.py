@@ -24,9 +24,11 @@ def given_budgets(args: argparse.Namespace) -> dict[str, Decimal]:
             provider = args.budget_usd_of(args)
         if raw:
             try:
-                out[provider] = Decimal(str(raw))
+                value = Decimal(str(raw))
             except InvalidOperation:
                 continue
+            if value.is_finite():  # NaN or infinity: not an amount either
+                out[provider] = value
     return out
 
 

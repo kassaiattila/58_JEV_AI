@@ -274,6 +274,7 @@ def import_stores(paths: Iterable[Path]) -> dict[str, Any]:
         files |= {p.resolve()} if p.is_file() else {f.resolve() for f in p.rglob("*.sqlite")}
     for f in sorted(files):
         if f == work:
+            skipped.append(f"{f}: the work store itself (its calls are in its own call log)")
             continue
         if "backups" in f.parts:  # a backup is a copy of the work store: its calls are the work store's
             backups += 1
