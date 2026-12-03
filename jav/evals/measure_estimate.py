@@ -44,7 +44,7 @@ from decimal import ROUND_CEILING, Decimal
 from pathlib import Path
 from typing import Any
 
-from jav.core import answer_store, calls, config, devstate, overall_budget, providers, store
+from jav.core import answer_store, calls, config, devstate, overall_budget, providers, store, store_copies
 from jav.evals import goldens, jev_estimate
 
 log = logging.getLogger(__name__)
@@ -59,7 +59,7 @@ KEY_VARS = providers.key_variables()  # every provider's key, from the provider 
 CENT = Decimal("0.01")
 MICRO = Decimal("0.000001")
 _DIGEST = re.compile(r":[0-9a-f]{8,}.*$")
-STORE_COPY = "estimate-store.sqlite"
+STORE_COPY = store_copies.ESTIMATE_STORE  # 290: one name, which the imports leave out
 NATIVE_DIR = "native"  # the native readings' evidence beside a store (`jav/documents/native_results.py`)
 WITHHELD_NOTE = ("An estimate: the provider keys are withheld on purpose and every live call is answered by a stand-in, so "
                  "a note below that a key is missing is this estimate's own doing.")

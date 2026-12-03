@@ -68,7 +68,7 @@ def test_an_answer_kept_already_is_not_overwritten(tmp_path) -> None:
     assert (out["kept"], out["already_kept"]) == (0, 1) and _kept(GPT_KEY) == {"value": "kept first"}
 
 
-def test_a_failed_or_reused_free_call_brings_nothing_new(tmp_path) -> None:
+def test_a_failed_call_brings_nothing(tmp_path) -> None:
     path = tmp_path / "copy.sqlite"
     with store.use_store(path), answer_store.not_saved(), calls.use_run(budget_scope=None):
         def broken():
@@ -84,7 +84,8 @@ def test_the_command_says_what_it_kept_and_fails_when_it_read_nothing(tmp_path, 
     copy = _store_with_answers(tmp_path / "copy.sqlite", ("openai", GPT_KEY, "first"))
     assert main(["answers-save", str(copy)]) == 0
     text = capsys.readouterr().out
-    assert "Stores read: 1; answers kept: 1 (already kept: 0)" in text and "estimate stores left out" in text
+    assert "Stores read: 1; answers kept: 1 (already kept: 0; not kept, see the log: 0)" in text
+    assert "estimate stores left out" in text
     assert main(["answers-save", str(tmp_path / "no-such-store.sqlite")]) == 1
     assert "no such file or folder" in capsys.readouterr().out
     assert main(["answers-save", str(copy), "--json"]) == 0
@@ -98,3 +99,41 @@ def test_only_a_succeeded_call_s_answer_is_brought_in(tmp_path) -> None:
     out = answer_store.import_stores([path])
     assert out["kept"] == 1 and _kept(GPT_KEY) == {"value": "first"} and _kept(OTHER_KEY) is None
 
+
+def test_a_reused_row_brings_nothing_new(tmp_path) -> None:
+    path = _store_with_answers(tmp_path / "copy.sqlite", ("openai", GPT_KEY, "first"))
+    with store.use_store(path), answer_store.not_saved(), calls.use_run(budget_scope=None, reuse=True):
+        calls.invoke(run_id="run-r", step_id="openai:q:r", provider="openai", model="gpt-test",
+                     max_cost_usd=Decimal("0.05"), request_hash=GPT_KEY, reusable=True,
+                     fn=lambda: calls.Outcome(response={"value": "never asked"}, cost_usd=Decimal("0.01")))
+    out = answer_store.import_stores([path])
+    assert (out["kept"], out["already_kept"]) == (1, 1) and _kept(GPT_KEY) == {"value": "first"}
+
+
+def test_a_store_that_cannot_be_read_is_named_and_the_others_are_read(tmp_path, capsys) -> None:
+    _store_with_answers(tmp_path / "runs" / "a" / "copy.sqlite", ("openai", GPT_KEY, "first"))
+    (tmp_path / "runs" / "broken.sqlite").write_bytes(bytes(range(256)) * 16)  # random bytes, not a database
+    assert main(["answers-save", str(tmp_path / "runs")]) == 0
+    text = capsys.readouterr().out
+    assert "Stores read: 1; answers kept: 1" in text
+    assert any("broken.sqlite: DatabaseError" in line for line in text.splitlines() if line.startswith("skipped: "))
+    assert _kept(GPT_KEY) == {"value": "first"}
+
+
+def test_a_saved_answer_that_cannot_be_read_is_named(tmp_path) -> None:
+    path = _store_with_answers(tmp_path / "copy.sqlite", ("openai", GPT_KEY, "first"), ("openai", OTHER_KEY, "second"))
+    with closing(sqlite3.connect(str(path))) as c, c:
+        (inv,) = c.execute("SELECT id FROM invocations WHERE request_hash=?", (OTHER_KEY,)).fetchone()
+        c.execute("UPDATE artifacts SET payload='{damaged' WHERE artifact_id=?", (str(inv),))
+    out = answer_store.import_stores([path])
+    assert out["kept"] == 1 and _kept(OTHER_KEY) is None
+    assert any(f"call {inv}: its saved answer cannot be read" in s for s in out["skipped"])
+
+
+def test_an_answer_that_could_not_be_written_fails_the_command(tmp_path, capsys) -> None:
+    copy = _store_with_answers(tmp_path / "copy.sqlite", ("openai", GPT_KEY, "first"))
+    blocked = tmp_path / "not-a-folder"
+    blocked.write_text("a file where the answer folder should be", encoding="utf-8")
+    with answer_store.use_root(blocked):
+        assert main(["answers-save", str(copy)]) == 1
+    assert "not kept, see the log: 1" in capsys.readouterr().out

@@ -36,7 +36,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
-from jav.core import identity, providers, store, versions
+from jav.core import identity, providers, store, store_copies, versions
 from jav.core.clock import utc_stamp as _now
 from jav.core.decisions import RevisionConflict
 from jav.core.user_messages import explained
@@ -257,36 +257,20 @@ def _record(rows: Iterable[Any], where: str, how: str) -> int:
 
 
 def import_stores(paths: Iterable[Path]) -> dict[str, Any]:
-    """The calls of other stores (every `*.sqlite` under the paths given; the work store itself and the backups, copies
-    of it, left out and counted) that the work store's call log does not hold: recorded once, a known cost as spent
-    elsewhere, an unknown one held at its maximum until a later read finds it settled. Returns per budget what it
-    added as spent and as held, the stores read, the backups left out and what it skipped (a path that does not exist,
-    a file that is no store). Stores are only read."""
-    work = store.STORE_PATH.resolve()
+    """The calls of other stores (every `*.sqlite` under the paths given; the work store itself, the backups, copies of
+    it, and the free estimates' store copies, whose costs are stand-ins, left out and counted: `store_copies`) that
+    the work store's call log does not hold: recorded once, a known cost as spent elsewhere, an unknown one held at
+    its maximum until a later read finds it settled. Returns per budget what it added as spent and as held, the stores
+    read, what was left out and what it skipped (a path that does not exist, a file that is no store). Stores are only
+    read."""
     with _work() as c:
         mine = {_key(r) for r in c.execute(_CALL)}
         kept = {r["call_key"]: bool(r["known"]) for r in c.execute("SELECT call_key, known FROM overall_budget_elsewhere")}
-    read, backups, added, held, skipped = 0, 0, {}, {}, []
-    files: set[Path] = set()
-    for p in map(Path, paths):
-        if not p.exists():
-            skipped.append(f"{p}: no such file or folder")
-        files |= {p.resolve()} if p.is_file() else {f.resolve() for f in p.rglob("*.sqlite")}
-    for f in sorted(files):
-        if f == work:
-            skipped.append(f"{f}: the work store itself (its calls are in its own call log)")
-            continue
-        if "backups" in f.parts:  # a backup is a copy of the work store: its calls are the work store's
-            backups += 1
-            continue
-        try:
-            with store.read_only(), store.connect(f) as other:  # read only: no schema, no migration, no write
-                if not store.has_table(other, "invocations"):
-                    skipped.append(f"{f}: no call log (not a store of this system)")
-                    continue
-                rows = list(other.execute(_CALL))
-        except (sqlite3.Error, store.StoreMissing) as exc:
-            skipped.append(f"{f}: {type(exc).__name__}: {exc}")
+    found = store_copies.find(paths, work=store.STORE_PATH)
+    read, added, held, skipped = 0, {}, {}, found.skipped
+    for f in found.files:
+        rows = store_copies.read(f, _CALL, skipped=skipped)
+        if rows is None:
             continue
         read += 1
         new = []
@@ -300,7 +284,8 @@ def import_stores(paths: Iterable[Path]) -> dict[str, Any]:
             into[providers.budget_of(r["provider"])] = into.get(providers.budget_of(r["provider"]), Decimal(0)) + usd
         if new:
             _record(new, str(f), "imported")
-    return {"stores_read": read, "added_usd": added, "held_usd": held, "backups_left_out": backups, "skipped": skipped}
+    return {"stores_read": read, "added_usd": added, "held_usd": held, "backups_left_out": found.backups,
+            "estimates_left_out": found.estimates, "skipped": skipped}
 
 
 def status(budget_id: str | None = None) -> list[dict[str, Any]]:

@@ -20,12 +20,20 @@ from typing import Any
 log = logging.getLogger(__name__)
 
 
-def write_atomic(path: Path, data: Any) -> None:
-    """`data` as JSON at `path`: written to a temporary file of this process beside it, then replaced in one step."""
+def write_atomic(path: Path, data: Any, *, keep_existing: bool = False) -> bool:
+    """`data` as JSON at `path`: written to a temporary file of this process beside it, then replaced in one step.
+    290: with `keep_existing`, a file already at `path` (or put there meanwhile by another process) stays and nothing
+    is written. True when the file was written; the temporary file never stays behind."""
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(f".{os.getpid()}.tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-    os.replace(tmp, path)
+    try:
+        tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        if keep_existing and path.exists():
+            return False
+        os.replace(tmp, path)
+        return True
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def read_tolerant(path: Path) -> Any | None:

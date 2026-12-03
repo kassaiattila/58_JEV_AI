@@ -107,6 +107,7 @@ def test_the_store_s_own_answer_comes_first_and_a_kept_one_is_never_overwritten(
     assert own.reused_from is not None  # from the store's call log (the latest answer there)
     assert own.response == {"value": "second"}
     assert json.loads(_saved().read_text(encoding="utf-8"))["answer"]["response"] == {"value": "first"}
+    assert [f.name for f in _saved().parent.iterdir()] == [_saved().name]  # no temporary file stays behind
 
 
 def test_an_answer_reused_from_the_call_log_is_kept_too(tmp_path) -> None:
@@ -155,13 +156,56 @@ def test_a_name_that_is_no_provider_or_answer_key_is_never_a_path(provider, key)
     assert answer_store.load(provider, key) is None
 
 
-def test_a_damaged_kept_answer_is_not_used(caplog) -> None:
+def test_a_damaged_kept_answer_is_not_used_and_the_next_answer_replaces_it(caplog) -> None:
     _saved().parent.mkdir(parents=True, exist_ok=True)
     _saved().write_text("{not json", encoding="utf-8")
+    with caplog.at_level(logging.WARNING):
+        assert answer_store.load("openai", KEY) is None
+    assert any("is not used" in r.getMessage() for r in caplog.records)
+    assert answer_store.save("openai", KEY, {"response": {"value": "new"}}, model="gpt-test-2026")
+    assert answer_store.load("openai", KEY)["answer"]["response"] == {"value": "new"}
+
+
+@pytest.mark.parametrize("kept", [
+    {"provider": "openai", "request_hash": "OTHER", "answer": {"response": 1}},  # another question's name
+    {"provider": "jev", "request_hash": KEY, "answer": {"response": 1}},  # another provider's
+    {"provider": "openai", "request_hash": KEY, "answer": [1]},  # no answer
+    {"provider": "openai", "request_hash": KEY, "answer": {"output": 1}},  # no response in it
+], ids=["question", "provider", "answer", "response"])
+def test_a_kept_file_that_is_not_its_question_s_answer_is_not_used(kept, caplog) -> None:
+    _saved().parent.mkdir(parents=True, exist_ok=True)
+    _saved().write_text(json.dumps(kept), encoding="utf-8")
     with caplog.at_level(logging.WARNING, logger="jav.core.answer_store"):
         assert answer_store.load("openai", KEY) is None
-    assert any("damaged" in r.getMessage() for r in caplog.records)
-    other = calls.answer_key("openai", "gpt-test", "other")
-    path = config.CACHE_DIR / "answers" / "openai" / f"{other}.json"
-    path.write_text(json.dumps({"provider": "openai", "request_hash": KEY, "answer": {"response": 1}}), encoding="utf-8")
-    assert answer_store.load("openai", other) is None  # a file under another question's name
+    assert any("is not used" in r.getMessage() for r in caplog.records)
+
+
+def test_a_kept_value_json_cannot_carry_is_refused_not_a_failed_call(tmp_path) -> None:
+    _saved().parent.mkdir(parents=True, exist_ok=True)
+    _saved().write_text('{"provider": "openai", "request_hash": "%s", "answer": {"response": {"v": NaN}}}' % KEY,
+                        encoding="utf-8")
+    assert answer_store.load("openai", KEY) is None
+    asked: list[int] = []
+    with store.use_store(tmp_path / "b.sqlite"), calls.use_run(budget_scope=None, reuse=True):
+        live = _ask("run-b", asked, value="asked")  # asked again instead of failing on the kept file
+    assert len(asked) == 1 and live.response == {"value": "asked"}
+
+
+def test_an_answer_settled_by_hand_meanwhile_is_not_kept(tmp_path) -> None:
+    def answered_after_it_was_settled_by_hand() -> calls.Outcome:
+        with store.connect() as c:  # settled by hand as failed while it waited (`calls-resolve`, 090 N03)
+            c.execute("UPDATE invocations SET status='failed', cost_usd='0', cost_known=1 WHERE run_id='run-a'")
+        return calls.Outcome(response={"value": "late"}, model="gpt-test-2026", cost_usd=Decimal("0.01"))
+
+    with store.use_store(tmp_path / "a.sqlite"), calls.use_run(budget_scope=None):
+        calls.invoke(run_id="run-a", step_id="openai:q:1", provider="openai", model="gpt-test",
+                     max_cost_usd=Decimal("0.05"), request_hash=KEY, reusable=True,
+                     fn=answered_after_it_was_settled_by_hand)
+    assert not _saved().exists()
+
+
+def test_a_question_whose_answer_is_kept_counts_as_answered(tmp_path) -> None:
+    with store.use_store(tmp_path / "fresh.sqlite"):
+        assert not calls.answered("openai", KEY)
+        answer_store.save("openai", KEY, {"response": {"value": "first"}}, model="gpt-test-2026")
+        assert calls.answered("openai", KEY)  # a source in several parts is not refused for it (265 AI-01)

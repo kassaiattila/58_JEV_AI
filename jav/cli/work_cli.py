@@ -323,7 +323,8 @@ def cmd_budget_import(args):
     added = ", ".join(f"{b} {_usd(v)}" for b, v in out["added_usd"].items()) or "nothing new"
     held = ", ".join(f"{b} {_usd(v)}" for b, v in out["held_usd"].items()) or "nothing new"
     text = (f"Stores read: {out['stores_read']}; added as spent elsewhere: {added}; held for calls of unknown cost: {held}"
-            f"\nbackups left out (copies of the work store): {out['backups_left_out']}")
+            f"\nbackups left out (copies of the work store): {out['backups_left_out']}"
+            f"\nestimate stores left out (stand-in costs): {out['estimates_left_out']}")
     text += "".join(f"\nskipped: {s}" for s in out["skipped"])
     return _out(args, out, text) or code
 
@@ -332,8 +333,10 @@ def cmd_answers_save(args):
     """290: the GPT answers in the call logs of the stores given, kept in the answer folder (read only)."""
     from jav.core import answer_store
     out = answer_store.import_stores([Path(p) for p in args.paths])
-    code = 0 if out["stores_read"] else 1  # no store read (none found, or each skipped): not a success
-    text = (f"Stores read: {out['stores_read']}; answers kept: {out['kept']} (already kept: {out['already_kept']}) in "
+    # no store read (none found, or each skipped), or an answer that could not be written (logged): not a success
+    code = 0 if out["stores_read"] and not out["not_kept"] else 1
+    text = (f"Stores read: {out['stores_read']}; answers kept: {out['kept']} (already kept: {out['already_kept']}; not "
+            f"kept, see the log: {out['not_kept']}) in "
             f"{answer_store.folder()}\nbackups left out (copies of the work store): {out['backups_left_out']}"
             f"\nestimate stores left out (stand-in answers): {out['estimates_left_out']}")
     text += "".join(f"\nskipped: {s}" for s in out["skipped"])

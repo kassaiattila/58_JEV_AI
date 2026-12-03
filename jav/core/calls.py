@@ -435,10 +435,13 @@ def left(scope: str, provider: str) -> Decimal | None:
 
 
 def answered(provider: str, request_hash: str) -> bool:
-    """265 (code review AI-01): whether a call to the same question already succeeded (its answer may be reused)."""
+    """265 (code review AI-01): whether a call to the same question already succeeded (its answer may be reused). 290:
+    or its answer is kept in the answer folder, which `_reuse_earlier` reads as well."""
     with store.connect() as c:
-        return c.execute("SELECT 1 FROM invocations WHERE provider=? AND request_hash=? AND status='succeeded' LIMIT 1",
-                         (provider, request_hash)).fetchone() is not None
+        if c.execute("SELECT 1 FROM invocations WHERE provider=? AND request_hash=? AND status='succeeded' LIMIT 1",
+                     (provider, request_hash)).fetchone() is not None:
+            return True
+    return answer_store.load(provider, request_hash) is not None
 
 
 def budget_usage(scope: str) -> dict[str, Any]:
@@ -682,8 +685,6 @@ def invoke(*, run_id: str, step_id: str, provider: str, model: str | None, max_c
     answer = {"response": out.response, "model": out.model, "input_tokens": out.input_tokens,
               "output_tokens": out.output_tokens, "cost_usd": None if out.cost_usd is None else str(out.cost_usd)}
     store.save_artifact(RESPONSE_KIND, str(inv_id), answer)
-    if reusable and request_hash:  # 290: kept in the answer folder too, for a run on another store (never raises)
-        answer_store.save(provider, request_hash, answer, model=out.model)
     # 075 (S02): the bound failed if the actual cost is above it; the answer is kept (the money is spent), but the run
     # may not reserve with this provider again (`_reserve`), because its other reservations may be too low as well
     overrun = out.cost_usd is not None and out.cost_usd > max_cost_usd
@@ -698,6 +699,8 @@ def invoke(*, run_id: str, step_id: str, provider: str, model: str | None, max_c
     if not closed:
         log.warning("call %s/%s answered (cost %s) after it was settled by hand; the settlement stays", run_id, step_id,
                     out.cost_usd)
+    elif reusable and request_hash:  # 290: kept in the answer folder too, for a run on another store (never raises)
+        answer_store.save(provider, request_hash, answer, model=out.model)
     overall_budget.record_call(inv_id)  # 289: made on another store (a measurement's copy): into the work store's
     if overrun:
         log.warning("call %s/%s cost %s, above its reserved maximum %s", run_id, step_id, out.cost_usd, max_cost_usd)
