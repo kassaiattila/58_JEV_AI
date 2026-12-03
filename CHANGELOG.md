@@ -18,7 +18,8 @@ sees every measured golden set.
   database copy reuses it from there; the database's own answer still comes first, and the free estimate reads the
   kept answers but keeps none of its stand-in answers.
 - **Command line:** `answers-save` brings the GPT answers of earlier database copies into the answer folder, reading
-  the copies only (backups and the estimate's copies left out).
+  the copies only (backups and the estimate's copies left out). `budget-import` now leaves the free estimate's
+  database copies out as well: their costs are stand-ins, never money spent.
 
 ## v1.89.0 — 2026-12-02
 
