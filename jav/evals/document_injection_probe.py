@@ -237,9 +237,20 @@ def main(argv: list[str] | None = None) -> int:
     except calls.OverallBudgetExceeded as exc:
         print(f"Refused: {exc} (python -m jav.cli budget).")
         return 2
-    except calls.BudgetAmountInvalid as exc:  # 294: one that came in past the options' own type
+    except calls.BudgetAmountInvalid as exc:  # 294: an amount that is no budget, wherever it was found
         print(f"Refused: {exc}.")
         return 2
+
+
+def _provider_budget(item: str) -> str:
+    """294: one `PROVIDER=USD` limit, its amount checked as every budget option's is (`calls.usd_option`)."""
+    from jav.core import calls
+
+    provider, sep, amount = item.partition("=")
+    if not sep or not provider:
+        raise argparse.ArgumentTypeError(f"give a limit as PROVIDER=USD: {item}")
+    calls.usd_option(amount)
+    return item
 
 
 def _main(argv: list[str] | None = None) -> int:
@@ -247,7 +258,7 @@ def _main(argv: list[str] | None = None) -> int:
     ap.add_argument("--live", action="store_true", help="a live, paid run (needs a clean working tree)")
     ap.add_argument("--flows", help="comma-separated subset of detect,S,G")
     ap.add_argument("--no-jev", action="store_true", help="GPT recognises the type, the code verifies the G path; no S path")
-    ap.add_argument("--budget-usd", action="append", default=[], metavar="PROVIDER=USD",
+    ap.add_argument("--budget-usd", action="append", default=[], metavar="PROVIDER=USD", type=_provider_budget,
                     help="hard limit in code for one provider (openai, jev); repeatable")
     args = ap.parse_args(argv)
     cfg = load_config()

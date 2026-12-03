@@ -223,7 +223,7 @@
   {
    "id": "command-line-checked-first",
    "file": "jav/cli/__init__.py",
-   "old": "    if budgets and not within_overall(budgets):\n        return 2\n",
+   "old": "        if budgets and not within_overall(budgets):\n            return 2\n",
    "new": "",
    "tests": [
     "tests/test_overall_budget_cli_289.py"
@@ -414,12 +414,12 @@
   {
    "id": "command-not-a-number-left",
    "file": "jav/cli/cli_options.py",
-   "old": "        except InvalidOperation:\n            continue",
-   "new": "        except ValueError:\n            continue",
+   "old": "        out[provider] = out.get(provider, Decimal(0)) + calls.budget_amount(raw)",
+   "new": "        out[provider] = out.get(provider, Decimal(0)) + Decimal(str(raw))",
    "tests": [
     "tests/test_budget_amount_294.py"
    ],
-   "why": "a budget that is not a number is left to the command"
+   "why": "294: a budget that is not a number is refused at the entry by name (it was left to the command)"
   },
   {
    "id": "ui-panel-error",
@@ -464,12 +464,12 @@
   {
    "id": "command-non-finite-left",
    "file": "jav/cli/cli_options.py",
-   "old": "        if value.is_finite():  # NaN or infinity: not an amount either\n            out[provider] = out.get(provider, Decimal(0)) + value",
-   "new": "        out[provider] = out.get(provider, Decimal(0)) + value",
+   "old": "        out[provider] = out.get(provider, Decimal(0)) + calls.budget_amount(raw)",
+   "new": "        out[provider] = out.get(provider, Decimal(0)) + Decimal(raw)",
    "tests": [
     "tests/test_budget_amount_294.py"
    ],
-   "why": "a budget that is no finite amount is left to the command"
+   "why": "294: a non-finite budget is refused at the entry by name (it was left out)"
   },
   {
    "id": "import-work-store-named",

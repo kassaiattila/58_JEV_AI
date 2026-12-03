@@ -80,7 +80,7 @@ def main(argv: list[str] | None = None) -> int:
     except calls.OverallBudgetExceeded as exc:
         print(f"Refused: {exc} (python -m jav.cli budget).")
         return 2
-    except calls.BudgetAmountInvalid as exc:  # 294: one that came in past the options' own type
+    except calls.BudgetAmountInvalid as exc:  # 294: an amount that is no budget, wherever it was found
         print(f"Refused: {exc}.")
         return 2
 
@@ -90,8 +90,11 @@ def _main(argv: list[str] | None = None) -> int:
     ap.add_argument("cases", type=Path)
     ap.add_argument("--arm", choices=("S", "G"), required=True)
     ap.add_argument("--no-jev", action="store_true", help="the G path verified by the code alone")
-    ap.add_argument("--budget-usd", required=True, help="hard budget: OpenAI on the G path, JEV on the S path")
-    ap.add_argument("--jev-budget-usd", help="the G path's JEV budget when it verifies with JEV")
+    from jav.core import calls
+
+    ap.add_argument("--budget-usd", required=True, type=calls.usd_option,
+                    help="hard budget: OpenAI on the G path, JEV on the S path")
+    ap.add_argument("--jev-budget-usd", type=calls.usd_option, help="the G path's JEV budget when it verifies with JEV")
     ap.add_argument("--only-detail", help="only the cases with this expected type pack")
     ap.add_argument("--store", type=Path, help="a separate measurement store (results, to-dos and call log stay out of the work store)")
     ap.add_argument("--live", action="store_true", help="paid run (needs a clean working tree)")

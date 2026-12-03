@@ -33,6 +33,7 @@ OpenAI budget. A budget's committed amount counts every provider that spends fro
 
 from __future__ import annotations
 
+import argparse
 import atexit
 import hashlib
 import json
@@ -124,8 +125,11 @@ class BudgetAmountInvalid(ValueError):
 
 
 def budget_amount(value: Decimal | str | float | int) -> Decimal:
-    """294: a paid budget's amount, checked: a finite number of 0 USD or more, else `BudgetAmountInvalid`. The one
-    check of a budget's amount, before any comparison (a NaN cannot be compared: Python's `Decimal` raises on it)."""
+    """294: a paid budget's amount, checked: a finite number of 0 USD or more, else `BudgetAmountInvalid`; the call
+    log's openings, every budget option's type (`usd_option`) and the commands' entry use it, before any comparison (a
+    NaN cannot be compared: Python's `Decimal` raises on it). An overall budget a person types is read by
+    `overall_budget` (thousands separators and a decimal comma too), and the service's run settings by their own
+    checks, each with its own named error."""
     try:
         amount = Decimal(str(value))
     except (InvalidOperation, ValueError):
@@ -133,6 +137,17 @@ def budget_amount(value: Decimal | str | float | int) -> Decimal:
     if amount is None or not amount.is_finite() or amount < 0:
         raise explained(BudgetAmountInvalid, "a budget must be an amount of 0 USD or more: {{value}}", value=value)
     return amount
+
+
+def usd_option(raw: str) -> str:
+    """294: the type of every paid budget option (the commands', the stand-alone tools', the smoke test's): an amount
+    of 0 USD or more (`budget_amount`), else the command stops before it does anything, saying so (argparse's own
+    error, exit 2). The text is kept as given."""
+    try:
+        budget_amount(raw)
+    except BudgetAmountInvalid as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from exc
+    return raw
 
 
 class UncertainAttempt(RuntimeError):

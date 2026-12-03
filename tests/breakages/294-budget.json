@@ -67,7 +67,7 @@
   },
   {
    "id": "option-type-refuses",
-   "file": "jav/cli/cli_options.py",
+   "file": "jav/core/calls.py",
    "old": "        raise argparse.ArgumentTypeError(str(exc)) from exc",
    "new": "        return raw",
    "tests": [
@@ -100,8 +100,8 @@
   {
    "id": "entry-says-a-bad-amount",
    "file": "jav/cli/__init__.py",
-   "old": "    except calls.BudgetAmountInvalid as exc:  # 294: one that came in past the options' own type",
-   "new": "    except KeyError as exc:  # 294: one that came in past the options' own type",
+   "old": "    except calls.BudgetAmountInvalid as exc:  # 294: an amount that is no budget, wherever it was found",
+   "new": "    except KeyError as exc:  # 294: an amount that is no budget, wherever it was found",
    "tests": [
     "tests/test_budget_amount_294.py"
    ],
@@ -120,8 +120,8 @@
   {
    "id": "entry-adds-up",
    "file": "jav/cli/cli_options.py",
-   "old": "            out[provider] = out.get(provider, Decimal(0)) + value",
-   "new": "            out[provider] = value",
+   "old": "        out[provider] = out.get(provider, Decimal(0)) + calls.budget_amount(raw)",
+   "new": "        out[provider] = calls.budget_amount(raw)",
    "tests": [
     "tests/test_budget_amount_294.py"
    ],
@@ -186,6 +186,116 @@
     "tests/test_overall_budget_refusals_294.py"
    ],
    "why": "a late refusal is logged with the run"
+  },
+  {
+   "id": "extract-cases-says-an-amount",
+   "file": "jav/evals/extract_cases.py",
+   "old": "    except calls.BudgetAmountInvalid as exc:  # 294: an amount that is no budget, wherever it was found",
+   "new": "    except KeyError as exc:  # 294: an amount that is no budget, wherever it was found",
+   "tests": [
+    "tests/test_overall_budget_cli_289.py"
+   ],
+   "why": "the tool says an amount that is no budget"
+  },
+  {
+   "id": "probe-says-an-amount",
+   "file": "jav/evals/document_injection_probe.py",
+   "old": "    except calls.BudgetAmountInvalid as exc:  # 294: an amount that is no budget, wherever it was found",
+   "new": "    except KeyError as exc:  # 294: an amount that is no budget, wherever it was found",
+   "tests": [
+    "tests/test_overall_budget_cli_289.py"
+   ],
+   "why": "the probe says an amount that is no budget"
+  },
+  {
+   "id": "extract-cases-typed",
+   "file": "jav/evals/extract_cases.py",
+   "old": "    ap.add_argument(\"--budget-usd\", required=True, type=calls.usd_option,",
+   "new": "    ap.add_argument(\"--budget-usd\", required=True,",
+   "tests": [
+    "tests/test_budget_amount_294.py"
+   ],
+   "why": "the tool's budget option is typed"
+  },
+  {
+   "id": "extract-cases-jev-typed",
+   "file": "jav/evals/extract_cases.py",
+   "old": "    ap.add_argument(\"--jev-budget-usd\", type=calls.usd_option,",
+   "new": "    ap.add_argument(\"--jev-budget-usd\",",
+   "tests": [
+    "tests/test_budget_amount_294.py"
+   ],
+   "why": "the tool's JEV budget option is typed"
+  },
+  {
+   "id": "probe-typed",
+   "file": "jav/evals/document_injection_probe.py",
+   "old": "metavar=\"PROVIDER=USD\", type=_provider_budget,",
+   "new": "metavar=\"PROVIDER=USD\",",
+   "tests": [
+    "tests/test_budget_amount_294.py"
+   ],
+   "why": "the probe's budget option is typed"
+  },
+  {
+   "id": "probe-needs-provider",
+   "file": "jav/evals/document_injection_probe.py",
+   "old": "    if not sep or not provider:",
+   "new": "    if False:",
+   "tests": [
+    "tests/test_budget_amount_294.py"
+   ],
+   "why": "a probe limit names its provider"
+  },
+  {
+   "id": "smoke-typed",
+   "file": "smoke_test.py",
+   "old": "    ap.add_argument(\"--jev-budget-usd\", type=_usd,",
+   "new": "    ap.add_argument(\"--jev-budget-usd\",",
+   "tests": [
+    "tests/test_budget_amount_294.py"
+   ],
+   "why": "the smoke test's budget is typed"
+  },
+  {
+   "id": "measure-option-typed",
+   "file": "jav/cli/measure_cli.py",
+   "old": "    p.add_argument(\"--budget-usd\", type=usd_arg, help=\"hard OpenAI budget for the whole probe",
+   "new": "    p.add_argument(\"--budget-usd\", help=\"hard OpenAI budget for the whole probe",
+   "tests": [
+    "tests/test_budget_amount_294.py"
+   ],
+   "why": "every command's budget option is typed"
+  },
+  {
+   "id": "finance-jev-option-typed",
+   "file": "jav/domains/finance/finance_cli.py",
+   "old": "    p.add_argument(\"--jev-budget-usd\", type=usd_arg, help=\"the JEV sub-budget",
+   "new": "    p.add_argument(\"--jev-budget-usd\", help=\"the JEV sub-budget",
+   "tests": [
+    "tests/test_budget_amount_294.py"
+   ],
+   "why": "reconcile-ai's JEV budget option is typed"
+  },
+  {
+   "id": "entry-checks-each",
+   "file": "jav/cli/cli_options.py",
+   "old": "        out[provider] = out.get(provider, Decimal(0)) + calls.budget_amount(raw)",
+   "new": "        out[provider] = out.get(provider, Decimal(0)) + Decimal(str(raw))",
+   "tests": [
+    "tests/test_budget_amount_294.py"
+   ],
+   "why": "the entry refuses an amount that is no budget"
+  },
+  {
+   "id": "daily-budget-checked",
+   "file": "jav/ai/jev_version.py",
+   "old": "    return calls.budget_amount(cfg.load(\"service\").get(\"backup\", {}).get(\"jev_version_usd\", 0))",
+   "new": "    return Decimal(str(cfg.load(\"service\").get(\"backup\", {}).get(\"jev_version_usd\", 0)))",
+   "tests": [
+    "tests/test_jev_version_refused_294.py"
+   ],
+   "why": "the daily look's configured amount is checked"
   }
  ]
 }

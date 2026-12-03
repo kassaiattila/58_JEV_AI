@@ -154,18 +154,23 @@ def test_an_import_of_a_folder_without_stores_is_no_success(tmp_path, capsys) ->
     assert "Stores read: 0" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("refusal", ["overall", "amount"])  # 294: an amount that is no budget too
 @pytest.mark.parametrize("module", ["jav.evals.extract_cases", "jav.evals.document_injection_probe"])
-def test_the_stand_alone_paid_tools_say_a_refusal(module, capsys, monkeypatch) -> None:
+def test_the_stand_alone_paid_tools_say_a_refusal(module, refusal, capsys, monkeypatch) -> None:
     import importlib
 
     tool = importlib.import_module(module)
 
     def refused(argv=None):
+        if refusal == "amount":
+            calls.budget_amount("-1")
         raise calls.OverallBudgetExceeded("the JEV budget of 1 USD is more than the 0 USD left of the overall budget")
 
     monkeypatch.setattr(tool, "_main", refused)
     assert tool.main([]) == 2
-    assert capsys.readouterr().out.startswith("Refused: the JEV budget of 1 USD")
+    expected = ("Refused: a budget must be an amount of 0 USD or more: -1." if refusal == "amount"
+                else "Refused: the JEV budget of 1 USD")
+    assert capsys.readouterr().out.startswith(expected)
 
 
 @pytest.mark.parametrize("raw", ["NaN", "Infinity"])

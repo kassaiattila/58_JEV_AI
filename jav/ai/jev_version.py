@@ -39,8 +39,11 @@ class LookFailed(RuntimeError):
 
 def daily_budget_usd() -> Decimal:
     """272 (K1a, the owner's decision of 2026-11-01): the daily look's own JEV budget, `configs/service.json`
-    `backup.jev_version_usd`; 0 turns the look off (it is then said as failed)."""
-    return Decimal(str(cfg.load("service").get("backup", {}).get("jev_version_usd", 0)))
+    `backup.jev_version_usd`; 0 turns the look off (it is then said as failed). 294: checked as every budget is
+    (`calls.budget_amount`): one that is no amount of 0 or more raises `calls.BudgetAmountInvalid`."""
+    from jav.core import calls  # deferred, as in `refresh`: the call log builds on the store
+
+    return calls.budget_amount(cfg.load("service").get("backup", {}).get("jev_version_usd", 0))
 
 
 def status(*, cache_dir: Path | None = None, pinned: str = JEV_MODEL) -> dict[str, Any]:
@@ -83,8 +86,8 @@ def refresh(*, adapter: JevAdapter | None = None, pinned: str = JEV_MODEL,
     before = _resolved_at(adapter.cache_dir)
     due = before is None or datetime.now(timezone.utc) - before >= timedelta(hours=JEV_ALIAS_TTL_H)
     if calls.current() is None:
-        limit = daily_budget_usd() if budget_usd is None else budget_usd
-        try:
+        try:  # 294: the configured amount checked inside, so one that is no budget is kept with its reason too
+            limit = calls.budget_amount(daily_budget_usd() if budget_usd is None else budget_usd)
             with calls.measurement(f"jev-version-{datetime.now():%Y%m%d}", {"jev": limit}):
                 adapter.resolve_model(WATCH_ALIAS, run_id="jev-version")
         except (calls.OverallBudgetExceeded, calls.BudgetAmountInvalid) as exc:  # refused before any call

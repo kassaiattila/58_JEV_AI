@@ -3,7 +3,7 @@ command that can make paid calls, the AI engine, the reference type and the type
 
 from __future__ import annotations
 
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 
 import argparse
 from contextlib import contextmanager
@@ -18,8 +18,10 @@ def given_budgets(args: argparse.Namespace) -> dict[str, Decimal]:
     provider; a command whose option is another provider's budget names it (`<option>_of`: detect-golden's
     `--budget-usd` is the answering engine's, 294: a rule proposal's `--jev-budget-usd` the judging engine's, OpenAI
     Decisions' an OpenAI budget). Two options of one provider add up. 294: the options' own type (`usd_arg`) refuses
-    one that is no amount of 0 or more before this; one that comes in otherwise is left out here and refused by the
-    call log, by name."""
+    one that is no amount of 0 or more before this; one that comes in otherwise is refused here, by name
+    (`calls.BudgetAmountInvalid`, which the commands' entry says)."""
+    from jav.core import calls
+
     out: dict[str, Decimal] = {}
     for name, provider in _BUDGET_ARGS:
         raw = getattr(args, name, None)
@@ -28,12 +30,7 @@ def given_budgets(args: argparse.Namespace) -> dict[str, Decimal]:
         named = getattr(args, f"{name}_of", None)
         if callable(named):
             provider = named(args)
-        try:
-            value = Decimal(str(raw))
-        except InvalidOperation:
-            continue
-        if value.is_finite():  # NaN or infinity: not an amount either
-            out[provider] = out.get(provider, Decimal(0)) + value
+        out[provider] = out.get(provider, Decimal(0)) + calls.budget_amount(raw)
     return out
 
 
@@ -78,15 +75,10 @@ def under_budget(args: argparse.Namespace, name: str, *, reuse: bool | None = No
 
 
 def usd_arg(raw: str) -> str:
-    """294: the type of every paid budget option: an amount of 0 USD or more (`calls.budget_amount`), else the
-    command stops before it does anything, saying so (argparse's own error, exit 2). The text is kept as given."""
+    """294: the type of every paid budget option of the commands (`calls.usd_option`, the one check)."""
     from jav.core import calls
 
-    try:
-        calls.budget_amount(raw)
-    except calls.BudgetAmountInvalid as exc:
-        raise argparse.ArgumentTypeError(str(exc)) from exc
-    return raw
+    return calls.usd_option(raw)
 
 
 def budget_args(p: argparse.ArgumentParser) -> None:

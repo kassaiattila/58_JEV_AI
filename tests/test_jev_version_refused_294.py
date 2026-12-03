@@ -44,6 +44,20 @@ def where(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return tmp_path
 
 
+@pytest.mark.parametrize("configured", ["-1", "abc", None])
+def test_a_due_look_whose_configured_budget_is_no_amount_is_kept_with_its_reason(where: Path, configured,
+                                                                                 monkeypatch) -> None:
+    from jav.core import cfg
+
+    _versions(where / "cache", hours_ago=48)
+    service = {**cfg.load("service"), "backup": {**cfg.load("service").get("backup", {}), "jev_version_usd": configured}}
+    monkeypatch.setattr(jev_version.cfg, "load", lambda name, *a, **kw: service if name == "service" else cfg.load(name))
+    with pytest.raises(jev_version.LookFailed, match="budget was refused"):
+        jev_version.refresh(adapter=_adapter(where / "cache"), pinned="jev-1.14.0")
+    st = jev_version.status(cache_dir=where / "cache", pinned="jev-1.14.0")
+    assert "a budget must be an amount of 0 USD or more" in st["look_failed_reason"]
+
+
 def test_a_due_look_refused_by_the_overall_budget_is_kept_with_its_reason(where: Path) -> None:
     _versions(where / "cache", hours_ago=48)
     with pytest.raises(jev_version.LookFailed, match="budget was refused"):
@@ -75,3 +89,4 @@ def test_a_later_good_look_clears_the_reason(where: Path) -> None:
     jev_version._keep_look(failed=True, reason="its budget was refused: invented")
     jev_version._keep_look(failed=False)
     assert jev_version.status(cache_dir=where / "cache", pinned="jev-1.14.0")["look_failed_reason"] is None
+    assert json.loads(jev_version.LOOK_PATH.read_text(encoding="utf-8"))["reason"] is None  # not kept

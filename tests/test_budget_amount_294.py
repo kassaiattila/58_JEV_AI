@@ -12,6 +12,7 @@ from decimal import Decimal
 import pytest
 
 from jav.cli import main
+from jav.cli import cli_options
 from jav.cli.cli_options import usd_arg
 from jav.core import calls, overall_budget, store
 
@@ -96,7 +97,7 @@ def test_one_that_comes_in_past_the_option_is_said_not_a_traceback(capsys, monke
     ("decisions", ["rule-propose", "doc@1", "--pdf", "invented.pdf", "--maker", "Owner", "--verify"], "OpenAI"),
     ("gpt", ["rule-propose", "doc@1", "--pdf", "invented.pdf", "--maker", "Owner", "--verify"], "JEV"),
     ("decisions", ["rule-proposals-recheck", "rpr-invented"], "OpenAI"),
-    ("gpt", ["rule-proposals-recheck", "rpr-invented"], "JEV"),  # a recheck falls back to JEV (274)
+    ("gpt", ["rule-proposals-recheck", "rpr-invented"], "JEV"),  # no judging engine: the request's JEV cap
 ])
 def test_a_rule_proposal_s_judgement_budget_is_checked_against_the_budget_its_engine_spends(engine, argv, checked,
                                                                                             capsys, monkeypatch) -> None:
@@ -138,8 +139,56 @@ def test_two_options_naming_one_provider_add_up_at_the_entry() -> None:
     assert given_budgets(args) == {"openai": Decimal("0.12")}
 
 
-@pytest.mark.parametrize("raw", ["abc", "NaN", "Infinity"])
-def test_the_entry_leaves_out_one_that_comes_in_past_the_option(raw) -> None:
-    from jav.cli.cli_options import given_budgets
+@pytest.mark.parametrize("raw", ["abc", "NaN", "Infinity", "-1"])
+def test_the_entry_refuses_one_that_comes_in_past_the_option(raw) -> None:
+    with pytest.raises(calls.BudgetAmountInvalid):
+        cli_options.given_budgets(argparse.Namespace(jev_budget_usd=raw, budget_usd=None, azure_budget_usd=None))
 
-    assert given_budgets(argparse.Namespace(jev_budget_usd=raw, budget_usd=None, azure_budget_usd=None)) == {}
+
+@pytest.mark.parametrize("raw", ["-1", "abc"])
+def test_the_command_entry_says_one_that_comes_in_past_the_option(raw, capsys, monkeypatch) -> None:
+    from jav.evals import goldens
+
+    monkeypatch.setattr(calls, "usd_option", lambda value: value)  # as if an option had no type
+    monkeypatch.setattr(goldens, "measure_round", lambda *a, **kw: pytest.fail("the round must not start"))
+    assert main(["measure", "reconcile:credit_kinds", "--budget-usd", raw]) == 2
+    assert capsys.readouterr().out.strip() == f"Refused: a budget must be an amount of 0 USD or more: {raw}."
+
+
+def _parser_actions() -> list[tuple[str, argparse.Action]]:
+    import importlib
+
+    from jav.app import registrations
+    from jav.cli import command_modules
+
+    registrations.load_all()
+    ap = argparse.ArgumentParser(prog="jav")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    for name in command_modules():
+        importlib.import_module(name).register(sub)
+    return [(command, action) for command, parser in sub.choices.items() for action in parser._actions]
+
+
+def test_every_budget_option_of_every_command_is_typed() -> None:
+    budget_options = [(command, a) for command, a in _parser_actions()
+                      if a.dest in ("jev_budget_usd", "budget_usd", "azure_budget_usd")]
+    assert len({command for command, _ in budget_options}) >= 10  # the walk found the paid commands
+    assert [(command, a.dest) for command, a in budget_options if a.type is not usd_arg] == []
+
+
+@pytest.mark.parametrize(("module", "argv"), [
+    ("jav.evals.extract_cases", ["cases.json", "--arm", "S", "--budget-usd", "NaN"]),
+    ("jav.evals.extract_cases", ["cases.json", "--arm", "G", "--budget-usd", "0.1", "--jev-budget-usd", "-1"]),
+    ("jav.evals.document_injection_probe", ["--budget-usd", "jev=NaN"]),
+    ("jav.evals.document_injection_probe", ["--budget-usd", "jev"]),
+    ("smoke_test", ["--jev-budget-usd", "Infinity"]),
+])
+def test_the_stand_alone_tools_refuse_it_before_they_start(module, argv, capsys) -> None:
+    import importlib
+
+    tool = importlib.import_module(module)
+    with pytest.raises(SystemExit) as stopped:
+        (tool._main if hasattr(tool, "_main") else tool.main)(argv)
+    assert stopped.value.code == 2
+    err = capsys.readouterr().err
+    assert "a budget must be an amount of 0 USD or more" in err or "give a limit as PROVIDER=USD" in err
