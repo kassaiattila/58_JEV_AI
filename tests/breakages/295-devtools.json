@@ -93,6 +93,66 @@
     "tests/test_preflight_python_env_281.py"
    ],
    "why": "the start-up check says the kits' line"
+  },
+  {
+   "id": "kits-left-named",
+   "file": "jav/devtools/preflight.py",
+   "old": "for problem in breakages.stale(found, root, dirty=dirty)]",
+   "new": "for problem in breakages.stale(found, root, dirty=())]",
+   "tests": [
+    "tests/test_breakages_machine_295.py::test_the_start_up_check_names_a_breakage_a_stopped_run_left"
+   ],
+   "why": "a breakage a stopped run left is named as such, not as a stale line"
+  },
+  {
+   "id": "kits-without-git-counted",
+   "file": "jav/devtools/preflight.py",
+   "old": "    except breakages.BreakageError as exc:  # no repository or no git: lines are only counted, and that is said\n",
+   "new": "    except ZeroDivisionError as exc:  # no repository or no git: lines are only counted, and that is said\n",
+   "tests": [
+    "tests/test_breakages_machine_295.py"
+   ],
+   "why": "without a repository the lines are only counted"
+  },
+  {
+   "id": "kits-without-git-said",
+   "file": "jav/devtools/preflight.py",
+   "old": "        dirty, note = [], f\" (note: {exc}; a breakage left in place is not told from a stale line)\"\n",
+   "new": "        dirty, note = [], \"\"\n",
+   "tests": [
+    "tests/test_breakages_machine_295.py"
+   ],
+   "why": "a git that cannot answer is said on the line"
+  },
+  {
+   "id": "kits-wait-for-a-run",
+   "file": "jav/devtools/preflight.py",
+   "old": "    if lock.is_held(root / breakages.RUN_LOCK):  # review: its breakage is in the source right now\n",
+   "new": "    if False:  # review: its breakage is in the source right now\n",
+   "tests": [
+    "tests/test_breakages_machine_295.py::test_the_start_up_check_waits_for_a_breakage_run_going_in_its_folder"
+   ],
+   "why": "a breakage run going in the folder is said, not taken for a stale line"
+  },
+  {
+   "id": "preflight-refused-by-name",
+   "file": "jav/devtools/preflight.py",
+   "old": "        except lock.AlreadyRunning:  # 295 (review): refused by name, as the test worktree and a breakage run are\n",
+   "new": "        except ZeroDivisionError:  # 295 (review): refused by name, as the test worktree and a breakage run are\n",
+   "tests": [
+    "tests/test_breakages_machine_295.py::test_the_start_up_check_is_refused_by_name_beside_another_heavy_run"
+   ],
+   "why": "a start-up check that comes second is refused by name"
+  },
+  {
+   "id": "kit-file-is-text",
+   "file": "jav/devtools/breakages.py",
+   "old": "            if not (isinstance(entry[\"file\"], str) and entry[\"file\"]):  # 295 (review): never a TypeError below\n",
+   "new": "            if False:  # 295 (review): never a TypeError below\n",
+   "tests": [
+    "tests/test_breakages_machine_295.py::test_a_kit_naming_no_file_is_named_not_a_traceback"
+   ],
+   "why": "a kit naming no file is refused by name"
   }
  ]
 }

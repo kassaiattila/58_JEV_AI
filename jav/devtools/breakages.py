@@ -105,6 +105,8 @@ def load(paths: Sequence[Path], root: Path = PROJECT_ROOT) -> list[Breakage]:
             missing = [k for k in ("id", "file", "old", "new", "tests") if k not in entry]
             if missing:
                 raise BreakageError(f"{path}: breakage {n} lacks {', '.join(missing)}")
+            if not (isinstance(entry["file"], str) and entry["file"]):  # 295 (review): never a TypeError below
+                raise BreakageError(f"{path}: breakage {entry['id']} names no file")
             tests = entry["tests"]
             if not (isinstance(tests, list) and tests and all(isinstance(t, str) and t for t in tests)):
                 raise BreakageError(f"{path}: breakage {entry['id']} names no tests")

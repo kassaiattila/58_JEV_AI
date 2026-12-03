@@ -11,6 +11,7 @@ the handoff only references STATE.md, it does not copy it.
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
 import os
 import re
@@ -25,7 +26,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from xml.etree import ElementTree
 
-from jav.core import cfg, devstate
+from jav.core import cfg, devstate, lock
 from jav.devtools.admin import flow_lint_summary, write_state
 from jav.core.config import PROJECT_ROOT
 
@@ -333,22 +334,26 @@ def breakage_kits_status(root: Path | None = None) -> tuple[bool, str]:
     kits = sorted((root / breakages.KITS).glob("*.json"))
     if not kits:
         return True, "no breakage kit"
+    if lock.is_held(root / breakages.RUN_LOCK):  # review: its breakage is in the source right now
+        return False, ("a breakage run is going in this folder: the kits are checked once it ends (commit nothing "
+                       "meanwhile: the breakage it applies is in the source)")
     loaded, problems = [], []
     for kit in kits:  # one by one, as the runner takes them: two stages' kits may name a breakage alike
         try:
             loaded.append((kit, breakages.load([kit], root)))
         except breakages.BreakageError as exc:
             problems.append(str(exc))
+    note = ""
     try:
         dirty = breakages.uncommitted(sorted({b.file for _, found in loaded for b in found}), root)
-    except breakages.BreakageError:  # no repository or no git: lines are only counted
-        dirty = []
+    except breakages.BreakageError as exc:  # no repository or no git: lines are only counted, and that is said
+        dirty, note = [], f" (note: {exc}; a breakage left in place is not told from a stale line)"
     problems += [f"{kit.name} {problem}" for kit, found in loaded for problem in breakages.stale(found, root, dirty=dirty)]
     if not problems:
-        return True, f"{len(kits)} kit(s), {sum(len(found) for _, found in loaded)} line(s), every line in place"
+        return True, f"{len(kits)} kit(s), {sum(len(found) for _, found in loaded)} line(s), every line in place{note}"
     more = f"; and {len(problems) - STALE_SHOWN} more" if len(problems) > STALE_SHOWN else ""
     return False, (f"{len(problems)} stale line(s) (`python -m jav.devtools.breakages check <kit>`): "
-                   + "; ".join(problems[:STALE_SHOWN]) + more)
+                   + "; ".join(problems[:STALE_SHOWN]) + more + note)
 
 
 def backup_folders_status() -> tuple[bool, str]:
@@ -499,12 +504,22 @@ def full_run_lock():
     return lock.single_instance(FULL_RUN_LOCK)
 
 
+HEAVY_RUN = ("another full test run, a before/after comparison or a breakage run is going on this machine; run the "
+             "start-up check after it (`--skip-pytest` runs the other checks now)")
+
+
 def preflight(*, skip_pytest: bool = False) -> int:
     t0 = time.perf_counter()
     results: list[tuple[str, bool, str]] = []
 
     if not skip_pytest:
-        with full_run_lock():
+        held = contextlib.ExitStack()
+        try:
+            held.enter_context(full_run_lock())
+        except lock.AlreadyRunning:  # 295 (review): refused by name, as the test worktree and a breakage run are
+            print(f"no start-up check: {HEAVY_RUN}")
+            return 2
+        with held:
             tests, ui = run_tests(log_folder())
         assert tests is not None  # pytest runs unless told otherwise
         ok, summary = tests

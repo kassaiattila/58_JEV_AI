@@ -11,12 +11,12 @@ now names every stale line with its kit. Invented files in a temporary folder; n
 from __future__ import annotations
 
 import json
-import tempfile
+import subprocess
 from pathlib import Path
 
 import pytest
 
-from jav.core.config import PROJECT_ROOT
+from jav.core import lock
 from jav.devtools import breakages, preflight, test_worktree
 
 
@@ -41,8 +41,8 @@ def _catching(root: Path):
     return lambda tests: (1, "1 failed") if ">= 3" in (root / "code.py").read_text(encoding="utf-8") else (0, "passed")
 
 
-def test_the_tests_have_a_full_run_lock_of_their_own() -> None:
-    assert preflight.FULL_RUN_LOCK != Path(tempfile.gettempdir()) / "jav-full-test-run.lock"
+def test_the_tests_have_a_full_run_lock_of_their_own(tmp_path_factory) -> None:
+    assert preflight.FULL_RUN_LOCK.is_relative_to(tmp_path_factory.getbasetemp())
 
 
 def test_a_breakage_run_is_refused_while_a_full_test_run_holds_the_machine(repo) -> None:
@@ -80,7 +80,9 @@ def test_the_command_says_the_refusal(repo, capsys) -> None:
 def test_the_start_up_check_passes_kits_whose_lines_are_in_place(repo) -> None:
     assert preflight.breakage_kits_status(repo / "none") == (True, "no breakage kit")
     _kit(repo)
-    assert preflight.breakage_kits_status(repo) == (True, "1 kit(s), 1 line(s), every line in place")
+    ok, said = preflight.breakage_kits_status(repo)
+    assert ok and said.startswith("1 kit(s), 1 line(s), every line in place (note: ")  # a folder without git: said
+    assert said.endswith("; a breakage left in place is not told from a stale line)")
 
 
 def test_the_start_up_check_names_a_stale_line_with_its_kit(repo) -> None:
@@ -88,15 +90,59 @@ def test_the_start_up_check_names_a_stale_line_with_its_kit(repo) -> None:
     _kit(repo, "901-y.json", old="n < 0")
     ok, said = preflight.breakage_kits_status(repo)
     assert not ok and said.startswith("1 stale line(s) (`python -m jav.devtools.breakages check <kit>`): ")
-    assert said.endswith("901-y.json limit-edge: its line is in code.py 0 times") and "900-x.json" not in said
+    assert "; 901-y.json limit-edge: its line is in code.py 0 times" not in said and "900-x.json" not in said
+    assert ": 901-y.json limit-edge: its line is in code.py 0 times (note: " in said
+
+
+def _git(repo: Path, *args: str) -> None:
+    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "core.hooksPath=", *args],
+                   cwd=repo, capture_output=True, check=True)
+
+
+def test_the_start_up_check_names_a_breakage_a_stopped_run_left(repo) -> None:
+    """Review F1: a line gone from a file with uncommitted changes, the breakage's own text there instead, is a breakage
+    a stopped run left, not a stale line (retargeting the kit onto it would keep the fault)."""
+    _kit(repo)
+    _git(repo, "init", "-q")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-q", "-m", "invented")  # a repository of its own, without hooks
+    (repo / "code.py").write_text("def limit(n):\n    return n >= 3\n", encoding="utf-8")
+    ok, said = preflight.breakage_kits_status(repo)
+    assert not ok and said.endswith("900-x.json limit-edge: its breakage seems left in code.py (its replacement is "
+                                    "there, its line is not): an interrupted run? undo it from `git diff -- code.py`")
 
 
 def test_the_start_up_check_counts_the_stale_lines_past_those_it_names(repo) -> None:
     for n in range(preflight.STALE_SHOWN + 2):
         _kit(repo, f"9{n:02d}-z.json", old=f"gone {n}")
     ok, said = preflight.breakage_kits_status(repo)
-    assert not ok and said.startswith(f"{preflight.STALE_SHOWN + 2} stale line(s)") and said.endswith("; and 2 more")
+    assert not ok and said.startswith(f"{preflight.STALE_SHOWN + 2} stale line(s)") and "; and 2 more (note: " in said
     assert said.count("its line is in code.py 0 times") == preflight.STALE_SHOWN
+
+
+def test_the_start_up_check_waits_for_a_breakage_run_going_in_its_folder(repo) -> None:
+    """Review: the breakage it applies is in the source right now; neither a stale line nor a left breakage."""
+    _kit(repo)
+    with lock.single_instance(repo / breakages.RUN_LOCK):
+        ok, said = preflight.breakage_kits_status(repo)
+    assert not ok and said.startswith("a breakage run is going in this folder: the kits are checked once it ends")
+    assert preflight.breakage_kits_status(repo)[0]  # once it ends
+
+
+def test_a_kit_naming_no_file_is_named_not_a_traceback(repo) -> None:
+    (repo / "tests" / "breakages").mkdir(parents=True)
+    (repo / "tests" / "breakages" / "903-nofile.json").write_text(json.dumps({"breakages": [
+        {"id": "x", "file": 3, "old": "a", "new": "b", "tests": ["tests/test_code.py"]}]}), encoding="utf-8")
+    ok, said = preflight.breakage_kits_status(repo)
+    assert not ok and said.startswith("1 stale line(s)") and "903-nofile.json: breakage x names no file" in said
+
+
+def test_the_start_up_check_is_refused_by_name_beside_another_heavy_run(monkeypatch, capsys) -> None:
+    """Review: a full start-up check that comes second says so, as the test worktree and a breakage run do."""
+    monkeypatch.setattr(preflight, "run_tests", lambda folder: pytest.fail("the tests ran beside another heavy run"))
+    with preflight.full_run_lock():
+        assert preflight.preflight() == 2
+    assert capsys.readouterr().out == f"no start-up check: {preflight.HEAVY_RUN}\n"
 
 
 def test_the_start_up_check_names_a_kit_that_cannot_be_read(repo) -> None:
@@ -105,7 +151,3 @@ def test_the_start_up_check_names_a_kit_that_cannot_be_read(repo) -> None:
     ok, said = preflight.breakage_kits_status(repo)
     assert not ok and "902-broken.json: not a readable kit" in said
 
-
-def test_every_kit_of_the_repository_has_its_lines_in_place() -> None:
-    ok, said = preflight.breakage_kits_status(PROJECT_ROOT)
-    assert ok, said

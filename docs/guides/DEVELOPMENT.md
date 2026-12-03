@@ -69,7 +69,10 @@ Types: `feat` (new capability), `fix` (bug), `refactor` (no behaviour change), `
   and a run past it is stopped and counted as an error of the breakage. After a fixing round every kit of the stage
   runs again; a stale line is brought up to date with the code, never dropped. The start-up check reads every kit
   and fails on a line no longer in its file exactly once, naming it with its kit, so a change that moves a kit's
-  line retargets it in the same commit (the same behaviour, its new place).
+  line retargets it in the same commit (the same behaviour, its new place). While a breakage run goes in the folder
+  the line says so and fails: commit nothing meanwhile, as the breakage it applies is in the source. A test that
+  checks every kit of the repository lives in a file no kit names: under any breakage its own line is gone, so such a
+  test would make every breakage look caught.
 - **Review findings** (after obra/superpowers' receiving-code-review, MIT):
   - Every finding, a passing review's too, is first checked on the code and marked "holds" or "does not hold", with
     its evidence, in the plan's progress section.

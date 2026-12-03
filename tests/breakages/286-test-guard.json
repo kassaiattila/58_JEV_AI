@@ -738,9 +738,9 @@
   },
   {
    "id": "cut-short-record-has-no-state",
-   "file": "jav/devtools/test_worktree.py",
-   "old": "    record = jsonfile.read_tolerant(path)\n",
-   "new": "    record = jsonfile.json.loads(path.read_text(encoding=\"utf-8\"))\n",
+   "file": "jav/core/jsonfile.py",
+   "old": "    except (OSError, ValueError) as exc:\n",
+   "new": "    except OSError as exc:\n",
    "tests": [
     "tests/test_test_parts_286.py"
    ],
