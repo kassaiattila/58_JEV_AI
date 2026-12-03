@@ -89,3 +89,12 @@ def test_the_service_returns_the_look(tmp_path: Path, monkeypatch: pytest.Monkey
     client = TestClient(api.create_app(store_path=tmp_path / "w.sqlite"), base_url="http://127.0.0.1:8930")
     body = client.get("/api/system/jev-version").json()
     assert body["latest"] == "jev-1.15.0" and body["pinned"] == config.JEV_MODEL
+
+
+
+def test_a_test_never_sees_the_real_daily_look() -> None:
+    """294 (review): the suite gives every test its own daily-look file, under its temporary JEV cache."""
+    from jav.core.config import RUNS_DIR
+
+    assert jev_version.LOOK_PATH != RUNS_DIR / "jev-version-look.json"
+    assert jev_version.LOOK_PATH.parent == jev_version.CACHE_DIR

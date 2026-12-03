@@ -103,7 +103,8 @@ def _no_real_ocr_cache(tmp_path_factory, monkeypatch):
 @pytest.fixture(autouse=True)
 def _no_real_jev_cache(tmp_path_factory):
     """265 (code review X-28): a test never reads or writes the real JEV cache (`runs/cache/`: JEV's answers about real
-    documents, bought with money), as the OCR cache above; an empty temporary folder per test. A test giving its own
+    documents, bought with money), as the OCR cache above; an empty temporary folder per test (294: and the daily
+    look's kept outcome in it). A test giving its own
     folder keeps it. 288 (review): its own patch, so a test that undoes its `monkeypatch` midway (`monkeypatch.undo()`)
     still has the temporary folder (a test emptied the real one that way)."""
     from jav.ai import jev, jev_version
@@ -113,6 +114,9 @@ def _no_real_jev_cache(tmp_path_factory):
     with pytest.MonkeyPatch.context() as own:
         for module in (jev, jev_version, config):
             own.setattr(module, "CACHE_DIR", folder)
+        # 294 (review): the daily look's kept outcome too (`runs/jev-version-look.json`), so a failed look in the
+        # folder the suite runs from never changes what a test sees
+        own.setattr(jev_version, "LOOK_PATH", folder / "jev-version-look.json")
         # 272 (K5, the rest of X-28): the kept default adapter read its folder when the first test made it; each test
         # gets its own (its folder is this test's), and none outlives the test
         jev._default_adapter.cache_clear()  # the kept function itself: a test may stand in for `get_adapter`

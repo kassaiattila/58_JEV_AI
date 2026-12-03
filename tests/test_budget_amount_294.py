@@ -16,7 +16,7 @@ from jav.cli import cli_options
 from jav.cli.cli_options import usd_arg
 from jav.core import calls, overall_budget, store
 
-BAD = ["NaN", "nan", "Infinity", "-inf", "-0.01", "abc", "", "1E+3", "12,5"]
+BAD = ["NaN", "nan", "Infinity", "-inf", "-0.01", "abc", "", "12,5"]
 
 
 def _budgets() -> list:
@@ -24,7 +24,7 @@ def _budgets() -> list:
         return c.execute("SELECT scope, provider, limit_usd FROM budgets").fetchall()
 
 
-@pytest.mark.parametrize("good", ["0", "0.05", "1", Decimal("2.5"), 3, 0.5])
+@pytest.mark.parametrize("good", ["0", "0.05", "1", ".5", "+1", Decimal("2.5"), 3, 0.5])
 def test_an_amount_of_0_or_more_is_a_budget(good) -> None:
     assert calls.budget_amount(good) == Decimal(str(good))
 
