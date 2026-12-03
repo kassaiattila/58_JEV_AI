@@ -158,3 +158,15 @@ def test_the_command_says_a_kind_gone_and_ends_with_a_warning(db, capsys) -> Non
     out = capsys.readouterr().out
     assert (f"warning: the saved answers of kind jev are gone; the backup {first} here still holds them "
             f"({backup.ANSWERS_ARCHIVE}) and is kept from pruning: unpack it into runs/cache/") in out
+
+
+def test_the_newest_good_holder_is_named_not_an_older_or_a_failed_one(db) -> None:
+    root = db / "local"
+    _answers(config.CACHE_DIR)
+    backup.backup(out_root=root, keep=5)
+    newest_good = Path(backup.backup(out_root=root, keep=5)["dir"]).name
+    failed = Path(backup.backup(out_root=root, keep=5)["dir"])
+    manifest = json.loads((failed / "manifest.json").read_text(encoding="utf-8"))
+    (failed / "manifest.json").write_text(json.dumps({**manifest, "ok": False}), encoding="utf-8")  # failed its check
+    _drop_jev(config.CACHE_DIR)
+    assert backup.backup(out_root=root, keep=5)["answers_lost"] == {"jev": newest_good}

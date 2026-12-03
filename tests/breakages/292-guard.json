@@ -1,0 +1,190 @@
+{
+ "meta": {
+  "stage": "292",
+  "branch": "answers-guard-292",
+  "note": "Plan 292: the backup counts the saved answers by kind, tells a kind gone and keeps its newest holder from pruning here and at the second location; the 291 review's leftovers."
+ },
+ "breakages": [
+  {
+   "id": "kind-jev",
+   "file": "jav/runtime/backup.py",
+   "old": "    if len(parts) == 1:\n        return \"jev\"",
+   "new": "    if len(parts) == 1:\n        return \"root\"",
+   "tests": [
+    "tests/test_backup_answers_292.py"
+   ],
+   "why": "JEV's answers in the folder itself are their own kind"
+  },
+  {
+   "id": "kind-gpt-provider",
+   "file": "jav/runtime/backup.py",
+   "old": "        return f\"{parts[0]}/{parts[1]}\"",
+   "new": "        return parts[0]",
+   "tests": [
+    "tests/test_backup_answers_292.py"
+   ],
+   "why": "the kept GPT answers are a kind per provider"
+  },
+  {
+   "id": "kind-versions-record",
+   "file": "jav/runtime/backup.py",
+   "old": " or parts[-1].startswith(\"_\") or",
+   "new": " or",
+   "tests": [
+    "tests/test_backup_answers_292.py"
+   ],
+   "why": "the model versions record is no answer"
+  },
+  {
+   "id": "kind-too-large",
+   "file": "jav/runtime/backup.py",
+   "old": " or \"too_large\" in parts[:-1]:",
+   "new": ":",
+   "tests": [
+    "tests/test_backup_answers_292.py"
+   ],
+   "why": "the too-large marks are no answers"
+  },
+  {
+   "id": "kinds-recorded",
+   "file": "jav/runtime/backup.py",
+   "old": "            entry[\"answers\"] = _answer_kinds(target)",
+   "new": "            entry[\"answers\"] = {}",
+   "tests": [
+    "tests/test_backup_answers_292.py"
+   ],
+   "why": "the archive's answers are counted by kind"
+  },
+  {
+   "id": "lost-detected",
+   "file": "jav/runtime/backup.py",
+   "old": "            if n > 0 and not now.get(k) and k not in lost:",
+   "new": "            if False:",
+   "tests": [
+    "tests/test_backup_answers_292.py"
+   ],
+   "why": "a kind an earlier backup holds but the new one lacks is told"
+  },
+  {
+   "id": "lost-newest-holder",
+   "file": "jav/runtime/backup.py",
+   "old": "            if n > 0 and not now.get(k) and k not in lost:",
+   "new": "            if n > 0 and not now.get(k):",
+   "tests": [
+    "tests/test_backup_answers_292.py"
+   ],
+   "why": "the newest holder is named"
+  },
+  {
+   "id": "lost-skips-failed",
+   "file": "jav/runtime/backup.py",
+   "old": "and p.name != exclude\n                             and not _failed(p)), key=_order, reverse=True):",
+   "new": "and p.name != exclude\n                             ), key=_order, reverse=True):",
+   "tests": [
+    "tests/test_backup_answers_292.py"
+   ],
+   "why": "a failed backup is no holder"
+  },
+  {
+   "id": "lost-unreadable-passed",
+   "file": "jav/runtime/backup.py",
+   "old": "        except (OSError, ValueError, zipfile.BadZipFile) as exc:\n            log.warning(\"backup: the saved answers' archive",
+   "new": "        except KeyError as exc:\n            log.warning(\"backup: the saved answers' archive",
+   "tests": [
+    "tests/test_backup_answers_292.py"
+   ],
+   "why": "an archive that cannot be read is passed over for an older holder"
+  },
+  {
+   "id": "local-holder-kept",
+   "file": "jav/runtime/backup.py",
+   "old": "        protect = {d for d in keep_for.values() if d} | set(lost.values())",
+   "new": "        protect = {d for d in keep_for.values() if d}",
+   "tests": [
+    "tests/test_backup_answers_292.py"
+   ],
+   "why": "the newest holder is kept from pruning"
+  },
+  {
+   "id": "copy-holder-kept",
+   "file": "jav/runtime/backup.py",
+   "old": "protect=protect | set(lost.values())",
+   "new": "protect=protect",
+   "tests": [
+    "tests/test_backup_answers_292.py"
+   ],
+   "why": "the second location keeps its own newest holder"
+  },
+  {
+   "id": "copy-told-what-is-held",
+   "file": "jav/runtime/backup.py",
+   "old": "answers_now=manifest.get(\"answers_now\"))",
+   "new": "answers_now=None)",
+   "tests": [
+    "tests/test_backup_answers_292.py"
+   ],
+   "why": "the second location is told the kinds the backup holds"
+  },
+  {
+   "id": "failed-archive-claims-no-loss",
+   "file": "jav/runtime/backup.py",
+   "old": "        held_now = None if answers_dir is None or (answers is not None and answers[\"integrity\"] != \"ok\") else (",
+   "new": "        held_now = None if answers_dir is None else (",
+   "tests": [
+    "tests/test_backup_answers_292.py"
+   ],
+   "why": "an archive that failed claims no loss"
+  },
+  {
+   "id": "emptied-folder-loses-all",
+   "file": "jav/runtime/backup.py",
+   "old": "answers.get(\"answers\", {}) if answers is not None else {})",
+   "new": "answers.get(\"answers\", {}) if answers is not None else None)",
+   "tests": [
+    "tests/test_backup_answers_292.py"
+   ],
+   "why": "a folder emptied whole loses every kind"
+  },
+  {
+   "id": "cli-says-a-kind-gone",
+   "file": "jav/cli/maintenance_cli.py",
+   "old": "        for answer_kind, holder in (place.get(\"answers_lost\") or {}).items():",
+   "new": "        for answer_kind, holder in {}.items():",
+   "tests": [
+    "tests/test_backup_answers_292.py"
+   ],
+   "why": "the command says a kind gone"
+  },
+  {
+   "id": "cli-exit-3-for-a-kind-gone",
+   "file": "jav/cli/maintenance_cli.py",
+   "old": "m.get(\"warnings\") or m.get(\"answers_lost\") or",
+   "new": "m.get(\"warnings\") or",
+   "tests": [
+    "tests/test_backup_answers_292.py"
+   ],
+   "why": "the command ends with 3 when a kind is gone"
+  },
+  {
+   "id": "held-file-never-replaced",
+   "file": "jav/core/answer_store.py",
+   "old": "        if kept is None and not _readable(path):",
+   "new": "        if False:",
+   "tests": [
+    "tests/test_answer_store_followup_292.py"
+   ],
+   "why": "a kept file held for a moment is never replaced unseen"
+  },
+  {
+   "id": "clock-shared-stamp",
+   "file": "jav/core/answer_store.py",
+   "old": "        return parse_stamp(stamp)",
+   "new": "        return datetime.fromisoformat(stamp)",
+   "tests": [
+    "tests/test_answer_store_followup_292.py",
+    "tests/test_answer_store_latest_291.py"
+   ],
+   "why": "the answer folder reads stamps with the shared clock"
+  }
+ ]
+}

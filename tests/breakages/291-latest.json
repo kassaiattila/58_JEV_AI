@@ -67,10 +67,11 @@
   },
   {
    "id": "time-zone-kept",
-   "file": "jav/core/answer_store.py",
+   "file": "jav/core/clock.py",
    "old": "    return moment if moment.tzinfo is not None else moment.replace(tzinfo=timezone.utc)",
    "new": "    return moment.replace(tzinfo=timezone.utc)",
    "tests": [
+    "tests/test_answer_store_followup_292.py",
     "tests/test_answer_store_latest_291.py"
    ],
    "why": "times in another zone are compared as the same moment"
