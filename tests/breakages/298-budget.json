@@ -74,6 +74,46 @@
     "tests/test_overall_budget_runs_298.py"
    ],
    "why": "the budget command says what the runs hold"
+  },
+  {
+   "id": "open-runs-add-up",
+   "file": "jav/core/overall_budget.py",
+   "old": "            out[budget] = out.get(budget, Decimal(0)) + unspent\n",
+   "new": "            out[budget] = unspent\n",
+   "tests": [
+    "tests/test_overall_budget_runs_298.py::test_the_open_runs_on_one_budget_add_up"
+   ],
+   "why": "two open runs on one budget add up"
+  },
+  {
+   "id": "own-calls-by-budget",
+   "file": "jav/core/overall_budget.py",
+   "old": "        spent = c.execute(f\"SELECT cost_usd, cost_known, max_cost_usd FROM invocations WHERE budget_scope=?\"\n",
+   "new": "        spent = c.execute(f\"SELECT cost_usd, cost_known, max_cost_usd FROM invocations WHERE run_id=?\"\n",
+   "tests": [
+    "tests/test_overall_budget_runs_298.py::test_a_run_subtracts_only_its_own_calls"
+   ],
+   "why": "a run's committed calls are those of its budget"
+  },
+  {
+   "id": "opening-under-lock",
+   "file": "jav/core/calls.py",
+   "old": "    with store.connect() as c:\n        store.begin_immediate(c)\n        before = c.execute",
+   "new": "    with store.connect() as c:\n        before = c.execute",
+   "tests": [
+    "tests/test_overall_budget_runs_298.py::test_two_budgets_opened_at_the_same_moment_are_checked_one_after_the_other"
+   ],
+   "why": "two budgets opened at the same moment are checked one after the other"
+  },
+  {
+   "id": "status-one-snapshot",
+   "file": "jav/core/overall_budget.py",
+   "old": "        if not c.in_transaction:  # 298 (review): one snapshot, so a call made meanwhile is in both reads or in neither\n            c.execute(\"BEGIN\")\n",
+   "new": "",
+   "tests": [
+    "tests/test_overall_budget_runs_298.py::test_what_is_left_reads_the_calls_and_the_runs_in_one_snapshot"
+   ],
+   "why": "what is left reads the calls and the runs in one snapshot"
   }
  ]
 }

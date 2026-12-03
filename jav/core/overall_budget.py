@@ -13,7 +13,9 @@ what is left (`jav/core/calls.py`).
 - **Spent:** the known cost of every call in the work store's call log, per budget (`providers.budget_of`: OpenAI
   Decisions' calls count in OpenAI's), plus what was spent elsewhere (`overall_budget_elsewhere`, one row per call,
   never twice) and the corrections. **Held:** the reserved maximum of the calls whose cost is not known (reserved,
-  uncertain, failed or answered without a cost), as a run's budget counts them. **Left:** the amount less both.
+  uncertain, failed or answered without a cost), as a run's budget counts them. **Reserved for runs** (298, the
+  owner's decision of 2026-12-03): what the queued and running runs (the application's `runs` table) have not spent of
+  their budgets yet. **Left:** the amount less all three.
 - **Elsewhere:** a call made on another store is recorded when it closes (`record_call`), or later from that store's
   call log (`import_stores`), keyed by its run, step, attempt, provider and time, so a store copied from the work store
   (whose calls are already in the work store's log) adds nothing twice. A call whose cost is not known yet there (still
@@ -21,7 +23,8 @@ what is left (`jav/core/calls.py`).
   the call is settled (recorded again, or read again).
 - `not_counted()`: a stand-in round (the free estimate) neither checks nor records: it sends nothing.
 
-Money: `Decimal`, kept as text. Layer: shared core; it imports only the store, the providers, the versions and who acts.
+Money: `Decimal`, kept as text. Layer: shared core; it imports only the store, the providers, the versions and who acts;
+it reads the application's `runs` table by name (298), and a store without it holds nothing for runs.
 """
 
 from __future__ import annotations
@@ -322,6 +325,8 @@ def status(budget_id: str | None = None) -> list[dict[str, Any]]:
     if not store.STORE_PATH.is_file():
         return [_row(b, None, {}, [], [], [], Decimal(0)) for b in wanted]
     with _work() as c:
+        if not c.in_transaction:  # 298 (review): one snapshot, so a call made meanwhile is in both reads or in neither
+            c.execute("BEGIN")
         calls = c.execute("SELECT provider, status, cost_usd, cost_known, max_cost_usd FROM invocations").fetchall()
         elsewhere = c.execute("SELECT budget_id, usd, known FROM overall_budget_elsewhere").fetchall()
         corrections = c.execute("SELECT * FROM overall_budget_corrections ORDER BY id DESC").fetchall()

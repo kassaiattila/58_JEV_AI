@@ -38,8 +38,8 @@
   {
    "id": "ensure-budget-checks",
    "file": "jav/core/calls.py",
-   "old": "    limit_usd = budget_amount(limit_usd)\n    with store.connect() as c:\n        if c.execute(\"SELECT 1 FROM budgets",
-   "new": "    limit_usd = Decimal(limit_usd)\n    with store.connect() as c:\n        if c.execute(\"SELECT 1 FROM budgets",
+   "old": "    limit_usd = budget_amount(limit_usd)\n    with store.connect() as c:\n        store.begin_immediate(c)\n        if c.execute(\"SELECT 1 FROM budgets",
+   "new": "    limit_usd = Decimal(limit_usd)\n    with store.connect() as c:\n        store.begin_immediate(c)\n        if c.execute(\"SELECT 1 FROM budgets",
    "tests": [
     "tests/test_budget_amount_294.py"
    ],

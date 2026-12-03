@@ -10,6 +10,8 @@ checked against its own budget only. Invented runs, budgets and calls in a tempo
 from __future__ import annotations
 
 import sqlite3
+import threading
+import time
 from contextlib import closing
 from decimal import Decimal
 
@@ -61,6 +63,42 @@ def test_a_running_run_s_unspent_budget_is_held_from_what_is_left(wp) -> None:
     assert _row("jev")["reserved_for_runs_usd"] == Decimal("0.10")
 
 
+def test_the_open_runs_on_one_budget_add_up(wp) -> None:
+    """Review: the point of it all, two runs side by side on one budget: each fits alone, not both together."""
+    ob.set_total("jev", "2", note="set", actor="Owner")
+    with store.connect(store.STORE_PATH) as c:
+        _run(c, wp, "run-q", "queued", jev="0.40")
+        _run(c, wp, "run-r", "running", jev="0.70")
+        _call(c, "run-r", "jev", "0.20", "0.30")
+    assert _row("jev")["reserved_for_runs_usd"] == Decimal("0.90")  # 0.40 + (0.70 - 0.20)
+    assert ob.left("jev") == Decimal("0.90")  # 2 - 0.20 spent - 0.90 reserved
+    with pytest.raises(calls.OverallBudgetExceeded):
+        calls.within_overall({"jev": Decimal("0.95")})  # beside one of them alone it would fit
+    calls.within_overall({"jev": Decimal("0.90")})
+
+
+def test_a_run_subtracts_only_its_own_calls(wp) -> None:
+    """Review: what a run committed is read by the calls' budget, not by their flow's run id, and another scope's calls
+    on the same budget (a measurement, another run) are no part of it."""
+    with store.connect(store.STORE_PATH) as c:
+        _run(c, wp, "run-a", "running", jev="0.70")
+        c.execute("INSERT INTO invocations(run_id, step_id, attempt, provider, status, max_cost_usd, cost_usd, cost_known,"
+                  " created_at, budget_scope) VALUES ('flow-of-run-a', 's', 1, 'jev', 'succeeded', '0.30', '0.20', 1, ?,"
+                  " 'run-a')", (WHEN,))  # a work run's call: its flow's own run id, the run's budget
+        _call(c, "measure:invented", "jev", "0.50", "0.50")  # another scope on the same budget
+        c.execute("INSERT INTO invocations(run_id, step_id, attempt, provider, status, max_cost_usd, cost_usd, cost_known,"
+                  " created_at, budget_scope) VALUES ('run-a', 'x', 1, 'jev', 'succeeded', '0.10', '0.10', 1, ?,"
+                  " 'measure:other')", (WHEN,))  # named after the run, but another budget's
+    assert _row("jev")["reserved_for_runs_usd"] == Decimal("0.50")  # 0.70 - 0.20, its own call only
+
+
+def test_the_open_runs_are_the_application_s_stoppable_ones() -> None:
+    """Review: the core names the open run states itself; they stay those the application can stop (queued, running)."""
+    from jav.app import work_runs
+
+    assert ob.OPEN_RUNS == work_runs.STOPPABLE
+
+
 def test_a_queued_run_holds_its_whole_budget_and_a_finished_one_nothing(wp) -> None:
     with store.connect(store.STORE_PATH) as c:
         _run(c, wp, "run-q", "queued", jev="0.40")
@@ -109,3 +147,62 @@ def test_the_budget_command_says_what_the_runs_hold(wp, capsys) -> None:
         _run(c, wp, "run-q", "queued", jev="0.40")
     assert main(["budget"]) == 0
     assert "reserved for queued and running runs (their budgets not spent yet): 0.400000" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("opening", ["set_budget", "ensure_budget"])
+def test_two_budgets_opened_at_the_same_moment_are_checked_one_after_the_other(wp, monkeypatch, opening) -> None:
+    """Review: the check and the write are under one write lock. The first opening waits a moment between reading what
+    is left and writing its row; the second, started meanwhile, waits for it and is checked beside it."""
+    ob.set_total("jev", "1", note="set", actor="Owner")
+    with store.connect(store.STORE_PATH) as c:
+        _run(c, wp, "run-x", "queued")
+        _run(c, wp, "run-y", "queued")
+    real, first_read = ob.left, threading.Event()
+
+    def slow_left(budget):
+        room = real(budget)
+        if not first_read.is_set():
+            first_read.set()
+            time.sleep(0.5)  # the second opening starts meanwhile
+        return room
+
+    monkeypatch.setattr(ob, "left", slow_left)
+    outcome: dict[str, str] = {}
+
+    def open_one(scope: str) -> None:
+        try:
+            getattr(calls, opening)(scope, "jev", Decimal("0.60"))
+            outcome[scope] = "opened"
+        except calls.OverallBudgetExceeded:
+            outcome[scope] = "refused"
+
+    first = threading.Thread(target=open_one, args=("run-x",))
+    first.start()
+    assert first_read.wait(5)
+    second = threading.Thread(target=open_one, args=("run-y",))
+    second.start()
+    first.join(10)
+    second.join(10)
+    assert outcome == {"run-x": "opened", "run-y": "refused"}  # 0.60 + 0.60 is more than the 1 USD
+
+
+def test_what_is_left_reads_the_calls_and_the_runs_in_one_snapshot(wp, monkeypatch) -> None:
+    """Review: a call a running run makes between reading the call log and reading the runs is in both or in neither;
+    read apart, it would be missing from what is spent and already subtracted from the run's reservation."""
+    ob.set_total("jev", "2", note="set", actor="Owner")
+    with store.connect(store.STORE_PATH) as c:
+        _run(c, wp, "run-s", "running", jev="0.70")
+    real = ob._run_reservations
+
+    def a_call_meanwhile(c):
+        with closing(sqlite3.connect(str(store.STORE_PATH), timeout=5)) as other:
+            other.execute("INSERT INTO invocations(run_id, step_id, attempt, provider, status, max_cost_usd, cost_usd,"
+                          " cost_known, created_at, budget_scope) VALUES ('run-s', 'm', 1, 'jev', 'succeeded', '0.30',"
+                          " '0.20', 1, ?, 'run-s')", (WHEN,))
+            other.commit()
+        return real(c)
+
+    monkeypatch.setattr(ob, "_run_reservations", a_call_meanwhile)
+    assert _row("jev")["left_usd"] == Decimal("1.30")  # read apart: 1.50 (the call missing, its run holding 0.20 less)
+    monkeypatch.setattr(ob, "_run_reservations", real)
+    assert _row("jev")["left_usd"] == Decimal("1.30")  # afterwards: 0.20 spent, 0.50 reserved
