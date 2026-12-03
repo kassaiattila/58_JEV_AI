@@ -170,8 +170,8 @@
   {
    "id": "look-verdict-says-why",
    "file": "jav/ai/jev_version.py",
-   "old": "        why = st.get(\"look_failed_reason\") or \"no answer from JEV, see the backup log\"",
-   "new": "        why = \"no answer from JEV, see the backup log\"",
+   "old": "    why = st.get(\"look_failed_reason\") or \"no answer from JEV, see the backup log\"",
+   "new": "    why = \"no answer from JEV, see the backup log\"",
    "tests": [
     "tests/test_jev_version_refused_294.py"
    ],

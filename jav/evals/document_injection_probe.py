@@ -243,12 +243,16 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _provider_budget(item: str) -> str:
-    """294: one `PROVIDER=USD` limit, its amount checked as every budget option's is (`calls.usd_option`)."""
-    from jav.core import calls
+    """294: one `PROVIDER=USD` limit, its amount checked as every budget option's is (`calls.usd_option`). 297: a
+    provider the registry does not describe (a mistyped name: every call of a live run would be refused) is refused by
+    name; OpenAI Decisions' limit is pooled into OpenAI's budget, as the call log reserves it."""
+    from jav.core import calls, providers
 
     provider, sep, amount = item.partition("=")
     if not sep or not provider:
         raise argparse.ArgumentTypeError(f"give a limit as PROVIDER=USD: {item}")
+    if provider not in providers.ids():
+        raise argparse.ArgumentTypeError(f"unknown provider of a limit: {provider} (one of {', '.join(providers.ids())})")
     calls.usd_option(amount)
     return item
 

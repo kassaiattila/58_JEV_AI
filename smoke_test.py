@@ -53,12 +53,16 @@ def main(argv: list[str] | None = None) -> int:
     from jav.core import calls
 
     print("\nA live System One call…")
-    with calls.measurement("smoke-test", {"jev": Decimal(args.jev_budget_usd)}):
-        try:
-            result = jev.get_adapter().ask("smoke_test", STATE, QUESTIONS, run_id="smoke-test", use_cache=False)
-        except jev.JevUnavailableError as exc:
-            print(f"[ERROR] The JEV call failed: {exc.reason}")
-            return 1
+    try:
+        with calls.measurement("smoke-test", {"jev": Decimal(args.jev_budget_usd)}):
+            try:
+                result = jev.get_adapter().ask("smoke_test", STATE, QUESTIONS, run_id="smoke-test", use_cache=False)
+            except jev.JevUnavailableError as exc:
+                print(f"[ERROR] The JEV call failed: {exc.reason}")
+                return 1
+    except calls.OverallBudgetExceeded as exc:  # 297: said as the commands say it, not as a traceback
+        print(f"Refused: {exc}.")
+        return 2
     response = result.response
     print(f"  billing : {response.nouls['billing'].noul}")
     print(f"  tone    : {response.choices['tone'].choice}")

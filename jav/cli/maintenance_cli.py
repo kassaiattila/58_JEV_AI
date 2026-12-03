@@ -863,8 +863,6 @@ def cmd_ocr(args: argparse.Namespace) -> int:
     """OCR on one PDF (or the engine status): text source, quality signals, lines. For diagnosis: what the flow sees
     on a scanned invoice. 279: `--check-azure` checks the Azure endpoint and key for free; `--engine azure_di` reads
     with Azure, live only under `--azure-budget-usd` (through the call log), otherwise only from an earlier recognition."""
-    from decimal import Decimal, InvalidOperation
-
     from jav.core import calls
     from jav.documents import ocr
 
@@ -881,13 +879,8 @@ def cmd_ocr(args: argparse.Namespace) -> int:
 
     try:
         if args.engine == "azure_di":
-            if args.azure_budget_usd:
-                try:
-                    limit = Decimal(args.azure_budget_usd)
-                except InvalidOperation:
-                    print(f"--azure-budget-usd is not an amount: {args.azure_budget_usd}")
-                    return 2
-                with calls.measurement("ocr-azure", {ocr.AZURE_PROVIDER: limit}):
+            if args.azure_budget_usd:  # 297: checked by the option's type (`usd_arg`); read by the same check
+                with calls.measurement("ocr-azure", {ocr.AZURE_PROVIDER: calls.budget_amount(args.azure_budget_usd)}):
                     pdf = ocr.ocr_pdf(args.pdf, use_cache=not args.force, engine_name="azure_di")
             else:  # no budget: only a recognition kept from earlier
                 pdf = ocr.ocr_pdf(args.pdf, engine_name="azure_di")

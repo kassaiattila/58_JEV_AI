@@ -118,13 +118,23 @@ def _keep_look(*, failed: bool, reason: str | None = None) -> None:
                                       "reason": reason if failed else None})
 
 
+def _failed_look(st: dict[str, Any]) -> str:
+    """294: the last daily look's failure for the start-up check's line, with its reason when known (a refused budget),
+    else pointing at the backup log; nothing when the last look did not fail."""
+    if not st.get("look_failed_at"):
+        return ""
+    why = st.get("look_failed_reason") or "no answer from JEV, see the backup log"
+    return f"; the last daily look failed ({st['look_failed_at'][:10]}: {why})"
+
+
 def verdict(st: dict[str, Any]) -> tuple[bool, str]:
-    """(ok, one line) for the start-up check. A newer version is a notice, not a failure: the pinned one still answers."""
+    """(ok, one line) for the start-up check. A newer version is a notice, not a failure: the pinned one still answers.
+    297: a failed look is said before any look has resolved the name too."""
     pinned = st["pinned"]
     if not _CONCRETE_MODEL.match(pinned):
         return True, f"not pinned: the model is the moving name {pinned}"
     if not st["latest"]:
-        return True, f"{pinned} pinned; {WATCH_ALIAS} not looked up yet"
+        return True, f"{pinned} pinned; {WATCH_ALIAS} not looked up yet{_failed_look(st)}"
     when = (st["checked_at"] or "")[:10]
     if st["newer"]:
         line = (f"{pinned} pinned; a newer JEV version is out: {WATCH_ALIAS} is {st['latest']} (checked {when}); "
@@ -133,7 +143,4 @@ def verdict(st: dict[str, Any]) -> tuple[bool, str]:
         line = f"{pinned} pinned; {WATCH_ALIAS} is the same version (checked {when})"
     if st["stale"]:
         line += f"; not looked up for {int(st['age_days'])} days"
-    if st.get("look_failed_at"):
-        why = st.get("look_failed_reason") or "no answer from JEV, see the backup log"  # 294: the refusal, when known
-        line += f"; the last daily look failed ({st['look_failed_at'][:10]}: {why})"
-    return True, line
+    return True, line + _failed_look(st)
