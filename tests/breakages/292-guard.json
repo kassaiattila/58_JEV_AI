@@ -305,6 +305,16 @@
     "tests/test_backup_answers_292.py"
    ],
    "why": "the second place's lost kind is in the log"
+  },
+  {
+   "id": "refused-look-is-unsure",
+   "file": "jav/runtime/backup.py",
+   "old": "        try:  # a refused look (a stat the share or the permissions refuse) is \"cannot be read now\", never the run's end\n            present = archive.is_file()\n        except OSError as exc:",
+   "new": "        try:  # a refused look (a stat the share or the permissions refuse) is \"cannot be read now\", never the run's end\n            present = archive.is_file()\n        except KeyError as exc:",
+   "tests": [
+    "tests/test_backup_answers_292.py"
+   ],
+   "why": "a refused look at an older backup's archive never fails the backup"
   }
  ]
 }

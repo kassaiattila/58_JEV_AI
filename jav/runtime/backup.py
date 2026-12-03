@@ -480,8 +480,9 @@ def _answers_lost(root: Path, *, exclude: str, now: Mapping[str, int]) -> tuple[
     archive could not be read at this moment (`OSError`: they may hold a lost kind, so the caller keeps them from this
     run's pruning), or whose manifest cannot be read while they hold an archive (the pruning never removes such a
     backup; it is named, as it may be the only holder). Read from the archives themselves, so a backup made before 292
-    counts too; a damaged archive is passed over (its own backup's check named it then), and so is a failed backup.
-    Each is named in the log."""
+    counts too; a damaged archive is passed over (named in the log only: its holder could not restore it anyway), and
+    so is a failed backup. A refused look at whether a backup holds an archive counts as an archive that cannot be read
+    now. Each is named in the log."""
     lost: dict[str, str] = {}
     unsure: list[str] = []
     if not root.is_dir():
@@ -489,7 +490,14 @@ def _answers_lost(root: Path, *, exclude: str, now: Mapping[str, int]) -> tuple[
     for candidate in sorted((p for p in root.iterdir() if p.is_dir() and _STAMP.match(p.name) and p.name != exclude),
                             key=_order, reverse=True):
         archive = candidate / ANSWERS_ARCHIVE
-        if not archive.is_file():
+        try:  # a refused look (a stat the share or the permissions refuse) is "cannot be read now", never the run's end
+            present = archive.is_file()
+        except OSError as exc:
+            log.warning("backup: whether %s holds a saved answers' archive cannot be told now (%s: %s); kept from this "
+                        "run's pruning", candidate.name, type(exc).__name__, exc)
+            unsure.append(candidate.name)
+            continue
+        if not present:
             continue
         manifest = _manifest(candidate)
         if manifest is None:  # cannot be read (its reader logged it): it may be the only holder

@@ -281,3 +281,23 @@ def test_the_command_says_a_backup_unreadable_now_at_the_second_place(db, monkey
     assert main(["backup", "--out", str(db / "fresh-local"), "--keep", "1", "--copy-to", str(second)]) == 0
     assert (f"warning: the saved answers of the backup {first} at the second place could not be read now; it is kept "
             "from this run's pruning") in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("where", ["here", "at the second place"])
+def test_a_refused_look_at_an_older_archive_never_fails_the_backup(where, db, monkeypatch) -> None:
+    second = db / "nas"
+    _answers(config.CACHE_DIR)
+    first = Path(backup.backup(out_root=db / "local", keep=1, copy_to=second)["dir"]).name
+    refused_in = (db / "local") if where == "here" else second
+    is_file = Path.is_file
+
+    def refused(self):
+        if self.name == backup.ANSWERS_ARCHIVE and self.parent.name == first and refused_in in self.parents:
+            raise PermissionError("invented: the stat was refused")
+        return is_file(self)
+
+    monkeypatch.setattr(Path, "is_file", refused)
+    m = backup.backup(out_root=db / "local", keep=1, copy_to=second)
+    place = m if where == "here" else m["copy"]
+    assert m["ok"] and m["copy"]["ok"] and place["answers_unsure"] == [first]
+    assert first in _names(refused_in)  # kept from that run's pruning
