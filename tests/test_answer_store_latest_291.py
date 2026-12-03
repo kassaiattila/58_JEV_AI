@@ -252,3 +252,53 @@ def test_an_estimate_s_output_folder_is_named_in_one_place_and_left_out(kind, tm
     name = store_copies.estimate_folder(kind, datetime(2026, 12, 3, 5, 16, 54))
     assert name == f"20261203_051654_{kind}_estimate"
     assert store_copies.stand_in(tmp_path / "runs" / name / "any-name.sqlite")
+
+
+def test_a_row_a_store_took_from_the_folder_is_imported_as_asked_at_an_unknown_time(tmp_path, clock) -> None:
+    answer_store.save("openai", KEY, {"response": {"value": "november"}}, model="gpt-test-2026", asked_at=NOVEMBER)
+    copy = tmp_path / "copy.sqlite"
+    clock("2026-12-05T10:00:00+00:00")
+    with store.use_store(copy), answer_store.not_saved(), calls.use_run(budget_scope=None, reuse=True):
+        _ask("run-a", "never asked")  # its row, `reused_answer:saved`, is stamped with the time of the copy
+    answer_store.save("openai", KEY, {"response": {"value": "december"}}, model="gpt-test-2026", asked_at=DECEMBER)
+    out = answer_store.import_stores([copy])
+    assert (out["kept"], out["replaced"], out["already_kept"]) == (0, 0, 1) and _kept() == {"value": "december"}
+    shutil.rmtree(answer_store.folder())
+    assert answer_store.import_stores([copy])["kept"] == 1  # an unknown time still fills an empty place
+    assert _kept() == {"value": "november"} and answer_store.load("openai", KEY)["asked_at"] is None
+
+
+def test_a_copied_answer_whose_original_call_is_gone_counts_as_asked_at_an_unknown_time(tmp_path, clock) -> None:
+    path = tmp_path / "copy.sqlite"
+    with store.use_store(path):
+        clock(NOVEMBER)
+        with answer_store.not_saved(), calls.use_run(budget_scope=None):
+            _ask("run-a", "first")
+        clock("2026-12-05T10:00:00+00:00")
+        with answer_store.not_saved(), calls.use_run(budget_scope=None, reuse=True):
+            _ask("run-b", "never asked")  # copies run-a's answer
+    with closing(sqlite3.connect(str(path))) as c, c:  # the original call is no longer in the log (an edited store)
+        (original,) = c.execute("SELECT id FROM invocations WHERE run_id='run-a'").fetchone()
+        c.execute("DELETE FROM invocations WHERE id=?", (original,))
+        c.execute("DELETE FROM artifacts WHERE artifact_id=?", (str(original),))
+    answer_store.save("openai", KEY, {"response": {"value": "december"}}, model="gpt-test-2026", asked_at=DECEMBER)
+    assert answer_store.import_stores([path])["already_kept"] == 1 and _kept() == {"value": "december"}
+    with store.use_store(path), calls.use_run(budget_scope=None, reuse=True):
+        assert _ask("run-c", "never asked").response == {"value": "december"}  # the copy's time is unknown
+
+
+def test_a_folder_that_cannot_be_looked_at_never_stops_the_log_s_own_answer(tmp_path, monkeypatch, caplog) -> None:
+    path = _store_asked(tmp_path / "a.sqlite", "from the log")
+    is_file = Path.is_file
+
+    def refused(self):
+        if answer_store.FOLDER in self.parts:
+            raise PermissionError("invented: access denied")
+        return is_file(self)
+
+    monkeypatch.setattr(Path, "is_file", refused)
+    with caplog.at_level(logging.WARNING, logger="jav.core.answer_store"):
+        with store.use_store(path), calls.use_run(budget_scope=None, reuse=True):
+            again = _ask("run-b", "never asked")
+    assert again.response == {"value": "from the log"} and again.reused_from is not None
+    assert any("cannot be looked at" in r.getMessage() for r in caplog.records)

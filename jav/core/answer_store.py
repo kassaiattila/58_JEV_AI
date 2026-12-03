@@ -165,7 +165,15 @@ def load(provider: str, request_hash: str) -> dict[str, Any] | None:
     when there is none, or when the file is damaged, names another question, or holds no call-log response, a model
     or a time that is no text: such a file is named in the log and replaced by the next answer to the question."""
     path = _path(provider, request_hash)
-    if path is None or not path.is_file():
+    if path is None:
+        return None
+    try:
+        present = path.is_file()
+    except OSError as exc:  # a folder that cannot be looked at: as if none were kept (the call log's answer stands)
+        log.warning("the kept answer %s cannot be looked at (%s: %s); asked as if none were kept", path,
+                    type(exc).__name__, exc)
+        return None
+    if not present:
         return None
     kept = jsonfile.read_tolerant(path)  # an unreadable file is logged there
     sound = (isinstance(kept, dict) and kept.get("provider") == provider and kept.get("request_hash") == request_hash

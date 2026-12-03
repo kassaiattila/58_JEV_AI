@@ -718,12 +718,13 @@ def invoke(*, run_id: str, step_id: str, provider: str, model: str | None, max_c
             f" note=COALESCE(?, note), finished_at=? WHERE id=? AND status IN {_OPEN}",
             (out.model, out.input_tokens, out.output_tokens, None if out.cost_usd is None else str(out.cost_usd),
              int(out.cost_usd is not None), OVERRUN_NOTE if overrun else None, _now(), inv_id)).rowcount
+        # 291: asked when the call was reserved, as a later import of this log counts it; read where it was closed
+        asked_at = (c.execute("SELECT created_at FROM invocations WHERE id=?", (inv_id,)).fetchone()["created_at"]
+                    if closed and reusable and request_hash else None)
     if not closed:
         log.warning("call %s/%s answered (cost %s) after it was settled by hand; the settlement stays", run_id, step_id,
                     out.cost_usd)
     elif reusable and request_hash:  # 290: kept in the answer folder too, for a run on another store (never raises)
-        with store.connect() as c:  # 291: asked when the call was reserved, as a later import of this log counts it
-            asked_at = c.execute("SELECT created_at FROM invocations WHERE id=?", (inv_id,)).fetchone()["created_at"]
         answer_store.save(provider, request_hash, answer, model=out.model, asked_at=asked_at)
     overall_budget.record_call(inv_id)  # 289: made on another store (a measurement's copy): into the work store's
     if overrun:

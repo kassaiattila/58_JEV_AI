@@ -546,6 +546,17 @@ def _answers(cache: Path) -> int:
     return sum(1 for p in cache.glob("*.json") if p.name != jev.MODEL_VERSIONS_FILE) if cache.is_dir() else 0
 
 
+def _kept_answer_facts(folder: Path) -> dict[str, Any]:
+    """291: GPT's kept answers a replay reads (`answer_store`): their folder, how many, and a digest of their names,
+    sizes and change times, which an answer replaced by a later one changes although the count stays."""
+    files = sorted(folder.glob("*.json")) if folder.is_dir() else []
+    digest = hashlib.sha256()
+    for p in files:
+        st = p.stat()
+        digest.update(f"{p.name}:{st.st_size}:{st.st_mtime_ns}\n".encode("utf-8"))
+    return {"path": str(folder), "answers": len(files), "digest": digest.hexdigest()[:16]}
+
+
 def _cache_facts(cache: Path) -> dict[str, Any]:
     from jav.ai import jev
 
@@ -620,7 +631,7 @@ def cache_differences(before: dict[str, Any], after: dict[str, Any]) -> list[str
     for name in sorted(set(a) & set(b)):
         x, y = a[name], b[name]
         out += [f"{name} cache {fact}: {x[fact]} -> {y[fact]}"
-                for fact in ("path", "answers", "files") if fact in x and fact in y and x[fact] != y[fact]]
+                for fact in ("path", "answers", "files", "digest") if fact in x and fact in y and x[fact] != y[fact]]
         if (old := _models(x)) is not None and (new := _models(y)) is not None and old != new:
             out.append(f"{name} cache models: {old} -> {new}")
     return out
@@ -661,7 +672,7 @@ def running_snapshot(baseline: Path, work_dir: Path, out: Path, *, size: int = S
                             "`runs` linked to the main folder's), or name the cache folder with --jev-cache")
     judges = _judge_folders(cache)
     gpt = cache / answer_store.FOLDER / "openai"
-    gpt_answers = {"path": str(gpt), "answers": _answers(gpt)}
+    gpt_answers = _kept_answer_facts(gpt)
     ocr_cache = {"path": str(ocr.CACHE_DIR),
                  "files": sum(1 for _ in Path(ocr.CACHE_DIR).glob("*.json")) if Path(ocr.CACHE_DIR).is_dir() else 0}
     copy = before_after.fresh_copy(baseline, work_dir)

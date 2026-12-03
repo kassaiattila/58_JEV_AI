@@ -295,6 +295,66 @@
     "tests/test_answer_store_latest_291.py"
    ],
    "why": "a write that fails leaves no temporary file"
+  },
+  {
+   "id": "import-folder-row-unknown",
+   "file": "jav/core/answer_store.py",
+   "old": "asked_at=r[\"created_at\"] if origin is None else None)",
+   "new": "asked_at=r[\"created_at\"])",
+   "tests": [
+    "tests/test_answer_store_latest_291.py"
+   ],
+   "why": "a row a store took from the folder is imported as asked at an unknown time"
+  },
+  {
+   "id": "chain-missing-origin",
+   "file": "jav/core/calls.py",
+   "old": "        if prev is None:\n            return None",
+   "new": "        if False:\n            return None",
+   "tests": [
+    "tests/test_answer_store_latest_291.py"
+   ],
+   "why": "a copied answer whose original call is gone has an unknown time"
+  },
+  {
+   "id": "load-unreadable-folder",
+   "file": "jav/core/answer_store.py",
+   "old": "    except OSError as exc:  # a folder that cannot be looked at",
+   "new": "    except KeyError as exc:  # a folder that cannot be looked at",
+   "tests": [
+    "tests/test_answer_store_latest_291.py"
+   ],
+   "why": "a folder that cannot be looked at never stops the log's own answer"
+  },
+  {
+   "id": "replay-gpt-count",
+   "file": "jav/evals/before_after_replay.py",
+   "old": "\"answers\": len(files), \"digest\"",
+   "new": "\"answers\": 0, \"digest\"",
+   "tests": [
+    "tests/test_before_after_replay_173.py"
+   ],
+   "why": "the replay's record counts GPT's kept answers"
+  },
+  {
+   "id": "replay-gpt-digest",
+   "file": "jav/evals/before_after_replay.py",
+   "old": "\"digest\": digest.hexdigest()[:16]}",
+   "new": "\"digest\": \"\"}",
+   "tests": [
+    "tests/test_before_after_replay_173.py"
+   ],
+   "why": "the replay's record holds a digest of GPT's kept answers"
+  },
+  {
+   "id": "replay-diff-digest",
+   "file": "jav/evals/before_after_replay.py",
+   "old": "(\"path\", \"answers\", \"files\", \"digest\")",
+   "new": "(\"path\", \"answers\", \"files\")",
+   "tests": [
+    "tests/test_before_after_replay_173.py"
+   ],
+   "why": "a replaced kept answer between two replays is reported"
   }
  ]
 }

@@ -208,6 +208,8 @@ def test_the_decisions_answers_follow_the_named_cache_and_the_record_names_every
     monkeypatch.setattr(ocr, "CACHE_DIR", ocr_cache)
 
     gpt: list[tuple[Path, str]] = []
+    (cache / "answers" / "openai").mkdir(parents=True)
+    (cache / "answers" / "openai" / ("4" * 64 + ".json")).write_text("{}", encoding="utf-8")  # one kept GPT answer
 
     def watched(units):
         with jev_mod.use_judge("decisions"):
@@ -228,7 +230,9 @@ def test_the_decisions_answers_follow_the_named_cache_and_the_record_names_every
     assert recorded["openai_decisions"] == {"path": str(cache / "decisions"), "answers": 1, "versions": {}}
     assert meta["ocr_cache"] == {"path": str(ocr_cache), "files": 1}  # the one read, not the work copy
     assert gpt and set(gpt) == {(cache / "answers", answer_store.SKIPPED)}  # the named folder, read only
-    assert meta["gpt_answers"] == {"path": str(cache / "answers" / "openai"), "answers": 0}
+    gpt_facts = meta["gpt_answers"]
+    assert {k: gpt_facts[k] for k in ("path", "answers")} == {"path": str(cache / "answers" / "openai"), "answers": 1}
+    assert len(gpt_facts["digest"]) == 16  # names, sizes and change times: a replaced answer changes it
 
 
 def test_every_judgement_service_of_the_registry_reads_its_own_cache(processed, monkeypatch) -> None:
@@ -285,6 +289,10 @@ def test_the_diff_warns_when_two_replays_read_different_caches(tmp_path, capsys)
     assert before_after_replay.cache_differences(facts, with_gpt) == []  # a record before 291 names none
     assert before_after_replay.cache_differences(with_gpt, {**facts, "gpt_answers": {
         "path": "a/answers/openai", "answers": 4}}) == ["gpt_answers cache answers: 3 -> 4"]
+    replaced = {**facts, "gpt_answers": {"path": "a/answers/openai", "answers": 3, "digest": "0123456789abcdef"}}
+    assert before_after_replay.cache_differences(replaced, {**facts, "gpt_answers": {
+        "path": "a/answers/openai", "answers": 3, "digest": "fedcba9876543210"}}) == [
+        "gpt_answers cache digest: 0123456789abcdef -> fedcba9876543210"]  # the same count, an answer replaced
     resolved_again = {"jev-latest": {**pinned["jev-latest"], "resolved_at": "2026-12-01T08:00:00+00:00"}}
     later = {"answer_caches": {**facts["answer_caches"], "jev": {"path": "a", "answers": 5, "versions": resolved_again}},
              "ocr_cache": facts["ocr_cache"]}
