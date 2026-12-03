@@ -77,5 +77,6 @@ def test_a_json_file_kept_in_place_stays_and_no_temporary_file_is_left(tmp_path)
     assert jsonfile.write_atomic(path, {"v": "first"}, keep_existing=True)
     assert not jsonfile.write_atomic(path, {"v": "second"}, keep_existing=True)  # the first one stays
     assert jsonfile.read_tolerant(path) == {"v": "first"}
+    assert [p.name for p in path.parent.iterdir()] == ["kept.json"]  # the write not used leaves no temporary file
     assert jsonfile.write_atomic(path, {"v": "third"})  # without it, replaced as before
     assert jsonfile.read_tolerant(path) == {"v": "third"} and [p.name for p in path.parent.iterdir()] == ["kept.json"]
