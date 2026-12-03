@@ -97,11 +97,12 @@ def test_without_the_run_s_earlier_answers_the_folder_is_not_read(tmp_path) -> N
     assert len(asked) == 2 and live.response == {"value": "asked again"}
 
 
-def test_the_store_s_own_answer_comes_first_and_a_kept_one_is_never_overwritten(tmp_path) -> None:
+def test_at_the_same_time_the_store_s_own_answer_comes_first_and_the_kept_one_stays(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(calls, "_now", lambda: "2026-12-03T05:00:00+00:00")  # 291: both asked in the same second
     asked: list[int] = []
     with store.use_store(tmp_path / "a.sqlite"), calls.use_run(budget_scope=None):
         _ask("run-a", asked, value="first")
-        _ask("run-b", asked, value="second")  # a live run asks again; the kept answer stays the first one
+        _ask("run-b", asked, value="second")  # a live run asks again at the same time: the kept answer stays
         with calls.use_run(budget_scope=None, reuse=True):
             own = _ask("run-c", asked, value="never asked")
     assert own.reused_from is not None  # from the store's call log (the latest answer there)
@@ -118,7 +119,10 @@ def test_an_answer_reused_from_the_call_log_is_kept_too(tmp_path) -> None:
         assert not _saved().exists()
         with calls.use_run(budget_scope=None, reuse=True):
             _ask("run-b", asked, value="never asked")  # the store's answer, reused, goes into the folder as well
-    assert json.loads(_saved().read_text(encoding="utf-8"))["answer"]["response"] == {"value": "first"}
+        first = calls.journal("run-a")[0]
+    kept = json.loads(_saved().read_text(encoding="utf-8"))
+    assert kept["answer"]["response"] == {"value": "first"} and kept["model"] == "gpt-test-2026"
+    assert kept["asked_at"] == first["created_at"]  # 291: when its original call asked it, not when it was reused
 
 
 def test_a_stand_in_round_keeps_nothing(tmp_path) -> None:
@@ -152,7 +156,7 @@ def test_another_root_is_read_and_written_in_its_scope(tmp_path) -> None:
 
 @pytest.mark.parametrize(("provider", "key"), [("openai", "../../escape"), ("open/ai", KEY), ("openai", "abc")])
 def test_a_name_that_is_no_provider_or_answer_key_is_never_a_path(provider, key) -> None:
-    assert answer_store.save(provider, key, {"response": 1}, model="m") is False
+    assert answer_store.save(provider, key, {"response": 1}, model="m", asked_at=None) == answer_store.SKIPPED
     assert answer_store.load(provider, key) is None
 
 
@@ -162,7 +166,8 @@ def test_a_damaged_kept_answer_is_not_used_and_the_next_answer_replaces_it(caplo
     with caplog.at_level(logging.WARNING):
         assert answer_store.load("openai", KEY) is None
     assert any("is not used" in r.getMessage() for r in caplog.records)
-    assert answer_store.save("openai", KEY, {"response": {"value": "new"}}, model="gpt-test-2026")
+    assert answer_store.save("openai", KEY, {"response": {"value": "new"}}, model="gpt-test-2026",
+                             asked_at=None) == answer_store.REPLACED
     assert answer_store.load("openai", KEY)["answer"]["response"] == {"value": "new"}
 
 
@@ -207,5 +212,5 @@ def test_an_answer_settled_by_hand_meanwhile_is_not_kept(tmp_path) -> None:
 def test_a_question_whose_answer_is_kept_counts_as_answered(tmp_path) -> None:
     with store.use_store(tmp_path / "fresh.sqlite"):
         assert not calls.answered("openai", KEY)
-        answer_store.save("openai", KEY, {"response": {"value": "first"}}, model="gpt-test-2026")
+        answer_store.save("openai", KEY, {"response": {"value": "first"}}, model="gpt-test-2026", asked_at=None)
         assert calls.answered("openai", KEY)  # a source in several parts is not refused for it (265 AI-01)

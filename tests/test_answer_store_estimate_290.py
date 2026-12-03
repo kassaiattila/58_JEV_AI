@@ -32,7 +32,8 @@ def test_a_round_reuses_an_answer_kept_in_the_named_folder(work) -> None:  # noq
     source, cache, out = work
     answer = {"output": {"number": "A-1", "amount": 1.0, "kind": "invented", "lines": ["one"]}}
     with answer_store.use_root(cache):
-        assert answer_store.save("openai", _question("note one"), {"response": answer}, model="gpt-test-2026")
+        assert answer_store.save("openai", _question("note one"), {"response": answer}, model="gpt-test-2026",
+                                 asked_at=None) == answer_store.KEPT
     assert answer_store.load("openai", _question("note one")) is None  # the default folder holds nothing
     again = estimate_round([_set("rules:invented", jev_states=[], gpt_prompts=["note one", "note two"])],
                            store_path=source, cache_dir=cache, out=out)["sets"][0]["gpt"]

@@ -43,6 +43,7 @@ def test_the_gpt_answers_of_a_store_are_kept_and_the_store_is_only_read(tmp_path
     out = answer_store.import_stores([tmp_path / "runs"])
     assert (out["stores_read"], out["kept"], out["already_kept"]) == (1, 2, 0)
     assert _kept(GPT_KEY) == {"value": "first"} and _kept(OTHER_KEY) == {"value": "second"}
+    assert answer_store.load("openai", GPT_KEY)["model"] == "gpt-test-2026"  # the model that answered, for a reuse
     assert answer_store.load("jev", calls.answer_key("jev", "m", "q")) is None  # JEV keeps its own cache
     assert copy.read_bytes() == before  # only read
     again = answer_store.import_stores([copy])
@@ -62,10 +63,16 @@ def test_backups_estimates_and_files_that_are_no_store_are_left_out_and_named(tm
     assert _kept(GPT_KEY) is None
 
 
-def test_an_answer_kept_already_is_not_overwritten(tmp_path) -> None:
-    answer_store.save("openai", GPT_KEY, {"response": {"value": "kept first"}}, model="gpt-test-2026")
-    out = answer_store.import_stores([_store_with_answers(tmp_path / "copy.sqlite", ("openai", GPT_KEY, "later"))])
-    assert (out["kept"], out["already_kept"]) == (0, 1) and _kept(GPT_KEY) == {"value": "kept first"}
+def test_a_kept_answer_asked_later_stays_and_one_asked_earlier_is_replaced(tmp_path) -> None:
+    copy = _store_with_answers(tmp_path / "copy.sqlite", ("openai", GPT_KEY, "in the store"),
+                               ("openai", OTHER_KEY, "in the store too"))
+    answer_store.save("openai", GPT_KEY, {"response": {"value": "asked later"}}, model="gpt-test-2026",
+                      asked_at="2099-01-01T00:00:00+00:00")
+    answer_store.save("openai", OTHER_KEY, {"response": {"value": "asked earlier"}}, model="gpt-test-2026",
+                      asked_at="2000-01-01T00:00:00+00:00")
+    out = answer_store.import_stores([copy])
+    assert (out["kept"], out["replaced"], out["already_kept"]) == (0, 1, 1)
+    assert _kept(GPT_KEY) == {"value": "asked later"} and _kept(OTHER_KEY) == {"value": "in the store too"}
 
 
 def test_a_failed_call_brings_nothing(tmp_path) -> None:
@@ -84,7 +91,8 @@ def test_the_command_says_what_it_kept_and_fails_when_it_read_nothing(tmp_path, 
     copy = _store_with_answers(tmp_path / "copy.sqlite", ("openai", GPT_KEY, "first"))
     assert main(["answers-save", str(copy)]) == 0
     text = capsys.readouterr().out
-    assert "Stores read: 1; answers kept: 1 (already kept: 0; not kept, see the log: 0)" in text
+    assert ("Stores read: 1; answers kept: 1 (an older one replaced: 0; already kept, as new or newer: 0; not kept, see"
+            " the log: 0)") in text
     assert "estimate stores left out" in text
     assert main(["answers-save", str(tmp_path / "no-such-store.sqlite")]) == 1
     assert "no such file or folder" in capsys.readouterr().out
@@ -100,14 +108,14 @@ def test_only_a_succeeded_call_s_answer_is_brought_in(tmp_path) -> None:
     assert out["kept"] == 1 and _kept(GPT_KEY) == {"value": "first"} and _kept(OTHER_KEY) is None
 
 
-def test_a_reused_row_brings_nothing_new(tmp_path) -> None:
+def test_a_row_that_copied_an_answer_of_its_log_is_brought_in_with_it(tmp_path) -> None:
     path = _store_with_answers(tmp_path / "copy.sqlite", ("openai", GPT_KEY, "first"))
     with store.use_store(path), answer_store.not_saved(), calls.use_run(budget_scope=None, reuse=True):
         calls.invoke(run_id="run-r", step_id="openai:q:r", provider="openai", model="gpt-test",
                      max_cost_usd=Decimal("0.05"), request_hash=GPT_KEY, reusable=True,
                      fn=lambda: calls.Outcome(response={"value": "never asked"}, cost_usd=Decimal("0.01")))
     out = answer_store.import_stores([path])
-    assert (out["kept"], out["already_kept"]) == (1, 1) and _kept(GPT_KEY) == {"value": "first"}
+    assert (out["kept"], out["already_kept"]) == (1, 0) and _kept(GPT_KEY) == {"value": "first"}
 
 
 def test_a_store_that_cannot_be_read_is_named_and_the_others_are_read(tmp_path, capsys) -> None:

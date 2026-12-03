@@ -56,6 +56,7 @@ def test_other_stores_are_read_once(tmp_path, capsys) -> None:
     out = capsys.readouterr().out
     assert "Stores read: 1; added as spent elsewhere: openai 0.400000 USD; held for calls of unknown cost: nothing new" in out
     assert "backups left out (copies of the work store): 0" in out and f"skipped: {tmp_path / 'typo'}: no such" in out
+    assert "estimate stores left out (stand-in costs): 0" in out  # 290: a free estimate's costs are no money spent
     assert main(["budget-import", str(tmp_path)]) == 0
     assert "added as spent elsewhere: nothing new" in capsys.readouterr().out
 
