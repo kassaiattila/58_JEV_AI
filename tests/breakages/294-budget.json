@@ -1,0 +1,191 @@
+{
+ "meta": {
+  "stage": "294",
+  "branch": "budget-uto-294",
+  "note": "Plan 294: a budget is an amount of 0 USD or more; a rule proposal's judgement budget checked against its engine's; the daily look's refusal kept; business work refused."
+ },
+ "breakages": [
+  {
+   "id": "amount-finite",
+   "file": "jav/core/calls.py",
+   "old": "    if amount is None or not amount.is_finite() or amount < 0:",
+   "new": "    if amount is None or amount < 0:",
+   "tests": [
+    "tests/test_budget_amount_294.py"
+   ],
+   "why": "NaN and infinity are no budget"
+  },
+  {
+   "id": "amount-not-negative",
+   "file": "jav/core/calls.py",
+   "old": "    if amount is None or not amount.is_finite() or amount < 0:",
+   "new": "    if amount is None or not amount.is_finite():",
+   "tests": [
+    "tests/test_budget_amount_294.py"
+   ],
+   "why": "a negative amount is no budget"
+  },
+  {
+   "id": "set-budget-checks",
+   "file": "jav/core/calls.py",
+   "old": "    limit_usd = budget_amount(limit_usd)  # 294: refused by name before anything is read or compared",
+   "new": "    limit_usd = Decimal(limit_usd)  # 294: refused by name before anything is read or compared",
+   "tests": [
+    "tests/test_budget_amount_294.py"
+   ],
+   "why": "opening a budget checks its amount first"
+  },
+  {
+   "id": "ensure-budget-checks",
+   "file": "jav/core/calls.py",
+   "old": "    limit_usd = budget_amount(limit_usd)\n    with store.connect() as c:\n        if c.execute(\"SELECT 1 FROM budgets",
+   "new": "    limit_usd = Decimal(limit_usd)\n    with store.connect() as c:\n        if c.execute(\"SELECT 1 FROM budgets",
+   "tests": [
+    "tests/test_budget_amount_294.py"
+   ],
+   "why": "filling in a budget checks its amount"
+  },
+  {
+   "id": "within-overall-checks",
+   "file": "jav/core/calls.py",
+   "old": "    checked = {provider: budget_amount(amount) for provider, amount in amounts.items()}",
+   "new": "    checked = {provider: Decimal(str(amount)) for provider, amount in amounts.items()}",
+   "tests": [
+    "tests/test_budget_amount_294.py"
+   ],
+   "why": "a run's budgets are checked first"
+  },
+  {
+   "id": "business-work-checked",
+   "file": "jav/core/calls.py",
+   "old": "            _within_overall(provider, Decimal(limit_usd))",
+   "new": "            pass",
+   "tests": [
+    "tests/test_overall_budget_refusals_294.py"
+   ],
+   "why": "business work above what is left never starts"
+  },
+  {
+   "id": "option-type-refuses",
+   "file": "jav/cli/cli_options.py",
+   "old": "        raise argparse.ArgumentTypeError(str(exc)) from exc",
+   "new": "        return raw",
+   "tests": [
+    "tests/test_budget_amount_294.py",
+    "tests/test_overall_budget_cli_289.py"
+   ],
+   "why": "the option type refuses a bad amount"
+  },
+  {
+   "id": "recheck-option-typed",
+   "file": "jav/cli/maintenance_cli.py",
+   "old": "    p.add_argument(\"--jev-budget-usd\", type=usd_arg,\n                   help=\"JEV judges the proposals",
+   "new": "    p.add_argument(\"--jev-budget-usd\",\n                   help=\"JEV judges the proposals",
+   "tests": [
+    "tests/test_budget_amount_294.py"
+   ],
+   "why": "the recheck's budget option is typed"
+  },
+  {
+   "id": "azure-option-typed",
+   "file": "jav/cli/maintenance_cli.py",
+   "old": "    p.add_argument(\"--azure-budget-usd\", default=None, type=usd_arg,",
+   "new": "    p.add_argument(\"--azure-budget-usd\", default=None,",
+   "tests": [
+    "tests/test_budget_amount_294.py",
+    "tests/test_overall_budget_cli_289.py"
+   ],
+   "why": "the Azure budget option is typed"
+  },
+  {
+   "id": "entry-says-a-bad-amount",
+   "file": "jav/cli/__init__.py",
+   "old": "    except calls.BudgetAmountInvalid as exc:  # 294: one that came in past the options' own type",
+   "new": "    except KeyError as exc:  # 294: one that came in past the options' own type",
+   "tests": [
+    "tests/test_budget_amount_294.py"
+   ],
+   "why": "a bad amount past the option is said, not a traceback"
+  },
+  {
+   "id": "entry-names-the-provider",
+   "file": "jav/cli/cli_options.py",
+   "old": "        named = getattr(args, f\"{name}_of\", None)",
+   "new": "        named = None",
+   "tests": [
+    "tests/test_budget_amount_294.py"
+   ],
+   "why": "an option names the provider it spends"
+  },
+  {
+   "id": "entry-adds-up",
+   "file": "jav/cli/cli_options.py",
+   "old": "            out[provider] = out.get(provider, Decimal(0)) + value",
+   "new": "            out[provider] = value",
+   "tests": [
+    "tests/test_budget_amount_294.py"
+   ],
+   "why": "two options of one provider add up"
+  },
+  {
+   "id": "judge-budget-of-engine",
+   "file": "jav/app/rule_proposal_runs.py",
+   "old": "    return str(engine.judge_provider) if engine.judged else JUDGE_LIMIT",
+   "new": "    return JUDGE_LIMIT",
+   "tests": [
+    "tests/test_budget_amount_294.py"
+   ],
+   "why": "the judgement budget is the engine's"
+  },
+  {
+   "id": "recheck-falls-back-to-jev",
+   "file": "jav/app/rule_proposal_runs.py",
+   "old": "    if recheck and not engine.judged:",
+   "new": "    if False:",
+   "tests": [
+    "tests/test_engine_fixes_274.py"
+   ],
+   "why": "a recheck falls back to JEV"
+  },
+  {
+   "id": "look-refusal-kept",
+   "file": "jav/ai/jev_version.py",
+   "old": "        except (calls.OverallBudgetExceeded, calls.BudgetAmountInvalid) as exc:  # refused before any call",
+   "new": "        except KeyError as exc:  # refused before any call",
+   "tests": [
+    "tests/test_jev_version_refused_294.py"
+   ],
+   "why": "the daily look's refusal is kept"
+  },
+  {
+   "id": "look-not-due-stands",
+   "file": "jav/ai/jev_version.py",
+   "old": "            if not due:\n                log.warning(\"JEV version look: its budget was refused",
+   "new": "            if False:\n                log.warning(\"JEV version look: its budget was refused",
+   "tests": [
+    "tests/test_jev_version_refused_294.py"
+   ],
+   "why": "nothing due: the earlier resolution stands"
+  },
+  {
+   "id": "look-verdict-says-why",
+   "file": "jav/ai/jev_version.py",
+   "old": "        why = st.get(\"look_failed_reason\") or \"no answer from JEV, see the backup log\"",
+   "new": "        why = \"no answer from JEV, see the backup log\"",
+   "tests": [
+    "tests/test_jev_version_refused_294.py"
+   ],
+   "why": "the start-up check says why"
+  },
+  {
+   "id": "late-refusal-logged",
+   "file": "jav/app/work_runs.py",
+   "old": "    logging.getLogger(\"jav.app.work\").warning(\"run %s stopped before it started: %s\", run_id, exc)",
+   "new": "    logging.getLogger(\"jav.app.work\").debug(\"run %s stopped before it started: %s\", run_id, exc)",
+   "tests": [
+    "tests/test_overall_budget_refusals_294.py"
+   ],
+   "why": "a late refusal is logged with the run"
+  }
+ ]
+}

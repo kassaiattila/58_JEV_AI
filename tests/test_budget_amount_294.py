@@ -128,3 +128,18 @@ def test_two_options_of_one_budget_add_up(capsys, monkeypatch) -> None:
     argv = ["rule-propose", "doc@1", "--pdf", "invented.pdf", "--maker", "Owner", "--verify"]
     assert main(argv + ["--budget-usd", "0.06", "--jev-budget-usd", "0.06"]) == 2  # 0.12 together, 0.10 left
     assert "is more than the 0.100000 USD left" in capsys.readouterr().out
+
+
+def test_two_options_naming_one_provider_add_up_at_the_entry() -> None:
+    from jav.cli.cli_options import given_budgets
+
+    args = argparse.Namespace(jev_budget_usd="0.06", budget_usd="0.06", azure_budget_usd=None,
+                              jev_budget_usd_of=lambda a: "openai")
+    assert given_budgets(args) == {"openai": Decimal("0.12")}
+
+
+@pytest.mark.parametrize("raw", ["abc", "NaN", "Infinity"])
+def test_the_entry_leaves_out_one_that_comes_in_past_the_option(raw) -> None:
+    from jav.cli.cli_options import given_budgets
+
+    assert given_budgets(argparse.Namespace(jev_budget_usd=raw, budget_usd=None, azure_budget_usd=None)) == {}

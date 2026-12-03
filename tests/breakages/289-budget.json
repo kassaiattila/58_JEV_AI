@@ -39,8 +39,8 @@
   {
    "id": "guard-rise-only",
    "file": "jav/core/calls.py",
-   "old": "        _within_overall(provider, Decimal(limit_usd) - (Decimal(before[\"limit_usd\"]) if before else Decimal(0)))",
-   "new": "        _within_overall(provider, Decimal(limit_usd))",
+   "old": "        _within_overall(provider, limit_usd - (Decimal(before[\"limit_usd\"]) if before else Decimal(0)))",
+   "new": "        _within_overall(provider, limit_usd)",
    "tests": [
     "tests/test_overall_budget_guard_289.py"
    ],
@@ -59,8 +59,8 @@
   {
    "id": "guard-pooled",
    "file": "jav/core/calls.py",
-   "old": "    for budget, amount in providers.pooled(amounts).items():",
-   "new": "    for budget, amount in amounts.items():",
+   "old": "    for budget, amount in providers.pooled(checked).items():",
+   "new": "    for budget, amount in checked.items():",
    "tests": [
     "tests/test_overall_budget_guard_289.py"
    ],
@@ -414,10 +414,10 @@
   {
    "id": "command-not-a-number-left",
    "file": "jav/cli/cli_options.py",
-   "old": "            except InvalidOperation:\n                continue",
-   "new": "            except ValueError:\n                continue",
+   "old": "        except InvalidOperation:\n            continue",
+   "new": "        except ValueError:\n            continue",
    "tests": [
-    "tests/test_overall_budget_cli_289.py"
+    "tests/test_budget_amount_294.py"
    ],
    "why": "a budget that is not a number is left to the command"
   },
@@ -464,10 +464,10 @@
   {
    "id": "command-non-finite-left",
    "file": "jav/cli/cli_options.py",
-   "old": "            if value.is_finite():  # NaN or infinity: not an amount either\n                out[provider] = value",
-   "new": "            out[provider] = value",
+   "old": "        if value.is_finite():  # NaN or infinity: not an amount either\n            out[provider] = out.get(provider, Decimal(0)) + value",
+   "new": "        out[provider] = out.get(provider, Decimal(0)) + value",
    "tests": [
-    "tests/test_overall_budget_cli_289.py"
+    "tests/test_budget_amount_294.py"
    ],
    "why": "a budget that is no finite amount is left to the command"
   },
