@@ -149,3 +149,24 @@ def test_a_kept_file_gone_between_the_look_and_the_read_is_written(monkeypatch) 
     monkeypatch.undo()
     assert saved == answer_store.REPLACED
     assert answer_store.load("openai", KEY)["answer"]["response"] == {"value": "later"}
+
+
+def test_a_kept_file_that_is_no_text_is_replaced_as_damaged() -> None:
+    _kept_file().parent.mkdir(parents=True, exist_ok=True)
+    _kept_file().write_bytes(b"\xff\xfe{")  # bytes that are no UTF-8 text
+    saved = answer_store.save("openai", KEY, {"response": {"value": "new"}}, model=None, asked_at=RESERVED)
+    assert saved == answer_store.REPLACED
+    assert answer_store.load("openai", KEY)["answer"]["response"] == {"value": "new"}
+
+
+@pytest.mark.parametrize("content", [
+    {"provider": "openai", "request_hash": "0" * 64, "asked_at": "2099-01-01T00:00:00+00:00",
+     "answer": {"response": {"value": "another question's"}}},  # a later time, but not this question's answer
+    [1, 2],  # JSON, but no kept answer at all
+], ids=["another-question", "a-list"])
+def test_a_kept_file_that_is_no_sound_answer_is_replaced_when_an_answer_is_kept(content) -> None:
+    _kept_file().parent.mkdir(parents=True, exist_ok=True)
+    _kept_file().write_text(json.dumps(content), encoding="utf-8")
+    saved = answer_store.save("openai", KEY, {"response": {"value": "new"}}, model=None, asked_at=RESERVED)
+    assert saved == answer_store.REPLACED
+    assert answer_store.load("openai", KEY)["answer"]["response"] == {"value": "new"}

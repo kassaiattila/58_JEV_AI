@@ -78,8 +78,8 @@
   {
    "id": "lost-skips-failed",
    "file": "jav/runtime/backup.py",
-   "old": "and p.name != exclude\n                             and not _failed(p)), key=_order, reverse=True):",
-   "new": "and p.name != exclude\n                             ), key=_order, reverse=True):",
+   "old": "        if manifest.get(\"ok\") is False:\n            continue  # a failed backup is no holder",
+   "new": "        if False:\n            continue  # a failed backup is no holder",
    "tests": [
     "tests/test_backup_answers_292.py"
    ],
@@ -199,8 +199,8 @@
   {
    "id": "unsure-named",
    "file": "jav/runtime/backup.py",
-   "old": "            unsure.append(candidate.name)\n",
-   "new": "",
+   "old": "pruning\", archive, type(exc).__name__, exc)\n            unsure.append(candidate.name)\n",
+   "new": "pruning\", archive, type(exc).__name__, exc)\n",
    "tests": [
     "tests/test_backup_answers_292.py"
    ],
@@ -265,6 +265,46 @@
     "tests/test_answer_store_followup_292.py"
    ],
    "why": "a note naming a later row has no asking time"
+  },
+  {
+   "id": "no-text-is-damaged",
+   "file": "jav/core/answer_store.py",
+   "old": "        except ValueError:  # bytes that are no UTF-8 text",
+   "new": "        except KeyError:  # bytes that are no UTF-8 text",
+   "tests": [
+    "tests/test_answer_store_followup_292.py"
+   ],
+   "why": "a kept file that is no text is replaced as damaged"
+  },
+  {
+   "id": "save-checks-the-kept-file",
+   "file": "jav/core/answer_store.py",
+   "old": "                kept = _checked(json.loads(text), path, provider, request_hash)",
+   "new": "                kept = json.loads(text)",
+   "tests": [
+    "tests/test_answer_store_followup_292.py"
+   ],
+   "why": "a kept file that is no sound answer is replaced"
+  },
+  {
+   "id": "manifest-unreadable-named",
+   "file": "jav/runtime/backup.py",
+   "old": "possibly holding the answers\", candidate.name)\n            unsure.append(candidate.name)\n",
+   "new": "possibly holding the answers\", candidate.name)\n",
+   "tests": [
+    "tests/test_backup_answers_292.py"
+   ],
+   "why": "a holder whose manifest cannot be read is named"
+  },
+  {
+   "id": "copy-warns-a-kind-gone",
+   "file": "jav/runtime/backup.py",
+   "old": "        for answer_kind_, holder in lost.items():\n            log.warning(\"backup: the saved answers of kind %s are gone, while the backup %s at the second place",
+   "new": "        for answer_kind_, holder in {}.items():\n            log.warning(\"backup: the saved answers of kind %s are gone, while the backup %s at the second place",
+   "tests": [
+    "tests/test_backup_answers_292.py"
+   ],
+   "why": "the second place's lost kind is in the log"
   }
  ]
 }

@@ -478,17 +478,27 @@ def _answers_lost(root: Path, *, exclude: str, now: Mapping[str, int]) -> tuple[
     """292: the kinds of saved answer an earlier good backup under `root` (of any kind; not `exclude`, the one just
     made) holds but `now` does not, each with the newest backup holding it (its folder name), and the backups whose
     archive could not be read at this moment (`OSError`: they may hold a lost kind, so the caller keeps them from this
-    run's pruning). Read from the archives themselves, so a backup made before 292 counts too; a damaged archive is
-    passed over (its own backup's check named it then). Each is named in the log."""
+    run's pruning), or whose manifest cannot be read while they hold an archive (the pruning never removes such a
+    backup; it is named, as it may be the only holder). Read from the archives themselves, so a backup made before 292
+    counts too; a damaged archive is passed over (its own backup's check named it then), and so is a failed backup.
+    Each is named in the log."""
     lost: dict[str, str] = {}
     unsure: list[str] = []
     if not root.is_dir():
         return lost, unsure
-    for candidate in sorted((p for p in root.iterdir() if p.is_dir() and _STAMP.match(p.name) and p.name != exclude
-                             and not _failed(p)), key=_order, reverse=True):
+    for candidate in sorted((p for p in root.iterdir() if p.is_dir() and _STAMP.match(p.name) and p.name != exclude),
+                            key=_order, reverse=True):
         archive = candidate / ANSWERS_ARCHIVE
         if not archive.is_file():
             continue
+        manifest = _manifest(candidate)
+        if manifest is None:  # cannot be read (its reader logged it): it may be the only holder
+            log.warning("backup: %s holds a saved answers' archive, but its manifest cannot be read; it is named as "
+                        "possibly holding the answers", candidate.name)
+            unsure.append(candidate.name)
+            continue
+        if manifest.get("ok") is False:
+            continue  # a failed backup is no holder
         try:
             kinds = _answer_kinds(archive)
         except (ValueError, zipfile.BadZipFile) as exc:
@@ -716,6 +726,10 @@ def _copy(src_dir: Path, target_root: Path, keep: int, *, prune: bool = True, ki
             raise OSError(sources["integrity"])
         lost, unsure = (_answers_lost(target_root, exclude=target.name, now=answers_now) if answers_now is not None
                         else ({}, []))
+        for answer_kind_, holder in lost.items():
+            log.warning("backup: the saved answers of kind %s are gone, while the backup %s at the second place %s still "
+                        "holds them (%s); it is kept from pruning there until they are back", answer_kind_, holder,
+                        target_root, ANSWERS_ARCHIVE)
         if prune:
             protect = {d for d in (_last_good(target_root, f, exclude=target.name, kind=kind) for f in left_out) if d}
             removed = _prune(target_root, keep, kind, protect=protect | set(lost.values()) | set(unsure), stuck=stuck)

@@ -126,15 +126,18 @@ def test_an_archive_that_cannot_be_read_is_passed_over_for_an_older_holder(db, c
     assert any("is damaged" in r.getMessage() and newer.name in r.getMessage() for r in caplog.records)
 
 
-def test_the_second_place_keeps_its_own_newest_holder(db) -> None:
+def test_the_second_place_keeps_its_own_newest_holder(db, caplog) -> None:
     second = db / "nas"
     _answers(config.CACHE_DIR)
     first = Path(backup.backup(out_root=db / "local", keep=1, copy_to=second)["dir"]).name
     _drop_jev(config.CACHE_DIR)
     (db / "fresh-local" / first).mkdir(parents=True)  # a new backup of the same second takes another name there
-    m = backup.backup(out_root=db / "fresh-local", keep=1, copy_to=second)  # no earlier backup here: only there
+    with caplog.at_level(logging.WARNING, logger="jav.runtime.backup"):
+        m = backup.backup(out_root=db / "fresh-local", keep=1, copy_to=second)  # no earlier backup here: only there
     assert m["answers_lost"] == {} and m["copy"]["ok"] and m["copy"]["answers_lost"] == {"jev": first}
     assert first in _names(second)
+    assert any("kind jev are gone" in r.getMessage() and "at the second place" in r.getMessage()
+               and first in r.getMessage() for r in caplog.records)
     with zipfile.ZipFile(second / first / backup.ANSWERS_ARCHIVE) as z:
         assert "j1.json" in z.namelist()
 
@@ -238,3 +241,43 @@ def test_the_second_place_keeps_a_backup_it_cannot_read_now(db, monkeypatch) -> 
     m = backup.backup(out_root=db / "fresh-local", keep=1, copy_to=second)
     assert m["copy"]["ok"] and m["copy"]["answers_lost"] == {} and m["copy"]["answers_unsure"] == [first]
     assert first in _names(second)  # it may be the only holder: kept from that run's pruning
+
+
+def test_a_daily_backup_names_and_keeps_a_manual_holder(db) -> None:
+    root = db / "local"
+    _answers(config.CACHE_DIR)
+    manual = Path(backup.backup(out_root=root, keep=1, kind="manual")["dir"]).name
+    _drop_jev(config.CACHE_DIR)
+    m = backup.backup(out_root=root, keep=1, kind="scheduled")
+    assert m["answers_lost"] == {"jev": manual}  # a holder of any kind
+    backup.backup(out_root=root, keep=1, kind="manual")  # the manual kind's own pruning keeps it too
+    assert manual in _names(root)
+
+
+def test_a_holder_whose_manifest_cannot_be_read_is_named(db) -> None:
+    root = db / "local"
+    _answers(config.CACHE_DIR)
+    only = Path(backup.backup(out_root=root, keep=1)["dir"])
+    (only / "manifest.json").write_text("{damaged", encoding="utf-8")
+    _drop_jev(config.CACHE_DIR)
+    m = backup.backup(out_root=root, keep=1)
+    assert m["answers_lost"] == {} and m["answers_unsure"] == [only.name] and only.name in _names(root)
+
+
+def test_the_command_says_a_backup_unreadable_now_at_the_second_place(db, monkeypatch, capsys) -> None:
+    second = db / "nas"
+    _answers(config.CACHE_DIR)
+    first = Path(backup.backup(out_root=db / "local", keep=1, copy_to=second)["dir"]).name
+    _drop_jev(config.CACHE_DIR)
+    read = backup._answer_kinds
+
+    def refused_there(archive: Path):
+        if second in archive.parents:
+            raise PermissionError("invented: the share refused the read")
+        return read(archive)
+
+    monkeypatch.setattr(backup, "_answer_kinds", refused_there)
+    (db / "fresh-local" / first).mkdir(parents=True)  # a new backup of the same second takes another name there
+    assert main(["backup", "--out", str(db / "fresh-local"), "--keep", "1", "--copy-to", str(second)]) == 0
+    assert (f"warning: the saved answers of the backup {first} at the second place could not be read now; it is kept "
+            "from this run's pruning") in capsys.readouterr().out

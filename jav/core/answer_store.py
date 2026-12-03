@@ -157,6 +157,8 @@ def save(provider: str, request_hash: str, answer: dict[str, Any], *, model: str
             log.warning("the kept answer %s cannot be read now (%s: %s); it is not replaced, a later answer tries again",
                         path, type(exc).__name__, exc)
             return FAILED
+        except ValueError:  # bytes that are no UTF-8 text: damaged content, replaced as before 292
+            kept = _checked(None, path, provider, request_hash)
         else:
             try:
                 kept = _checked(json.loads(text), path, provider, request_hash)
