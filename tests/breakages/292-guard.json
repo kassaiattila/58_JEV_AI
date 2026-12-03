@@ -28,7 +28,7 @@
   {
    "id": "kind-versions-record",
    "file": "jav/runtime/backup.py",
-   "old": " or parts[-1] == jev.MODEL_VERSIONS_FILE or",
+   "old": " or parts[-1] == config.CACHE_VERSIONS_FILE or",
    "new": " or",
    "tests": [
     "tests/test_backup_answers_292.py"
@@ -38,7 +38,7 @@
   {
    "id": "kind-too-large",
    "file": "jav/runtime/backup.py",
-   "old": " or jev.TOO_LARGE_DIR in parts[:-1]:",
+   "old": " or config.CACHE_TOO_LARGE_DIR in parts[:-1]:",
    "new": ":",
    "tests": [
     "tests/test_backup_answers_292.py"

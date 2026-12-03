@@ -86,6 +86,9 @@ UI_I18N = PROJECT_ROOT / "ui" / "src" / "i18n"
 UI_HUNGARIAN = UI_I18N / "hu-native.json"
 RUNS_DIR = DATA_ROOT / "runs"
 CACHE_DIR = RUNS_DIR / "cache"  # JEV request-hash cache
+# 292: the cache folder's own records, not answers (the JEV adapter writes them; the backup counts around them)
+CACHE_VERSIONS_FILE = "_model_versions.json"  # alias -> {model, resolved_at}
+CACHE_TOO_LARGE_DIR = "too_large"  # 200: the keys of requests refused for the token limit
 STORE_PATH = DATA_ROOT / "store" / "jav.sqlite"  # durable store (git-ignored, PII)
 INBOX_ROOT = DATA_ROOT / "inbox"  # E2: the downloaded emails
 LOG_DIR = RUNS_DIR / "logs"  # E2: the long-running processes' rotating logs

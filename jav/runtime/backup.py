@@ -89,7 +89,6 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from jav.ai import jev
 from jav.documents import source_instances
 from jav.core import answer_store, cfg, config, doc_scope, store
 from jav.core.config import PROJECT_ROOT
@@ -458,9 +457,9 @@ def answer_kind(name: str) -> str | None:
     records: JEV's answers lie in the folder itself (`jev`), each other judgement service's in its own folder (named
     so), the kept GPT answers in `answers/<provider>/` (named so); the model versions record (a name starting with
     `_`, at any depth) and the too-large marks (under a `too_large` folder, at any depth) are no answers (the names
-    the JEV adapter gives them: `jev.MODEL_VERSIONS_FILE`, `jev.TOO_LARGE_DIR`)."""
+    the JEV adapter gives them: `config.CACHE_VERSIONS_FILE`, `config.CACHE_TOO_LARGE_DIR`)."""
     parts = name.split("/")
-    if not parts[-1].endswith(".json") or parts[-1] == jev.MODEL_VERSIONS_FILE or jev.TOO_LARGE_DIR in parts[:-1]:
+    if not parts[-1].endswith(".json") or parts[-1] == config.CACHE_VERSIONS_FILE or config.CACHE_TOO_LARGE_DIR in parts[:-1]:
         return None
     if len(parts) == 1:
         return "jev"
