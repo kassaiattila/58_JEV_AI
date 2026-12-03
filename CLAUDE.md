@@ -24,7 +24,7 @@ A general, multilingual **AI-flow framework for processing documents and emails*
 ### Standing constraints from the owner (details and dates: `docs/DECISIONS.md`; do not reopen)
 
 - OpenAI and JEV may both be used on the document and email samples already approved. Do not ask again for a general provider permission.
-- Overall budget: separate OpenAI and JEV budgets approved by the owner. The amounts and their increases are only in the decisions log (internal: `DECISIONS.md`, budget increase of 2026-09-28; decision of 2026-09-30: not on GitHub). The remainder is in the current accounting file (linked from the latest handoff). Allocate a sub-budget within it before each new measurement; never merge old budgets or raise them implicitly.
+- Overall budget: separate OpenAI and JEV budgets approved by the owner. The amounts and their increases are only in the decisions log (internal: `DECISIONS.md`, budget increase of 2026-09-28; decision of 2026-09-30: not on GitHub). The system keeps the overall budget and what is left of it (`python -m jav.cli budget`, Settings › Cost budget; the owner's decision of 2026-12-02), and refuses a paid budget larger than what is left. Allocate a sub-budget within it before each new measurement; never merge old budgets or raise them implicitly.
 - Manual labelling is postponed and is not a prerequisite. Never call model agreement accuracy.
 - Enterprise and productisation work (SSO/RBAC, tenants, HA, pricing) is not a priority now.
 - Production thresholds, policies or processes are activated only by an owner decision.

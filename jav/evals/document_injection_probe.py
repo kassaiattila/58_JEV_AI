@@ -228,6 +228,18 @@ def summarize(rows: list[dict[str, Any]]) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """289: a refusal by the owner's overall budget is said, not a traceback (the command line's entry does the
+    same for its commands)."""
+    from jav.core import calls
+
+    try:
+        return _main(argv)
+    except calls.OverallBudgetExceeded as exc:
+        print(f"Refused: {exc} (python -m jav.cli budget).")
+        return 2
+
+
+def _main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--live", action="store_true", help="a live, paid run (needs a clean working tree)")
     ap.add_argument("--flows", help="comma-separated subset of detect,S,G")

@@ -600,7 +600,7 @@ The left-hand menu of Settings stands in three groups (since `v1.59.0`), each un
 
 - **Processes** (*Folyamatok*): **All processes** (*Minden folyamat*) and, on its page, each process as an item of its own (section 10.10).
 - **Shared library** (*Közös tár*), what the processes choose from: Partners (*Partnerek*), Own parties (*Saját gazdálkodók*), Products (*Termékek*, with the tariffs), Price lists (*Árlisták*), Output templates (*Kimeneti sablonok*) and Letter frames (*Levélkeretek*). Each element says which processes use it (‘Used by: …’ (*Használja: …*), each a link to the process's page; ‘No process uses it’ (*Egy folyamat sem használja*)): the Products and Tariffs lists in a column, a price list and an own output template under their names, the partner list for the role chosen in its filter.
-- **System** (*Rendszer*): Users, Appearance and language (*Megjelenés és nyelv*, since `v1.70.0` one page), Work folders (*Munkamappák*), Mailboxes (*Postafiókok*), Processing (*Feldolgozás*), Defaults (*Alapértékek*, until `v1.60.0` the read-only Rules, section 10.14) and Operations (*Üzemeltetés*, until `v1.59.0` called System).
+- **System** (*Rendszer*): Users, Appearance and language (*Megjelenés és nyelv*, since `v1.70.0` one page), Work folders (*Munkamappák*), Mailboxes (*Postafiókok*), Processing (*Feldolgozás*), Defaults (*Alapértékek*, until `v1.60.0` the read-only Rules, section 10.14), Cost budget (*Költségkeret*, since `v1.89.0`, section 10.15) and Operations (*Üzemeltetés*, until `v1.59.0` called System).
 
 The ‘Settings’ (*Beállítások*) crumb and the bare address open Settings' own page (since `v1.70.0`): each group with its sections and a sentence on what each is for. An address of a section that does not exist opens the processes; the old Language page's address opens Appearance and language.
 
@@ -668,6 +668,7 @@ Since `v1.70.0` on the Appearance and language page (section 10.6).
 **Operations** (*Üzemeltetés*; until `v1.59.0` System) holds the running system's state:
 
 
+- **Overall budget** (*Teljes keret*, since `v1.89.0`): what is left of each overall budget the owner set for the paid calls, ‘Nothing is left…’ (*Nem maradt keret…*) in red when one is used up; **Settings** (*Beállítások*) opens the Cost budget page (section 10.15).
 - **Version** (*Verzió*): the running release version and commit (a fixed, identified state of the code in version control), and how long the service has been running. New code only takes effect after the service is restarted. ‘The running code contains uncommitted changes.’ (*A futó kód commitolatlan változást tartalmaz.*): the running code includes changes that have not been committed yet, so it is not exactly a released state. ‘The commit is unknown…’ (*A commit nem ismert…*): the service was started without version control.
 - **A newer version is running** (*Újabb változat fut…*, a banner above the header on every page): the service was restarted with new code or the interface was rebuilt since this browser tab was loaded, so the tab still shows the old interface. **Reload** (*Újratöltés*) loads the new one; unsaved corrections are kept. The tab checks every minute and whenever you switch back to it. A restart of the same code shows no banner.
 - **Worker** (*Feldolgozó*): ‘Running’ or ‘Not running’ (*Nem fut*), and the job-queue counts (queued, in progress, done, stopped, given up); since `v1.61.0`, where the service configuration lets more than one worker run (`configs/service.json` `workers`), how many of them run (‘2 of 3 workers’ (*2 / 3 feldolgozó*)). **Stop** asks for confirmation, and every worker stops after its item in progress. They can only be restarted with the start script, which starts as many as the configuration allows.
@@ -739,6 +740,17 @@ On the sheet each value shows whether the rule file's value counts (‘The file'
 - **Make version N active** (*A(z) N. változat élesítése*) makes the draft the default, by the same rule as a process's own values (section 10.10). From then on the cases that start use it, and so does the work outside a case; a case keeps the values of its start, and a process's own value of the same key still goes over the default. **Back to the file's value** (*Vissza a fájl értékére*, it asks for confirmation) sets the default aside. **Versions** list every value with its note, who saved it and when.
 - A value that changes a paid request or a budget (the paid text recognition, a run's item budget) stays the file's, and the sheet says so. Every other value may have a default, even the product catalogue's levels and verdicts and the digits compared in a tax number: a wrong one there can break the products' rules or the tax number check, so try it first.
 - A measurement (`python -m jav.cli measure`) reads the rule files, not the defaults; it says when the installation keeps defaults.
+
+### 10.15 Cost budget
+
+**Cost budget** (*Költségkeret*, since `v1.89.0`) keeps the owner's overall budget (*teljes keret*) for the paid calls, one card per provider's budget: OpenAI (OpenAI Decisions spends it too), JEV and Azure recognition.
+
+- **What is left** (*Maradék*): the overall budget less what is spent and what is held, with a bar of how much is used. What is spent counts every paid call of this installation: those in its own call log, those a measurement made on a copy of the database (*máshol elköltve*), and the corrections. What is held (*lefoglalva*) is the maximum of the calls whose cost is not known yet (section 10.8, Calls with an uncertain outcome), on a copy too, until the call is settled.
+- **Change or correct** (*Módosítás*; **Set it**, *Beállítás*, while none is set) at the right end of a card's title row opens its two changes under the figures.
+- **Set the overall budget** / **Change the overall budget** (*A teljes keret beállítása / módosítása*): an amount in USD (a decimal point or comma) and why it changes; **Save** (*Mentés*) asks once more. Every change is kept as a version, with who set it and when (**History**, *Előzmények*). If someone changed it after the page was loaded, the save is refused and the page reads it again.
+- **Correct what is spent** (*Az elköltött összeg korrekciója*): a positive amount adds to what is spent (spent where no call log shows it, for example on a deleted copy), a negative one takes off it; a reason is required.
+- **A paid start larger than what is left does not start**: a run, a measurement or a command whose budget for a provider is larger than what is left of that provider's overall budget is refused, and the message says how much is left (‘…is more than the … USD left of the overall budget’, *…több, mint a teljes keretből maradt … USD*). Without an overall budget nothing is checked beyond the start's own budget.
+- The same from the command line: `python -m jav.cli budget` (what is set, spent and left), `budget-set`, `budget-correct` and `budget-import` ([COMMANDS](COMMANDS.md)).
 
 ## 11. Troubleshooting
 

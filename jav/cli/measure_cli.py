@@ -99,6 +99,14 @@ def cmd_detect(args: argparse.Namespace) -> int:
     return 0
 
 
+def _answerer_budget(args: argparse.Namespace) -> str:
+    """289: the budget detect-golden's `--budget-usd` is: the answering engine's (`evals_detect.detect_golden`)."""
+    from jav.ai import engine as engines
+    from jav.core import providers
+
+    return providers.budget_of(engines.get(args.engine or engines.default_id()).answerer)
+
+
 def cmd_detect_golden(args: argparse.Namespace) -> int:
     from decimal import Decimal
 
@@ -353,7 +361,7 @@ def register(sub) -> None:
                                         "Decisions'); the other providers and Azure get none")
     p.add_argument("--cases", help="A local case list (JSON, outside git) instead of the golden set")
     p.add_argument("--store", help="A separate measurement store (results, to-dos and call log stay out of the work store)")
-    p.set_defaults(fn=cmd_detect_golden)
+    p.set_defaults(fn=cmd_detect_golden, budget_usd_of=_answerer_budget)
     p = sub.add_parser("detect-determinism", help="M1: repeated runs without the cache on the detect golden set, type flips and confidence spread")
     p.add_argument("--n", type=int, default=3)
     p.add_argument("--limit", type=int)

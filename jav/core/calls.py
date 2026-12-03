@@ -50,7 +50,7 @@ from decimal import ROUND_CEILING, Decimal
 from pathlib import Path
 from typing import IO, Any, Callable
 
-from jav.core import providers, store
+from jav.core import overall_budget, providers, store
 from jav.core import lock
 from jav.core.user_messages import explained
 from jav.core.clock import utc_stamp as _now
@@ -112,6 +112,10 @@ _OPEN = "('reserved', 'uncertain')"  # 090: the states a completion may still cl
 
 class BudgetExceeded(RuntimeError):
     """The maximum cost does not fit into the budget; the network was never reached."""
+
+
+class OverallBudgetExceeded(BudgetExceeded):
+    """289: a budget opened (or raised) by more than what is left of the owner's overall budget; nothing was opened."""
 
 
 class UncertainAttempt(RuntimeError):
@@ -359,16 +363,41 @@ def estimate_max_cost(*, input_bytes: int, max_output_tokens: int, usd_per_mtok:
 
 
 def set_budget(scope: str, provider: str, limit_usd: Decimal) -> None:
+    """Opens the budget, or sets its limit anew. 289: by no more than is left of the overall budget (the rise only, for
+    one already open), else `OverallBudgetExceeded` and nothing changes."""
     with store.connect() as c:
+        before = c.execute("SELECT limit_usd FROM budgets WHERE scope=? AND provider=?", (scope, provider)).fetchone()
+        _within_overall(provider, Decimal(limit_usd) - (Decimal(before["limit_usd"]) if before else Decimal(0)))
         c.execute("INSERT INTO budgets(scope, provider, limit_usd, created_at) VALUES (?,?,?,?)"
                   " ON CONFLICT(scope, provider) DO UPDATE SET limit_usd=excluded.limit_usd", (scope, provider, str(limit_usd), _now()))
 
 
 def ensure_budget(scope: str, provider: str, limit_usd: Decimal) -> None:
-    """063: adds a budget only if there is none yet (to complete a half-finished run start; an existing one stays)."""
+    """063: adds a budget only if there is none yet (to complete a half-finished run start; an existing one stays).
+    289: a new one by no more than is left of the overall budget."""
     with store.connect() as c:
+        if c.execute("SELECT 1 FROM budgets WHERE scope=? AND provider=?", (scope, provider)).fetchone() is None:
+            _within_overall(provider, Decimal(limit_usd))
         c.execute("INSERT INTO budgets(scope, provider, limit_usd, created_at) VALUES (?,?,?,?) ON CONFLICT(scope, provider) DO NOTHING",
                   (scope, provider, str(limit_usd), _now()))
+
+
+def within_overall(amounts: dict[str, Decimal]) -> None:
+    """289: refuses (`OverallBudgetExceeded`) budgets that together, per budget they spend from (OpenAI Decisions' in
+    OpenAI's), are more than what is left of the overall budget; before a run's row is written, so a refused start
+    leaves nothing behind."""
+    for budget, amount in providers.pooled(amounts).items():
+        _within_overall(budget, Decimal(amount))
+
+
+def _within_overall(provider: str, rise: Decimal) -> None:
+    """289 (the owner's decision of 2026-12-02): a paid budget never opens by more than what is left of the owner's
+    overall budget for it (none set: no check)."""
+    budget = providers.budget_of(provider)
+    room = overall_budget.left(budget)
+    if room is not None and rise > 0 and rise > room:
+        raise explained(OverallBudgetExceeded, "the {{budget}} budget of {{amount}} USD is more than the {{left}} USD left of the overall budget",
+                        budget=providers.label(budget), amount=rise, left=room.quantize(Decimal("0.000001")))
 
 
 def _pool(provider: str) -> tuple[str, list[str]]:
@@ -633,6 +662,7 @@ def invoke(*, run_id: str, step_id: str, provider: str, model: str | None, max_c
                           f" cost_usd=?, cost_known=1, note=COALESCE(?, note), finished_at=? WHERE id=? AND status IN {_OPEN}",
                           (status, _error_text(exc), known.model, known.input_tokens, known.output_tokens,
                            str(known.cost_usd), OVERRUN_NOTE if overrun else None, _now(), inv_id))
+        overall_budget.record_call(inv_id)  # 289: made on another store (a measurement's copy): into the work store's
         raise
     # 066 Á30: cost and tokens are saved with the response too, so that recovery after a shutdown can close it exactly
     store.save_artifact(RESPONSE_KIND, str(inv_id), {"response": out.response, "model": out.model, "input_tokens": out.input_tokens,
@@ -652,6 +682,7 @@ def invoke(*, run_id: str, step_id: str, provider: str, model: str | None, max_c
     if not closed:
         log.warning("call %s/%s answered (cost %s) after it was settled by hand; the settlement stays", run_id, step_id,
                     out.cost_usd)
+    overall_budget.record_call(inv_id)  # 289: made on another store (a measurement's copy): into the work store's
     if overrun:
         log.warning("call %s/%s cost %s, above its reserved maximum %s", run_id, step_id, out.cost_usd, max_cost_usd)
     return Result(response=out.response, invocation_id=inv_id, replayed=False)
@@ -672,6 +703,7 @@ def recover_uncertain() -> int:
         stopped = f" AND (holder IS NULL OR holder NOT IN ({','.join('?' * len(live))}))" if live else ""
         if live:
             log.info("%d running process(es) still hold reservations; their calls stay in progress", len(live))
+        recovered: list[int] = []
         for r in c.execute("SELECT i.id, i.max_cost_usd, a.payload FROM invocations i JOIN artifacts a ON a.kind=?"
                            " AND a.artifact_id=CAST(i.id AS TEXT) WHERE i.status IN ('reserved','uncertain')"
                            + stopped.replace("holder", "i.holder"), (RESPONSE_KIND, *live)).fetchall():
@@ -685,11 +717,15 @@ def recover_uncertain() -> int:
                       " WHERE id=?",
                       (saved.get("model"), saved.get("input_tokens"), saved.get("output_tokens"), cost, int(cost is not None),
                        int(overrun), OVERRUN_NOTE, _now(), r["id"]))
+            recovered.append(r["id"])
         # 231 (C2a): a free question that changes nothing has nothing to settle
         c.execute("UPDATE invocations SET status='failed', error=COALESCE(error, 'interrupted'), finished_at=?"
                   " WHERE status='reserved' AND note=?" + stopped, (_now(), REPEATABLE_NOTE, *live))
+        recovered += [r["id"] for r in c.execute("SELECT id FROM invocations WHERE status='reserved'" + stopped, live)]
         marked = c.execute("UPDATE invocations SET status='uncertain' WHERE status='reserved'" + stopped, live).rowcount
     _remove_stopped_holder_files()
+    for invocation_id in recovered:  # 289: on another store, the account takes each call's state now
+        overall_budget.record_call(invocation_id)
     return marked
 
 
@@ -712,9 +748,10 @@ def resolve_uncertain(invocation_id: int, *, cost_usd: Decimal | None, note: str
             "UPDATE invocations SET status='failed', cost_usd=?, cost_known=?, note=?, error=COALESCE(error, 'uncertain_resolved'),"
             " finished_at=? WHERE id=? AND status='uncertain'",
             (None if cost_usd is None else str(cost_usd), int(cost_usd is not None), note, _now(), invocation_id)).rowcount
-        if settled:
-            return
-        row = c.execute("SELECT status FROM invocations WHERE id=?", (invocation_id,)).fetchone()
+        row = None if settled else c.execute("SELECT status FROM invocations WHERE id=?", (invocation_id,)).fetchone()
+    if settled:
+        overall_budget.record_call(invocation_id)  # 289: settled on another store: the account takes its cost
+        return
     if row is not None and row["status"] == "reserved":
         raise explained(NotUncertain, "invocation {{invocation_id}} is still in progress (reserved); it cannot be settled by hand",
                         invocation_id=invocation_id)

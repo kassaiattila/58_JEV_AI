@@ -87,12 +87,15 @@ def start_run(wp_id: str, *, mode: str, expected_assignment_revision: int, input
             ended = c.execute("SELECT COUNT(*) FROM runs WHERE workpackage_id=? AND mode=? AND status IN ('cancelled','failed')",
                               (wp_id, mode)).fetchone()[0]
             dedup += f":pending:{ended}"
-        existing = c.execute("SELECT run_id, input FROM runs WHERE dedup_key=?", (dedup,)).fetchone()
+        existing = c.execute("SELECT run_id, input, status FROM runs WHERE dedup_key=?", (dedup,)).fetchone()
         if not existing and scope == "pending" and c.execute(
                 "SELECT 1 FROM runs WHERE workpackage_id=? AND status IN ('queued','running')", (wp_id,)).fetchone():
             raise explained(work.NotReady, "another run of the package is still going; start the pending items after it",
                             [{"code": "run_active", "message": "Another run of the package is still going."}])
         if not existing:
+            # 289: a new run only (a repeated start returns the run there), in the run row's transaction: a refused
+            # start leaves nothing behind, the default settings saved above included
+            calls.within_overall(ready["budget"])
             c.execute("INSERT INTO runs(run_id, workpackage_id, dedup_key, mode, assignment_revision, recipe_id, recipe_version, recipe_hash,"
                       " recipe, params, input, input_hash, status, actor, actor_id, created_at, plan, scope)"
                       " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,'queued',?,?,?,?,?)",
@@ -103,11 +106,32 @@ def start_run(wp_id: str, *, mode: str, expected_assignment_revision: int, input
             if mode == "apply":  # 218 (P3l): a new live run reopens the done workflow step whose package it is
                 workflow_cases.package_reopened(c, wp_id, human_tasks.person(actor), "a new live run of its package")
     if existing:
-        # 063: if the previous start broke off after the run row, the repeated start fills in the budget and the jobs
-        _ensure_run_work(existing["run_id"], json.loads(existing["input"])["items"], ready["budget"], replace_budget=False)
+        # 063: if the previous start broke off after the run row, the repeated start fills in the budget and the jobs;
+        # 289: only a run still going - a stopped one is never brought back to life by filling in its work
+        if existing["status"] in STOPPABLE:
+            try:
+                _ensure_run_work(existing["run_id"], json.loads(existing["input"])["items"], ready["budget"],
+                                 replace_budget=False)
+            except calls.OverallBudgetExceeded as exc:  # the half-started run cannot get its budget
+                _refused(existing["run_id"], actor, exc)
+                raise
         return {"run_id": existing["run_id"], "deduped": True}
-    _ensure_run_work(run_id, snapshot["items"], ready["budget"], replace_budget=True)
+    try:
+        _ensure_run_work(run_id, snapshot["items"], ready["budget"], replace_budget=True)
+    except calls.OverallBudgetExceeded as exc:  # 289: what is left changed after the check
+        _refused(run_id, actor, exc)
+        raise
     return {"run_id": run_id, "deduped": False}
+
+
+def _refused(run_id: str, actor: identity.Who | None, exc: Exception) -> None:
+    """289: a run whose budget the owner's overall budget refused after its row was written: stopped (no run stays
+    queued without work), told in the log with the reason, and its start's key freed, so the same start, once the
+    overall budget allows it, makes a new run instead of filling in this stopped one."""
+    logging.getLogger("jav.app.work").warning("run %s stopped before it started: %s", run_id, exc)
+    cancel_run(run_id, actor=actor)
+    with store.connect() as c:
+        c.execute("UPDATE runs SET dedup_key = dedup_key || ':refused:' || run_id WHERE run_id=?", (run_id,))
 
 
 def _ensure_run_work(run_id: str, items: list[dict[str, Any]], budget: dict[str, Decimal], *, replace_budget: bool) -> None:

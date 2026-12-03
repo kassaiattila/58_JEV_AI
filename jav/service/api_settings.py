@@ -18,7 +18,7 @@ from fastapi import Path as PathParam
 from pydantic import Field
 
 from jav.ai import engine as engines
-from jav.core import identity
+from jav.core import identity, overall_budget
 from jav.app import app_settings, work_views
 from jav.service.service_shared import Empty, In, actor_unless_first_users, allowed_roots, checked_path, human_actor
 
@@ -45,6 +45,23 @@ class SaveOutputFolder(In):
 
 class SaveEngine(In):
     engine: engines.EngineId  # 160-D/265: an engine of configs/engines.json
+
+
+# 289: an amount as the person typed it (a decimal point or comma); the core checks it is a number
+Amount = Annotated[str, Field(min_length=1, max_length=24)]
+Reason = Annotated[str, Field(min_length=1, max_length=500)]
+BudgetId = Annotated[str, PathParam(pattern=r"^[a-z][a-z0-9_]{0,31}$")]
+
+
+class SetOverallBudget(In):
+    usd: Amount
+    note: Reason
+    expected_version: Annotated[int, Field(ge=0)] | None = None  # the active version the page read; 0: none set
+
+
+class CorrectOverallBudget(In):
+    usd: Amount
+    note: Reason
 
 
 def routes(app: FastAPI, r: str) -> None:
@@ -96,6 +113,24 @@ def routes(app: FastAPI, r: str) -> None:
     def settings_save_engine(body: SaveEngine, who: Annotated[identity.Actor, Depends(human_actor)]) -> dict[str, Any]:
         """Saved settings and started runs keep their own engine; only new settings follow."""
         return app_settings.save_engine_default(body.engine, actor=who)
+
+    @app.get(r + "/settings/overall-budget")
+    def settings_overall_budget() -> dict[str, Any]:
+        """289: the owner's overall budget per paid budget: what is set (with its history), spent, held and left."""
+        return work_views.jsonable({"budgets": overall_budget.status()})
+
+    @app.put(r + "/settings/overall-budget/{budget_id}")
+    def settings_set_overall_budget(budget_id: BudgetId, body: SetOverallBudget,
+                                    who: Annotated[identity.Actor, Depends(human_actor)]) -> dict[str, Any]:
+        """A new version of the overall budget, active at once, with who set it and why."""
+        return work_views.jsonable({"budget": overall_budget.set_total(
+            budget_id, body.usd, note=body.note, actor=who, expected_version=body.expected_version)})
+
+    @app.post(r + "/settings/overall-budget/{budget_id}/corrections")
+    def settings_correct_overall_budget(budget_id: BudgetId, body: CorrectOverallBudget,
+                                        who: Annotated[identity.Actor, Depends(human_actor)]) -> dict[str, Any]:
+        """A correction of what is spent (positive: spent where no call log shows it; negative: given back)."""
+        return work_views.jsonable({"budget": overall_budget.correct(budget_id, body.usd, note=body.note, actor=who)})
 
     @app.post(r + "/settings/folders/{folder_id}/scan")
     def settings_scan_folder(folder_id: Annotated[str, PathParam(pattern=r"^wf-[0-9a-f]{10}$")], body: Empty,

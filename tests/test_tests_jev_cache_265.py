@@ -27,3 +27,15 @@ def test_a_test_that_undoes_its_patches_keeps_the_temporary_cache(monkeypatch) -
     monkeypatch.undo()
     for module in (jev, jev_version, config):
         assert module.CACHE_DIR != RUNS_DIR / "cache" and "jev-cache" in module.CACHE_DIR.name
+
+
+def test_a_test_that_undoes_its_patches_keeps_the_temporary_store(monkeypatch) -> None:
+    """289: the default store's patch is its own too: a test's `monkeypatch.undo()` never points the code at the real
+    store (`store/jav.sqlite`), where the overall budget's account would record the test's calls."""
+    from jav.core import config, store
+
+    temporary = store.STORE_PATH
+    monkeypatch.setattr(store, "STORE_PATH", temporary.parent / "other.sqlite")
+    monkeypatch.undo()
+    assert store.STORE_PATH == temporary and store.STORE_PATH != config.DATA_ROOT / "store" / "jav.sqlite"
+

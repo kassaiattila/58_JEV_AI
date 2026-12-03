@@ -51,5 +51,17 @@ def main(argv: list[str] | None = None) -> int:
     for name in command_modules():
         importlib.import_module(name).register(sub)
     args = ap.parse_args(argv)
-    return args.fn(args)
+    from jav.cli.cli_options import given_budgets, within_overall
+    from jav.core import calls
+
+    # 289: every command given a paid budget says what is left of the overall budget (or that none applies, with the
+    # store it read) and stops before it starts when its budget is larger; a refusal later is said, not a traceback
+    budgets = given_budgets(args)
+    if budgets and not within_overall(budgets):
+        return 2
+    try:
+        return args.fn(args)
+    except calls.OverallBudgetExceeded as exc:
+        print(f"Refused: {exc} (python -m jav.cli budget).")
+        return 2
 

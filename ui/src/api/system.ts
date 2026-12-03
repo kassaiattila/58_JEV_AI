@@ -85,6 +85,16 @@ export type Engine = string;  // 265: an engine of configs/engines.json (jev, de
 export interface EngineSetting { engine: Engine; actor: string | null; updated_at: string | null;
   choices?: EngineChoice[] }  // 274: every engine with whether it can run here (absent from an older service)
 /** 057: watched work folder (modelled on the legacy V4 „Figyelt mappák” (Watched folders)). */
+/** 289: the owner's overall budget of one paid budget (OpenAI, which OpenAI Decisions also spends; JEV; Azure): what
+ *  is set (null: none, nothing checked), spent in the call log, on other store copies and by correction, held for
+ *  calls of unknown cost, and what is left; amounts as the service writes them (text). */
+export interface OverallBudget {
+  budget: string; label: string; total_usd: string | null; version: number | null;
+  spent_here_usd: string; spent_elsewhere_usd: string; corrections_usd: string; held_usd: string; left_usd: string | null;
+  history: { version: number; state: "draft" | "active" | "superseded" | "retired"; usd: string; note: string; by: string; at: string }[];
+  corrections: { usd: string; note: string; by: string; at: string }[];
+}
+
 export interface WatchedFolder {
   id?: string | null; name: string; path: string; enabled: boolean; recursive: boolean; batch_mode: "folder" | "daily";
   recipe_id: string | null; params: Record<string, string>; interval_min: number;
@@ -117,6 +127,13 @@ export const systemApi = {
   /** 160-D: the application's AI engine. */
   engine: () => request<EngineSetting>("GET", "/settings/engine"),
   saveEngine: (engine: Engine) => request<EngineSetting>("PUT", "/settings/engine", { engine }),
+  /** 289: the owner's overall budget per paid budget; setting it (the active version the page read: a change made
+   *  meanwhile is a 409, never overwritten) and correcting what is spent. */
+  overallBudget: () => request<{ budgets: OverallBudget[] }>("GET", "/settings/overall-budget"),
+  setOverallBudget: (budget: string, body: { usd: string; note: string; expected_version: number }) =>
+    request<{ budget: OverallBudget }>("PUT", `/settings/overall-budget/${enc(budget)}`, body),
+  correctOverallBudget: (budget: string, body: { usd: string; note: string }) =>
+    request<{ budget: OverallBudget }>("POST", `/settings/overall-budget/${enc(budget)}/corrections`, body),
   /** 078: the run's documents under content-based names, with the manifest, into a new subfolder of the output folder. */
   workerStop: () => request<Record<string, unknown>>("POST", "/worker/stop", {}),
   /** 071: the running service's version and the commit recorded at start-up. */

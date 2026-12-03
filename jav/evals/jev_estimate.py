@@ -265,12 +265,14 @@ def report(result: dict[str, Any]) -> str:
 
 
 def estimate(steps: list[str], out: Path, *, decisions: bool = False, cache_dir: Path | None = None) -> dict[str, Any]:
-    from jav.core import store
+    from jav.core import overall_budget, store
 
     out.mkdir(parents=True, exist_ok=True)
     cache = cache_dir if cache_dir is not None else CACHE_DIR
     adapter = EstimatingAdapter(concrete_model(cache), cache, decisions=decisions)
-    with store.use_store(out / "estimate.sqlite"), only_adapter(adapter), runs_redirected(out):
+    # 289: nothing is sent, so its unlimited budgets are no paid budgets and its stand-in answers are no spending
+    with store.use_store(out / "estimate.sqlite"), only_adapter(adapter), runs_redirected(out), \
+            overall_budget.not_counted():
         for step in steps:
             adapter.step = step
             run_step(step, out)

@@ -13,8 +13,8 @@ rules live there.
 
 ## Before any paid call
 
-1. **A sub-budget.** Allocate one within the owner's OpenAI or JEV budget before each new measurement; the remainder
-   is in the current accounting file, linked from the latest handoff. Never merge old budgets or raise them
+1. **A sub-budget.** Allocate one within the owner's OpenAI or JEV budget before each new measurement; what is left
+   of it: `python -m jav.cli budget` (a paid budget above that does not open). Never merge old budgets or raise them
    implicitly. Under the autopilot any paid call or new sub-budget is a stop for the owner.
 2. **Free first.** Measure from earlier answers where that is enough: `measure` (every golden set), the rule preview,
    the replay (DEVELOPMENT §3); the free estimate of a paid round, JEV and GPT, per golden set:
@@ -48,4 +48,7 @@ rules live there.
 ## Afterwards
 
 - A report under `docs/reports/` with the raw run's location, the commit hash and the spend against the sub-budget;
-  update the accounting file. A finished measurement closes a stage (the `jav-stage-close` skill).
+  a measurement on a store copy is in the overall budget's account by itself (`budget-import` brings in a copy's
+  calls made before the account existed). The account is the work store's: a paid command run in a worktree checks
+  and records against the worktree's own store (the command names the store it read), so run it from the main
+  folder, or afterwards run `budget-import <the worktree>` there before the worktree's store copies are deleted. A finished measurement closes a stage (the `jav-stage-close` skill).

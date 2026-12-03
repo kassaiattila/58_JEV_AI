@@ -3,9 +3,52 @@ command that can make paid calls, the AI engine, the reference type and the type
 
 from __future__ import annotations
 
+from decimal import Decimal, InvalidOperation
+
 import argparse
 from contextlib import contextmanager
 
+
+
+_BUDGET_ARGS = (("jev_budget_usd", "jev"), ("budget_usd", "openai"), ("azure_budget_usd", "azure_di"))
+
+
+def given_budgets(args: argparse.Namespace) -> dict[str, Decimal]:
+    """289: the paid budgets a command was given (`--jev-budget-usd`, `--budget-usd`, `--azure-budget-usd`), by
+    provider; a command whose `--budget-usd` is another provider's names it (`budget_usd_of`, detect-golden: the
+    answering engine's); one that is not a number is left to the command, which says so."""
+    out = {}
+    for name, provider in _BUDGET_ARGS:
+        raw = getattr(args, name, None)
+        if raw and name == "budget_usd" and callable(getattr(args, "budget_usd_of", None)):
+            provider = args.budget_usd_of(args)
+        if raw:
+            try:
+                value = Decimal(str(raw))
+            except InvalidOperation:
+                continue
+            if value.is_finite():  # NaN or infinity: not an amount either
+                out[provider] = value
+    return out
+
+
+def within_overall(limits: dict[str, Decimal]) -> bool:
+    """289: says what is left of the owner's overall budget for each budget a paid command was given (or that none
+    applies, with the work store it read), and refuses (False, with the reason) budgets larger than that before
+    anything is opened, by the call log's own check (`calls.within_overall`)."""
+    from jav.core import calls, overall_budget, providers, store
+
+    for provider in providers.pooled(limits):
+        left = overall_budget.left(provider)
+        print(f"Overall budget: {left:.6f} USD left for {providers.label(provider)}" if left is not None else
+              f"Overall budget: none applies to {providers.label(provider)} (work store {store.STORE_PATH}); only this "
+              "command's own budget limits it")  # said, so a run outside the installation's store is not taken for a checked one
+    try:
+        calls.within_overall(limits)
+    except calls.OverallBudgetExceeded as exc:
+        print(f"Refused: {exc} (python -m jav.cli budget; raise it with budget-set, by the owner's decision)")
+        return False
+    return True
 
 
 @contextmanager
