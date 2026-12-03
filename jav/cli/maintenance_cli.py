@@ -458,7 +458,8 @@ def cmd_store(args: argparse.Namespace) -> int:
 
 def cmd_backup(args: argparse.Namespace) -> int:
     """0: done; 1: the backup failed; 2: the copy to the second location failed; 3 (286): done, with a further
-    folder left out (292: or a kind of saved answer gone, its newest holder kept). `--check` (286) only checks the
+    folder left out (292: or a kind of saved answer gone, its newest holder kept; 293: or a backup that may hold saved
+    answers could not be read now, kept from pruning while it cannot). `--check` (286) only checks the
     further folders: 0 when every one can be backed up, 1 if not."""
     from jav.runtime import backup
     from jav.core import applog

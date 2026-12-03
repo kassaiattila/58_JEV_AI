@@ -76,6 +76,8 @@ def test_a_backup_folder_whose_look_is_refused_is_left_alone_and_named(db, monke
         return is_dir(self)
 
     monkeypatch.setattr(Path, "is_dir", refused)
+    unsure: list[str] = []  # 296 (review): left out of the listing itself, not only kept by the protected names
+    assert first not in [p.name for p in backup._stamped(root, unsure=unsure)] and unsure == [first]
     with caplog.at_level(logging.WARNING, logger="jav.runtime.backup"):
         m = backup.backup(out_root=root, keep=1)
     assert m["ok"] and m["answers_unsure"] == [first]
