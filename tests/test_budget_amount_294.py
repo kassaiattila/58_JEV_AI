@@ -176,19 +176,22 @@ def test_every_budget_option_of_every_command_is_typed() -> None:
     assert [(command, a.dest) for command, a in budget_options if a.type is not usd_arg] == []
 
 
-@pytest.mark.parametrize(("module", "argv"), [
-    ("jav.evals.extract_cases", ["cases.json", "--arm", "S", "--budget-usd", "NaN"]),
-    ("jav.evals.extract_cases", ["cases.json", "--arm", "G", "--budget-usd", "0.1", "--jev-budget-usd", "-1"]),
-    ("jav.evals.document_injection_probe", ["--budget-usd", "jev=NaN"]),
-    ("jav.evals.document_injection_probe", ["--budget-usd", "jev"]),
-    ("smoke_test", ["--jev-budget-usd", "Infinity"]),
+AMOUNT, PROVIDER_USD = "a budget must be an amount of 0 USD or more", "give a limit as PROVIDER=USD"
+
+
+@pytest.mark.parametrize(("module", "argv", "said"), [
+    ("jav.evals.extract_cases", ["cases.json", "--arm", "S", "--budget-usd", "NaN"], AMOUNT),
+    ("jav.evals.extract_cases", ["cases.json", "--arm", "G", "--budget-usd", "0.1", "--jev-budget-usd", "-1"], AMOUNT),
+    ("jav.evals.document_injection_probe", ["--budget-usd", "jev=NaN"], AMOUNT),
+    ("jav.evals.document_injection_probe", ["--budget-usd", "jev"], PROVIDER_USD),
+    ("jav.evals.document_injection_probe", ["--budget-usd", "=0.1"], PROVIDER_USD),
+    ("smoke_test", ["--jev-budget-usd", "Infinity"], AMOUNT),
 ])
-def test_the_stand_alone_tools_refuse_it_before_they_start(module, argv, capsys) -> None:
+def test_the_stand_alone_tools_refuse_it_before_they_start(module, argv, said, capsys) -> None:
     import importlib
 
     tool = importlib.import_module(module)
     with pytest.raises(SystemExit) as stopped:
         (tool._main if hasattr(tool, "_main") else tool.main)(argv)
     assert stopped.value.code == 2
-    err = capsys.readouterr().err
-    assert "a budget must be an amount of 0 USD or more" in err or "give a limit as PROVIDER=USD" in err
+    assert said in capsys.readouterr().err
