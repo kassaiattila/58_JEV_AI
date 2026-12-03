@@ -62,9 +62,14 @@ Types: `feat` (new capability), `fix` (bug), `refactor` (no behaviour change), `
   file's original (`runs/breakages/in-progress.json`) and removes it once the file is back, so a run the machine stops
   midway leaves the note: the next `run` or `check`, or `python -m jav.devtools.breakages restore`, puts the file back
   from it, but only when the file still holds exactly what the breakage made of it (otherwise it refuses and says
-  where the original is). One breakage run at a time in a folder; each breakage's tests run within 15 minutes, and a
-  run past it is stopped and counted as an error of the breakage. After a fixing round every kit of the stage runs
-  again; a stale line is brought up to date with the code, never dropped.
+  where the original is). One breakage run at a time in a folder, and none beside another heavy run on the machine:
+  a breakage run holds the full test run's lock, so a full test run (`test-worktree`, `preflight`), which carries the
+  uncommitted changes and with them a breakage applied at that moment, a before/after comparison and a breakage run
+  never go side by side, and whichever comes second is refused by name. Each breakage's tests run within 15 minutes,
+  and a run past it is stopped and counted as an error of the breakage. After a fixing round every kit of the stage
+  runs again; a stale line is brought up to date with the code, never dropped. The start-up check reads every kit
+  and fails on a line no longer in its file exactly once, naming it with its kit, so a change that moves a kit's
+  line retargets it in the same commit (the same behaviour, its new place).
 - **Review findings** (after obra/superpowers' receiving-code-review, MIT):
   - Every finding, a passing review's too, is first checked on the code and marked "holds" or "does not hold", with
     its evidence, in the plan's progress section.

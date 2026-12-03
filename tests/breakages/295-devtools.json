@@ -1,0 +1,98 @@
+{
+ "meta": {
+  "stage": "295",
+  "note": "a breakage run and a full test run never side by side; the start-up check names every stale kit line (T-rontas-probasor-egyszerre, T-elavult-rontassorok)"
+ },
+ "breakages": [
+  {
+   "id": "run-takes-the-machine",
+   "file": "jav/devtools/breakages.py",
+   "old": "        with lock.single_instance(root / RUN_LOCK), _machine():\n",
+   "new": "        with lock.single_instance(root / RUN_LOCK):\n",
+   "tests": [
+    "tests/test_breakages_machine_295.py"
+   ],
+   "why": "a breakage run holds the machine's full test run lock"
+  },
+  {
+   "id": "machine-refusal-named",
+   "file": "jav/devtools/breakages.py",
+   "old": "    except lock.AlreadyRunning:\n        raise BreakageError(HEAVY_RUN) from None",
+   "new": "    except ZeroDivisionError:\n        raise BreakageError(HEAVY_RUN) from None",
+   "tests": [
+    "tests/test_breakages_machine_295.py"
+   ],
+   "why": "a held machine is said as such, not as another run in this folder"
+  },
+  {
+   "id": "full-run-names-the-breakage-run",
+   "file": "jav/devtools/test_worktree.py",
+   "old": "\"another full test run, a before/after comparison or a breakage run is going on this \"",
+   "new": "\"another full test run is going on this \"",
+   "tests": [
+    "tests/test_breakages_machine_295.py"
+   ],
+   "why": "a full test run refused beside a breakage run names it"
+  },
+  {
+   "id": "tests-own-full-run-lock",
+   "file": "tests/conftest.py",
+   "old": "        own.setattr(preflight, \"FULL_RUN_LOCK\", tmp_path_factory.getbasetemp() / \"full-run.lock\")\n",
+   "new": "",
+   "tests": [
+    "tests/test_breakages_machine_295.py::test_the_tests_have_a_full_run_lock_of_their_own"
+   ],
+   "why": "a test never takes the machine's real lock"
+  },
+  {
+   "id": "kits-stale-fails",
+   "file": "jav/devtools/preflight.py",
+   "old": "    if not problems:\n        return True, f\"{len(kits)} kit(s), ",
+   "new": "    if True:\n        return True, f\"{len(kits)} kit(s), ",
+   "tests": [
+    "tests/test_breakages_machine_295.py"
+   ],
+   "why": "a stale kit line fails the start-up check"
+  },
+  {
+   "id": "kits-one-by-one",
+   "file": "jav/devtools/preflight.py",
+   "old": "            loaded.append((kit, breakages.load([kit], root)))",
+   "new": "            loaded.append((kit, breakages.load(kits, root)))",
+   "tests": [
+    "tests/test_breakages_machine_295.py"
+   ],
+   "why": "two stages' kits may name a breakage alike"
+  },
+  {
+   "id": "kits-unreadable-named",
+   "file": "jav/devtools/preflight.py",
+   "old": "            problems.append(str(exc))\n",
+   "new": "            pass\n",
+   "tests": [
+    "tests/test_breakages_machine_295.py"
+   ],
+   "why": "a kit that cannot be read is named"
+  },
+  {
+   "id": "kits-more-counted",
+   "file": "jav/devtools/preflight.py",
+   "old": "    more = f\"; and {len(problems) - STALE_SHOWN} more\" if len(problems) > STALE_SHOWN else \"\"",
+   "new": "    more = \"\"",
+   "tests": [
+    "tests/test_breakages_machine_295.py"
+   ],
+   "why": "the stale lines past those named are counted"
+  },
+  {
+   "id": "kits-on-the-start-up-check",
+   "file": "jav/devtools/preflight.py",
+   "old": "    ok, msg = breakage_kits_status()\n    results.append((\"breakage kits\", ok, msg))\n",
+   "new": "",
+   "tests": [
+    "tests/test_preflight_python_env_281.py"
+   ],
+   "why": "the start-up check says the kits' line"
+  }
+ ]
+}

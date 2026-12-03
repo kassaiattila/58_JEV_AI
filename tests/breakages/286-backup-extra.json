@@ -2,7 +2,8 @@
  "meta": {
   "stage": "286",
   "branch": "backup-extra-286",
-  "note": "The deliberate breakages of plan 286's stage B (the backup's further folders), one per switch it adds; it starts with the follow-up of stage A's last review round."
+  "note": "The deliberate breakages of plan 286's stage B (the backup's further folders), one per switch it adds; it starts with the follow-up of stage A's last review round.",
+  "retargeted": "295: the lines the code moved away from retargeted to the same behaviour's place (T-elavult-rontassorok)"
  },
  "breakages": [
   {
@@ -161,8 +162,8 @@
   {
    "id": "last-good-copy-protected",
    "file": "jav/runtime/backup.py",
-   "old": "manifest[\"removed\"] = _prune(root, keep, kind, protect={d for d in keep_for.values() if d})",
-   "new": "manifest[\"removed\"] = _prune(root, keep, kind, protect=set())",
+   "old": "        protect = {d for d in keep_for.values() if d} | set(lost.values())",
+   "new": "        protect = set() | set(lost.values())",
    "tests": [
     "tests/test_backup_extra_286.py"
    ],
@@ -182,7 +183,7 @@
   {
    "id": "failed-capped-after-a-failure",
    "file": "jav/runtime/backup.py",
-   "old": "        manifest[\"removed\"] = _prune_failed(root, kind)\n",
+   "old": "        manifest[\"removed\"] = _prune_failed(root, kind, stuck=stuck)\n",
    "new": "        manifest[\"removed\"] = []\n",
    "tests": [
     "tests/test_backup_extra_286.py"
@@ -202,7 +203,7 @@
   {
    "id": "prune-caps-the-failed",
    "file": "jav/runtime/backup.py",
-   "old": "    removed += _prune_failed(root, kind)\n",
+   "old": "    removed += _prune_failed(root, kind, stuck=stuck)\n",
    "new": "",
    "tests": [
     "tests/test_backup_extra_286.py"
@@ -232,7 +233,7 @@
   {
    "id": "copy-caps-the-failed",
    "file": "jav/runtime/backup.py",
-   "old": "            removed = _prune_failed(target_root, kind)\n",
+   "old": "            removed = _prune_failed(target_root, kind, stuck=stuck)\n",
    "new": "            removed = []\n",
    "tests": [
     "tests/test_backup_extra_286.py"
@@ -343,8 +344,8 @@
   {
    "id": "check-uses-the-fresh-read",
    "file": "jav/runtime/backup.py",
-   "old": "configured_extra_docs(fresh=True) if folders is None",
-   "new": "configured_extra_docs() if folders is None",
+   "old": "        folders = configured_extra_docs(fresh=True)\n",
+   "new": "        folders = configured_extra_docs()\n",
    "tests": [
     "tests/test_backup_extra_286.py"
    ],
@@ -423,8 +424,8 @@
   {
    "id": "service-shows-the-check",
    "file": "jav/service/api_system.py",
-   "old": ",\n                                    \"extra_docs\": backup.check_extra_docs()})",
-   "new": "})",
+   "old": "                                    \"extra_docs\": backup.check_extra_docs(),\n",
+   "new": "",
    "tests": [
     "tests/test_backup_extra_286.py"
    ],

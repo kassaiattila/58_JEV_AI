@@ -2,7 +2,8 @@
  "meta": {
   "stage": "288",
   "branch": "estimate-288",
-  "note": "Plan 288 stage A: the saved answers in the backup, the GPT model's one exchangeable place, the free estimate of a measurement round."
+  "note": "Plan 288 stage A: the saved answers in the backup, the GPT model's one exchangeable place, the free estimate of a measurement round.",
+  "retargeted": "295: the lines the code moved away from retargeted to the same behaviour's place (T-elavult-rontassorok)"
  },
  "breakages": [
   {
@@ -678,8 +679,8 @@
   {
    "id": "jev-cache-own-patch",
    "file": "tests/conftest.py",
-   "old": "def _no_real_jev_cache(tmp_path_factory):\n    \"\"\"265 (code review X-28): a test never reads or writes the real JEV cache (`runs/cache/`: JEV's answers about real\n    documents, bought with money), as the OCR cache above; an empty temporary folder per test. A test giving its own\n    folder keeps it. 288 (review): its own patch, so a test that undoes its `monkeypatch` midway (`monkeypatch.undo()`)\n    still has the temporary folder (a test emptied the real one that way).\"\"\"\n    from jav.ai import jev, jev_version\n    from jav.core import config\n\n    folder = tmp_path_factory.mktemp(\"jev-cache\")\n    with pytest.MonkeyPatch.context() as own:\n        for module in (jev, jev_version, config):\n            own.setattr(module, \"CACHE_DIR\", folder)",
-   "new": "def _no_real_jev_cache(tmp_path_factory, monkeypatch):\n    \"\"\"265 (code review X-28): a test never reads or writes the real JEV cache (`runs/cache/`: JEV's answers about real\n    documents, bought with money), as the OCR cache above; an empty temporary folder per test. A test giving its own\n    folder keeps it. 288 (review): its own patch, so a test that undoes its `monkeypatch` midway (`monkeypatch.undo()`)\n    still has the temporary folder (a test emptied the real one that way).\"\"\"\n    from jav.ai import jev, jev_version\n    from jav.core import config\n\n    folder = tmp_path_factory.mktemp(\"jev-cache\")\n    with pytest.MonkeyPatch.context() as own:\n        for module in (jev, jev_version, config):\n            monkeypatch.setattr(module, \"CACHE_DIR\", folder)",
+   "old": "def _no_real_jev_cache(tmp_path_factory):\n    \"\"\"265 (code review X-28): a test never reads or writes the real JEV cache (`runs/cache/`: JEV's answers about real\n    documents, bought with money), as the OCR cache above; an empty temporary folder per test (294: and the daily\n    look's kept outcome in it). A test giving its own\n    folder keeps it. 288 (review): its own patch, so a test that undoes its `monkeypatch` midway (`monkeypatch.undo()`)\n    still has the temporary folder (a test emptied the real one that way).\"\"\"\n    from jav.ai import jev, jev_version\n    from jav.core import config\n\n    folder = tmp_path_factory.mktemp(\"jev-cache\")\n    with pytest.MonkeyPatch.context() as own:\n        for module in (jev, jev_version, config):\n            own.setattr(module, \"CACHE_DIR\", folder)",
+   "new": "def _no_real_jev_cache(tmp_path_factory, monkeypatch):\n    \"\"\"265 (code review X-28): a test never reads or writes the real JEV cache (`runs/cache/`: JEV's answers about real\n    documents, bought with money), as the OCR cache above; an empty temporary folder per test (294: and the daily\n    look's kept outcome in it). A test giving its own\n    folder keeps it. 288 (review): its own patch, so a test that undoes its `monkeypatch` midway (`monkeypatch.undo()`)\n    still has the temporary folder (a test emptied the real one that way).\"\"\"\n    from jav.ai import jev, jev_version\n    from jav.core import config\n\n    folder = tmp_path_factory.mktemp(\"jev-cache\")\n    with pytest.MonkeyPatch.context() as own:\n        for module in (jev, jev_version, config):\n            monkeypatch.setattr(module, \"CACHE_DIR\", folder)",
    "tests": [
     "tests/test_tests_jev_cache_265.py"
    ],

@@ -207,8 +207,8 @@ def cmd_deps_audit(args: argparse.Namespace) -> int:
     return 0 if ok and current is not None and not current["errors"] else 1
 
 
-_HEAVY_RUN = ("a full test run or another comparison is going on this machine; run them one after the other (side by "
-              "side they slowed each other into test failures)")
+_HEAVY_RUN = ("a full test run, a breakage run or another comparison is going on this machine; run them one after the "
+              "other (side by side they slowed each other into test failures)")  # 295: a breakage run holds it too
 
 
 def cmd_before_after_snapshot(args: argparse.Namespace) -> int:

@@ -2,7 +2,8 @@
  "meta": {
   "stage": "285",
   "branch": "small-285",
-  "note": "The deliberate breakages of plan 285's stage A (the small items), one per switch it adds."
+  "note": "The deliberate breakages of plan 285's stage A (the small items), one per switch it adds.",
+  "retargeted": "295: the lines the code moved away from retargeted to the same behaviour's place (T-elavult-rontassorok)"
  },
  "breakages": [
   {
@@ -118,8 +119,8 @@
   {
    "id": "extra-docs-missing-fails",
    "file": "jav/runtime/backup.py",
-   "old": "    if not folder.is_dir():\n",
-   "new": "    if not folder.is_dir() and False:\n",
+   "old": "        if not folder.exists():\n",
+   "new": "        if not folder.exists() and False:\n",
    "tests": [
     "tests/test_backup_extra_docs_285.py"
    ],
@@ -158,8 +159,8 @@
   {
    "id": "extra-docs-parts-trimmed",
    "file": "jav/runtime/backup.py",
-   "old": "if part.strip()]",
-   "new": "]",
+   "old": "    return [Path(part) for part in parts if part]\n",
+   "new": "    return [Path(part) for part in parts]\n",
    "tests": [
     "tests/test_backup_extra_docs_285.py"
    ],
@@ -168,8 +169,8 @@
   {
    "id": "extra-docs-failed-has-size",
    "file": "jav/runtime/backup.py",
-   "old": "    failed = {\"file\": target.name, \"source\": str(folder), \"bytes\": 0, \"entries\": 0}",
-   "new": "    failed = {\"file\": target.name, \"source\": str(folder)}",
+   "old": "    failed = {\"file\": target.name, \"source\": str(folder), \"folder\": str(folder), \"part\": FURTHER, \"bytes\": 0, \"entries\": 0}",
+   "new": "    failed = {\"file\": target.name, \"source\": str(folder), \"folder\": str(folder), \"part\": FURTHER}",
    "tests": [
     "tests/test_backup_extra_docs_285.py"
    ],
@@ -178,7 +179,7 @@
   {
    "id": "extra-docs-oserror-is-its-part",
    "file": "jav/runtime/backup.py",
-   "old": "    except (OSError, ValueError) as exc:  # an unreadable file or sub-folder, a full disk: this part fails, the backup goes on",
+   "old": "    except (OSError, ValueError) as exc:  # an unreadable file or sub-folder: this part is left out, the backup goes on",
    "new": "    except ZeroDivisionError as exc:",
    "tests": [
     "tests/test_backup_extra_docs_285.py"
@@ -198,8 +199,8 @@
   {
    "id": "extra-docs-holds-backups",
    "file": "jav/runtime/backup.py",
-   "old": "        if inside:\n",
-   "new": "        if False:\n",
+   "old": "    if inside:\n",
+   "new": "    if False:\n",
    "tests": [
     "tests/test_backup_extra_docs_285.py"
    ],
@@ -228,8 +229,8 @@
   {
    "id": "extra-docs-explicit-config",
    "file": "jav/runtime/backup.py",
-   "old": "                  extra_docs=[] if config is not None else None)",
-   "new": "                  extra_docs=None)",
+   "old": "                  extra_docs=[] if config is not None else configured_extra_docs(fresh=True))",
+   "new": "                  extra_docs=configured_extra_docs(fresh=True))",
    "tests": [
     "tests/test_backup_extra_docs_285.py"
    ],
@@ -248,7 +249,7 @@
   {
    "id": "extra-docs-daily-from-env",
    "file": "jav/runtime/backup.py",
-   "old": "                  extra_docs=[] if config is not None else None)",
+   "old": "                  extra_docs=[] if config is not None else configured_extra_docs(fresh=True))",
    "new": "                  extra_docs=[])",
    "tests": [
     "tests/test_backup_extra_docs_285.py",

@@ -90,6 +90,7 @@ def test_the_preflight_prints_the_python_line_and_fails_when_it_is_red(monkeypat
     monkeypatch.setattr(preflight.cfg, "report", lambda: [])
     for name in ("handoff_status", "ocr_status", "data_guard_status", "merge_gate_status", "lang_guard_status"):
         monkeypatch.setattr(preflight, name, lambda: fine)
+    monkeypatch.setattr(preflight, "breakage_kits_status", lambda: (True, "the kits line"))
     monkeypatch.setattr(preflight, "python_env_status", lambda: (green, "the python line"))
     monkeypatch.setattr(devstate, "git_state", lambda: None)
     for module in (deps_audit, jev_version):
@@ -105,4 +106,5 @@ def test_the_preflight_prints_the_python_line_and_fails_when_it_is_red(monkeypat
     assert f"- {'OK  ' if green else 'FAIL'} python: the python line" in out
     assert "- OK   backup folders: no further folder is set" in out  # 286: the backup's further folders, checked
     assert "- OK   UI build: " in out  # 287: whether the UI build is as new as its sources, a notice
+    assert "- OK   breakage kits: the kits line" in out  # 295: every kit's lines in place
     assert code == (0 if green else 1)
