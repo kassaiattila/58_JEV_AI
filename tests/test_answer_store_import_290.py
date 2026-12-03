@@ -89,3 +89,12 @@ def test_the_command_says_what_it_kept_and_fails_when_it_read_nothing(tmp_path, 
     assert "no such file or folder" in capsys.readouterr().out
     assert main(["answers-save", str(copy), "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["already_kept"] == 1
+
+
+def test_only_a_succeeded_call_s_answer_is_brought_in(tmp_path) -> None:
+    path = _store_with_answers(tmp_path / "copy.sqlite", ("openai", GPT_KEY, "first"), ("openai", OTHER_KEY, "second"))
+    with closing(sqlite3.connect(str(path))) as c, c:  # a call whose answer was saved but which never closed (066)
+        c.execute("UPDATE invocations SET status='uncertain' WHERE request_hash=?", (OTHER_KEY,))
+    out = answer_store.import_stores([path])
+    assert out["kept"] == 1 and _kept(GPT_KEY) == {"value": "first"} and _kept(OTHER_KEY) is None
+

@@ -77,15 +77,13 @@ def save(provider: str, request_hash: str, answer: dict[str, Any], *, model: str
     if path is None or _off.get():
         return False
     try:
-        if path.exists():
-            return False
         path.parent.mkdir(parents=True, exist_ok=True)
         text = json.dumps({"provider": provider, "request_hash": request_hash, "model": model, "saved_at": utc_stamp(),
                            "answer": answer}, ensure_ascii=False, sort_keys=True, allow_nan=False)
         temporary = path.with_name(f"{path.name}.{os.getpid()}.tmp")  # the backup leaves a write under way out
         temporary.write_text(text, encoding="utf-8")
         try:
-            if path.exists():  # kept meanwhile by another process: the first one stays
+            if path.exists():  # kept already (or meanwhile, by another process): the first one stays
                 return False
             os.replace(temporary, path)
         finally:

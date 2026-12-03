@@ -69,8 +69,8 @@
   {
    "id": "never-overwrite",
    "file": "jav/core/answer_store.py",
-   "old": "        if path.exists():\n            return False\n        path.parent.mkdir",
-   "new": "        path.parent.mkdir",
+   "old": "            if path.exists():  # kept already (or meanwhile, by another process): the first one stays\n                return False\n",
+   "new": "",
    "tests": [
     "tests/test_answer_store_290.py",
     "tests/test_answer_store_import_290.py"
