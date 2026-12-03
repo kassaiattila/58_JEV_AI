@@ -96,7 +96,8 @@ EXTRA_DOCS_ENV = "JAV_BACKUP_EXTRA_DOCS"
 EXTRA_DOCS_ARCHIVE = "extra-docs-{n}.zip"
 SOURCES_DIR = "sources"
 NATIVE_ARCHIVE = "native-artifacts.zip"
-ANSWERS_ARCHIVE = "answer-cache.zip"  # 288: the judgement service's saved answers (`runs/cache/`)
+ANSWERS_ARCHIVE = "answer-cache.zip"  # 288: the judgement service's saved answers (`runs/cache/`); 290: with the kept
+# GPT answers (`runs/cache/answers/`, `jav/core/answer_store.py`)
 _STAMP = re.compile(r"^\d{8}-\d{6}(-\d+)?$")
 PART_STALE_S = 3600  # 272 (K5): a `.part` copy older than this was left by a stopped run
 REMOVING = ".removing"  # 287: an old backup is renamed to `<stamp>.removing` before it is removed

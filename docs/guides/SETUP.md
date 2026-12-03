@@ -200,8 +200,8 @@ python -m jav.cli burr-prune --no-vacuum
    data and to-dos;
 4. copy the contents of the backup root's `sources\` folder into `store\sources\` (files already there can be kept: a file's name is its content hash);
 5. unpack the backup's `native-artifacts.zip` into `store\` (its names start with `native/`), and its
-   `answer-cache.zip` into `runs\cache\` (the judgement service's saved answers; an answer already there is the same
-   answer, as a file's name is its request's hash);
+   `answer-cache.zip` into `runs\cache\` (the judgement service's saved answers and, under `answers\`, the kept GPT
+   answers; an answer already there is the same answer, as a file's name is its request's hash);
 6. if the project folder itself was lost: unpack `internal-docs.zip` and `local-env.zip` into the project root (their names are relative to it; do not overwrite a newer file), and each `extra-docs-<n>.zip` into the folder its manifest entry names;
 7. `.\scripts\dev.ps1 start`.
 

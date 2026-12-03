@@ -51,4 +51,8 @@ rules live there.
   a measurement on a store copy is in the overall budget's account by itself (`budget-import` brings in a copy's
   calls made before the account existed). The account is the work store's: a paid command run in a worktree checks
   and records against the worktree's own store (the command names the store it read), so run it from the main
-  folder, or afterwards run `budget-import <the worktree>` there before the worktree's store copies are deleted. A finished measurement closes a stage (the `jav-stage-close` skill).
+  folder, or afterwards run `budget-import <the worktree>` there before the worktree's store copies are deleted.
+- A reusable GPT answer is kept in the answer folder by itself (`runs/cache/answers/`, which the backup carries), so a
+  later free check on a fresh copy of the work store reuses it; a measurement made in a worktree keeps it in the
+  worktree's folder: run `answers-save <the worktree's store copy>` from the main folder before deleting it. A finished
+  measurement closes a stage (the `jav-stage-close` skill).

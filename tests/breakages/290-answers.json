@@ -1,0 +1,232 @@
+{
+ "meta": {
+  "stage": "290",
+  "branch": "answers-290",
+  "note": "Plan 290: a reusable call's answer kept in the answer folder, reused on another store, never a stand-in's, and the answers of stores' call logs brought in."
+ },
+ "breakages": [
+  {
+   "id": "save-after-live-call",
+   "file": "jav/core/calls.py",
+   "old": "        answer_store.save(provider, request_hash, answer, model=out.model)",
+   "new": "        pass",
+   "tests": [
+    "tests/test_answer_store_290.py"
+   ],
+   "why": "a reusable call's answer is kept in the answer folder"
+  },
+  {
+   "id": "save-only-reusable",
+   "file": "jav/core/calls.py",
+   "old": "    if reusable and request_hash:  # 290",
+   "new": "    if request_hash:  # 290",
+   "tests": [
+    "tests/test_answer_store_290.py"
+   ],
+   "why": "a call that is not reusable keeps nothing"
+  },
+  {
+   "id": "reuse-reads-folder",
+   "file": "jav/core/calls.py",
+   "old": "        kept = answer_store.load(provider, request_hash)",
+   "new": "        kept = None",
+   "tests": [
+    "tests/test_answer_store_290.py",
+    "tests/test_answer_store_estimate_290.py"
+   ],
+   "why": "a run on another store reuses the kept answer"
+  },
+  {
+   "id": "reuse-saved-origin-note",
+   "file": "jav/core/calls.py",
+   "old": "f\"{REUSED_NOTE}:{SAVED_ORIGIN if origin is None else origin}\"",
+   "new": "f\"{REUSED_NOTE}:{origin}\"",
+   "tests": [
+    "tests/test_answer_store_290.py"
+   ],
+   "why": "a row reused from the folder says so"
+  },
+  {
+   "id": "store-answer-first",
+   "file": "jav/core/calls.py",
+   "old": "    if hit is not None:\n        origin: int | None = int(hit[\"id\"])",
+   "new": "    if hit is not None and False:\n        origin: int | None = int(hit[\"id\"])",
+   "tests": [
+    "tests/test_answer_store_290.py"
+   ],
+   "why": "the store's own answer comes first"
+  },
+  {
+   "id": "reused-from-log-kept",
+   "file": "jav/core/calls.py",
+   "old": "        answer_store.save(provider, request_hash, json.loads(payload), model=model_actual)\n",
+   "new": "",
+   "tests": [
+    "tests/test_answer_store_290.py"
+   ],
+   "why": "an answer reused from the call log is kept too"
+  },
+  {
+   "id": "never-overwrite",
+   "file": "jav/core/answer_store.py",
+   "old": "        if path.exists():\n            return False\n        path.parent.mkdir",
+   "new": "        path.parent.mkdir",
+   "tests": [
+    "tests/test_answer_store_290.py",
+    "tests/test_answer_store_import_290.py"
+   ],
+   "why": "a kept answer is never overwritten"
+  },
+  {
+   "id": "not-saved-honoured",
+   "file": "jav/core/answer_store.py",
+   "old": "    if path is None or _off.get():\n        return False\n    try:",
+   "new": "    if path is None:\n        return False\n    try:",
+   "tests": [
+    "tests/test_answer_store_290.py"
+   ],
+   "why": "a stand-in round keeps nothing"
+  },
+  {
+   "id": "save-never-raises",
+   "file": "jav/core/answer_store.py",
+   "old": "    except (OSError, TypeError, ValueError) as exc:\n        log.warning(\"the answer to %s/%s could not be kept",
+   "new": "    except KeyboardInterrupt as exc:\n        log.warning(\"the answer to %s/%s could not be kept",
+   "tests": [
+    "tests/test_answer_store_290.py"
+   ],
+   "why": "a folder that cannot be written never fails the call"
+  },
+  {
+   "id": "key-is-no-path",
+   "file": "jav/core/answer_store.py",
+   "old": "    if not (isinstance(provider, str) and _PROVIDER.fullmatch(provider)\n            and isinstance(request_hash, str) and _KEY.fullmatch(request_hash)):",
+   "new": "    if not (isinstance(provider, str) and isinstance(request_hash, str)):",
+   "tests": [
+    "tests/test_answer_store_290.py"
+   ],
+   "why": "a name that is no provider or answer key is never a path"
+  },
+  {
+   "id": "load-checks-question",
+   "file": "jav/core/answer_store.py",
+   "old": "    if not (isinstance(kept, dict) and kept.get(\"provider\") == provider and kept.get(\"request_hash\") == request_hash\n",
+   "new": "    if not (isinstance(kept, dict)\n",
+   "tests": [
+    "tests/test_answer_store_290.py"
+   ],
+   "why": "a file under another question's name is not used"
+  },
+  {
+   "id": "load-damaged",
+   "file": "jav/core/answer_store.py",
+   "old": "    except (OSError, ValueError) as exc:\n        log.warning(\"the kept answer %s is damaged",
+   "new": "    except OSError as exc:\n        log.warning(\"the kept answer %s is damaged",
+   "tests": [
+    "tests/test_answer_store_290.py"
+   ],
+   "why": "a damaged kept answer is not used"
+  },
+  {
+   "id": "root-scope",
+   "file": "jav/core/answer_store.py",
+   "old": "    return (_root.get() or config.CACHE_DIR) / FOLDER",
+   "new": "    return config.CACHE_DIR / FOLDER",
+   "tests": [
+    "tests/test_answer_store_290.py",
+    "tests/test_answer_store_estimate_290.py"
+   ],
+   "why": "another root is read and written in its scope"
+  },
+  {
+   "id": "estimate-not-saved",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "answer_store.use_root(cache_dir), answer_store.not_saved(), \\",
+   "new": "answer_store.use_root(cache_dir), \\",
+   "tests": [
+    "tests/test_answer_store_estimate_290.py"
+   ],
+   "why": "the free estimate keeps no stand-in answer"
+  },
+  {
+   "id": "estimate-reads-named-folder",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "answer_store.use_root(cache_dir), answer_store.not_saved(), \\",
+   "new": "answer_store.not_saved(), \\",
+   "tests": [
+    "tests/test_answer_store_estimate_290.py"
+   ],
+   "why": "the estimate reuses the named folder's kept answers"
+  },
+  {
+   "id": "import-skips-backups",
+   "file": "jav/core/answer_store.py",
+   "old": "        if \"backups\" in f.parts:\n            backups += 1\n            continue\n",
+   "new": "",
+   "tests": [
+    "tests/test_answer_store_import_290.py"
+   ],
+   "why": "a backup is left out"
+  },
+  {
+   "id": "import-skips-estimates",
+   "file": "jav/core/answer_store.py",
+   "old": "        if _stand_in_store(f):\n            estimates += 1\n            continue\n",
+   "new": "",
+   "tests": [
+    "tests/test_answer_store_import_290.py"
+   ],
+   "why": "an estimate's store copy (stand-in answers) is left out"
+  },
+  {
+   "id": "import-gpt-only",
+   "file": "jav/core/answer_store.py",
+   "old": "f\" AND i.request_hash IS NOT NULL AND i.provider IN ({marks}) ORDER BY i.id\"",
+   "new": "f\" AND i.request_hash IS NOT NULL ORDER BY i.id\"",
+   "tests": [
+    "tests/test_answer_store_import_290.py"
+   ],
+   "why": "only GPT's answers: JEV keeps its own cache"
+  },
+  {
+   "id": "import-succeeded-only",
+   "file": "jav/core/answer_store.py",
+   "old": "\" ON a.kind=? AND a.artifact_id=CAST(i.id AS TEXT) WHERE i.status='succeeded'\"",
+   "new": "\" ON a.kind=? AND a.artifact_id=CAST(i.id AS TEXT) WHERE 1=1\"",
+   "tests": [
+    "tests/test_answer_store_import_290.py"
+   ],
+   "why": "a failed call brings nothing"
+  },
+  {
+   "id": "import-counts-already",
+   "file": "jav/core/answer_store.py",
+   "old": "            if load(r[\"provider\"], r[\"request_hash\"]) is not None:\n                already += 1\n            elif save(",
+   "new": "            if save(",
+   "tests": [
+    "tests/test_answer_store_import_290.py"
+   ],
+   "why": "an answer kept already is counted, not overwritten"
+  },
+  {
+   "id": "import-names-missing",
+   "file": "jav/core/answer_store.py",
+   "old": "            skipped.append(f\"{p}: no such file or folder\")",
+   "new": "            pass",
+   "tests": [
+    "tests/test_answer_store_import_290.py"
+   ],
+   "why": "a path that does not exist is named"
+  },
+  {
+   "id": "command-fails-on-nothing-read",
+   "file": "jav/cli/work_cli.py",
+   "old": "    out = answer_store.import_stores([Path(p) for p in args.paths])\n    code = 0 if out[\"stores_read\"] else 1",
+   "new": "    out = answer_store.import_stores([Path(p) for p in args.paths])\n    code = 0",
+   "tests": [
+    "tests/test_answer_store_import_290.py"
+   ],
+   "why": "the command fails when it read no store"
+  }
+ ]
+}

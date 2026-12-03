@@ -5,8 +5,9 @@ them, but nothing is sent:
 
 - JEV is the stand-in of `jav/evals/jev_estimate.py`: an earlier answer comes from the request-hash cache (read, never
   written); a missing one is counted with its request's size and answered neutrally;
-- GPT is a stand-in model (`config.use_chat_model`): an earlier answer in the call log is reused, as the paid round
-  would reuse it; a missing one is counted with its request's size and answered with the plainest full value its
+- GPT is a stand-in model (`config.use_chat_model`): an earlier answer in the call log, or kept in the answer folder of
+  the `--cache-dir` (290, `jav/core/answer_store.py`; a stand-in answer is never kept there), is reused, as the paid
+  round would reuse it; a missing one is counted with its request's size and answered with the plainest full value its
   answer schema admits (every field filled, a list with one item).
 
 The provider keys are withheld from the process while the round runs, so a call that went around both stand-ins fails
@@ -43,7 +44,7 @@ from decimal import ROUND_CEILING, Decimal
 from pathlib import Path
 from typing import Any
 
-from jav.core import calls, config, devstate, overall_budget, providers, store
+from jav.core import answer_store, calls, config, devstate, overall_budget, providers, store
 from jav.evals import goldens, jev_estimate
 
 log = logging.getLogger(__name__)
@@ -389,6 +390,7 @@ def _run(selected: list[goldens.Golden], engine: str, model: str, cache_dir: Pat
     with keys_withheld(), jev_estimate.only_adapter(adapter), native_judge_stood_in(adapter), \
             config.use_chat_model(lambda: stand_in_model(gpt, expected_output)), counting_gpt(gpt), \
             jev_estimate.runs_redirected(out, RAW_RUN_MODULES), store.use_store(copy), overall_budget.not_counted(), \
+            answer_store.use_root(cache_dir), answer_store.not_saved(), \
             (out / "estimate.log").open("w", encoding="utf-8", newline="\n") as fh:
         print(WITHHELD_NOTE, file=fh, flush=True)
         try:
