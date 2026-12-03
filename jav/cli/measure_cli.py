@@ -451,7 +451,8 @@ def register(sub) -> None:
     p.add_argument("--store", help="A separate measurement store (results, to-dos and call log stay out of the work store)")
     p.add_argument("--estimate", action="store_true", help="the free estimate of a paid round: what each set would call "
                                                            "and spend; sends nothing")
-    p.add_argument("--cache-dir", help="with --estimate: the JEV answer cache to read (a worktree reads the main folder's)")
+    p.add_argument("--cache-dir", help="with --estimate: the JEV answer cache to read, with its kept GPT answers (a worktree "
+                                          "reads the main folder's)")
     p.set_defaults(fn=cmd_measure)
     p = sub.add_parser("determinism")
     p.add_argument("--arm", choices=["S", "G"], required=True)

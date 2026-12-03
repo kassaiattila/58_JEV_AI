@@ -21,6 +21,7 @@
   budget | budget-set <budget> <usd> --note N --actor A | budget-correct <budget> <usd> --note N --actor A |
   budget-import <folder|store> ...         the owner's overall budget per paid budget: what is spent and left; set it;
                                            correct what is spent; read the calls of other store copies (289)
+  answers-save <folder|store> ...          keep the GPT answers of stores' call logs in the answer folder (290)
 
 The commands call the same business operations as the UI; the rules (revision conflict, readiness, approval) live in
 `jav.app.work`, not here. `--json` gives machine-readable output.
@@ -322,7 +323,22 @@ def cmd_budget_import(args):
     added = ", ".join(f"{b} {_usd(v)}" for b, v in out["added_usd"].items()) or "nothing new"
     held = ", ".join(f"{b} {_usd(v)}" for b, v in out["held_usd"].items()) or "nothing new"
     text = (f"Stores read: {out['stores_read']}; added as spent elsewhere: {added}; held for calls of unknown cost: {held}"
-            f"\nbackups left out (copies of the work store): {out['backups_left_out']}")
+            f"\nbackups left out (copies of the work store): {out['backups_left_out']}"
+            f"\nestimate stores left out (stand-in costs): {out['estimates_left_out']}")
+    text += "".join(f"\nskipped: {s}" for s in out["skipped"])
+    return _out(args, out, text) or code
+
+
+def cmd_answers_save(args):
+    """290: the GPT answers in the call logs of the stores given, kept in the answer folder (read only)."""
+    from jav.core import answer_store
+    out = answer_store.import_stores([Path(p) for p in args.paths])
+    # no store read (none found, or each skipped), or an answer that could not be written (logged): not a success
+    code = 0 if out["stores_read"] and not out["not_kept"] else 1
+    text = (f"Stores read: {out['stores_read']}; answers kept: {out['kept']} (already kept: {out['already_kept']}; not "
+            f"kept, see the log: {out['not_kept']}) in "
+            f"{answer_store.folder()}\nbackups left out (copies of the work store): {out['backups_left_out']}"
+            f"\nestimate stores left out (stand-in answers): {out['estimates_left_out']}")
     text += "".join(f"\nskipped: {s}" for s in out["skipped"])
     return _out(args, out, text) or code
 
@@ -438,6 +454,9 @@ def register(sub) -> None:
         p.add_argument("--actor", required=True)
     p = add("budget-import", cmd_budget_import, "read the paid calls of other store copies (folders searched for "
                                                  "*.sqlite) into the overall budget's account, once each")
+    p.add_argument("paths", nargs="+")
+    p = add("answers-save", cmd_answers_save, "keep the GPT answers of stores' call logs (folders searched for *.sqlite) "
+                                              "in the answer folder, for runs on other stores; only reads them")
     p.add_argument("paths", nargs="+")
     p = add("serve", cmd_serve, "the local service for the interface (127.0.0.1 only)")
     p.add_argument("--port", type=int)

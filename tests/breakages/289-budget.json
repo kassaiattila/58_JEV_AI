@@ -8,8 +8,8 @@
   {
    "id": "estimate-jev-not-counted",
    "file": "jav/evals/jev_estimate.py",
-   "old": "    with store.use_store(out / \"estimate.sqlite\"), only_adapter(adapter), runs_redirected(out), \\\n            overall_budget.not_counted():",
-   "new": "    with store.use_store(out / \"estimate.sqlite\"), only_adapter(adapter), runs_redirected(out):",
+   "old": "    with store.use_store(out / store_copies.JEV_ESTIMATE_STORE), only_adapter(adapter), runs_redirected(out), \\\n            overall_budget.not_counted():",
+   "new": "    with store.use_store(out / store_copies.JEV_ESTIMATE_STORE), only_adapter(adapter), runs_redirected(out):",
    "tests": [
     "tests/test_overall_budget_guard_289.py"
    ],
@@ -131,8 +131,8 @@
   {
    "id": "import-open-held",
    "file": "jav/core/overall_budget.py",
-   "old": "                rows = list(other.execute(_CALL))",
-   "new": "                rows = [r for r in other.execute(_CALL) if r[\"status\"] not in (\"reserved\", \"uncertain\")]",
+   "old": "        rows = store_copies.read(f, _CALL, skipped=skipped)",
+   "new": "        rows = [r for r in store_copies.read(f, _CALL, skipped=skipped) or [] if r[\"status\"] not in (\"reserved\", \"uncertain\")]",
    "tests": [
     "tests/test_overall_budget_289.py"
    ],
@@ -140,9 +140,9 @@
   },
   {
    "id": "import-backups-left-out",
-   "file": "jav/core/overall_budget.py",
-   "old": "        if \"backups\" in f.parts:",
-   "new": "        if False:",
+   "file": "jav/core/store_copies.py",
+   "old": "        elif BACKUPS in f.parent.parts:\n            out.backups += 1\n",
+   "new": "",
    "tests": [
     "tests/test_overall_budget_289.py"
    ],
@@ -150,8 +150,8 @@
   },
   {
    "id": "import-missing-path-said",
-   "file": "jav/core/overall_budget.py",
-   "old": "            skipped.append(f\"{p}: no such file or folder\")",
+   "file": "jav/core/store_copies.py",
+   "old": "            out.skipped.append(f\"{p}: no such file or folder\")",
    "new": "            pass",
    "tests": [
     "tests/test_overall_budget_289.py",
@@ -282,9 +282,9 @@
   },
   {
    "id": "import-read-only",
-   "file": "jav/core/overall_budget.py",
-   "old": "            with store.read_only(), store.connect(f) as other:",
-   "new": "            with store.connect(f) as other:",
+   "file": "jav/core/store_copies.py",
+   "old": "        with store.read_only(), store.connect(path) as other:",
+   "new": "        with store.connect(path) as other:",
    "tests": [
     "tests/test_overall_budget_289.py"
    ],
@@ -292,8 +292,8 @@
   },
   {
    "id": "import-no-call-log-said",
-   "file": "jav/core/overall_budget.py",
-   "old": "                    skipped.append(f\"{f}: no call log (not a store of this system)\")\n",
+   "file": "jav/core/store_copies.py",
+   "old": "                skipped.append(f\"{path}: no call log (not a store of this system)\")\n",
    "new": "",
    "tests": [
     "tests/test_overall_budget_289.py"
@@ -364,8 +364,8 @@
   {
    "id": "import-nothing-read-fails",
    "file": "jav/cli/work_cli.py",
-   "old": "code = 0 if out[\"stores_read\"] else 1",
-   "new": "code = 0",
+   "old": "    out = overall_budget.import_stores([Path(p) for p in args.paths])\n    code = 0 if out[\"stores_read\"] else 1",
+   "new": "    out = overall_budget.import_stores([Path(p) for p in args.paths])\n    code = 0",
    "tests": [
     "tests/test_overall_budget_cli_289.py"
    ],
@@ -473,9 +473,9 @@
   },
   {
    "id": "import-work-store-named",
-   "file": "jav/core/overall_budget.py",
-   "old": "            skipped.append(f\"{f}: the work store itself (its calls are in its own call log)\")\n",
-   "new": "",
+   "file": "jav/core/store_copies.py",
+   "old": "            out.skipped.append(f\"{f}: the work store itself (its calls are in its own call log)\")",
+   "new": "            pass",
    "tests": [
     "tests/test_overall_budget_289.py"
    ],

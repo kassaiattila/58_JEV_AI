@@ -50,7 +50,7 @@ from decimal import ROUND_CEILING, Decimal
 from pathlib import Path
 from typing import IO, Any, Callable
 
-from jav.core import overall_budget, providers, store
+from jav.core import answer_store, overall_budget, providers, store
 from jav.core import lock
 from jav.core.user_messages import explained
 from jav.core.clock import utc_stamp as _now
@@ -106,7 +106,7 @@ def _add_holder_column(conn) -> None:
 
 store.register_migration("runtime.calls.holder", _add_holder_column)
 
-RESPONSE_KIND = "invocation_response"
+RESPONSE_KIND = answer_store.RESPONSE_KIND  # "invocation_response"; 290: one name for both
 _OPEN = "('reserved', 'uncertain')"  # 090: the states a completion may still close
 
 
@@ -435,10 +435,13 @@ def left(scope: str, provider: str) -> Decimal | None:
 
 
 def answered(provider: str, request_hash: str) -> bool:
-    """265 (code review AI-01): whether a call to the same question already succeeded (its answer may be reused)."""
+    """265 (code review AI-01): whether a call to the same question already succeeded (its answer may be reused). 290:
+    or its answer is kept in the answer folder, which `_reuse_earlier` reads as well."""
     with store.connect() as c:
-        return c.execute("SELECT 1 FROM invocations WHERE provider=? AND request_hash=? AND status='succeeded' LIMIT 1",
-                         (provider, request_hash)).fetchone() is not None
+        if c.execute("SELECT 1 FROM invocations WHERE provider=? AND request_hash=? AND status='succeeded' LIMIT 1",
+                     (provider, request_hash)).fetchone() is not None:
+            return True
+    return answer_store.load(provider, request_hash) is not None
 
 
 def budget_usage(scope: str) -> dict[str, Any]:
@@ -464,26 +467,40 @@ def answer_key(provider: str, model: str | None, *parts: str) -> str:
     return hashlib.sha256(json.dumps([provider, model, *parts], ensure_ascii=False).encode("utf-8")).hexdigest()
 
 
+SAVED_ORIGIN = "saved"
+"""290: the origin noted on a row reused from the answer folder (`reused_answer:saved`), not from a call of this log."""
+
+
 def _reuse_earlier(c, *, run_id: str, step_id: str, attempt: int, provider: str, model: str | None,
-                   request_hash: str, budget_scope: str | None) -> tuple[int, int, Any] | None:
+                   request_hash: str, budget_scope: str | None) -> tuple[int, int | None, Any] | None:
     """090: the latest succeeded answer of another call to the same question, copied as this step's answer (cost 0,
     noted with its origin, the saved response beside it so that the step replays within its run); None if there is
-    none. Runs inside the reservation's transaction."""
+    none. Runs inside the reservation's transaction. 290: this log's answer comes first and is kept in the answer
+    folder too (`answer_store`); without one, an answer kept there (asked on another store: a measurement's copy) is
+    taken, its origin `saved` (None as the call it came from)."""
     hit = c.execute("SELECT i.id, i.model_actual, a.payload FROM invocations i JOIN artifacts a ON a.kind=?"
                     " AND a.artifact_id=CAST(i.id AS TEXT) WHERE i.provider=? AND i.request_hash=? AND i.status='succeeded'"
                     " ORDER BY i.id DESC LIMIT 1", (RESPONSE_KIND, provider, request_hash)).fetchone()
-    if hit is None:
-        return None
+    if hit is not None:
+        origin: int | None = int(hit["id"])
+        model_actual, payload = hit["model_actual"], hit["payload"]
+        answer_store.save(provider, request_hash, json.loads(payload), model=model_actual)
+    else:
+        kept = answer_store.load(provider, request_hash)
+        if kept is None:
+            return None
+        origin, model_actual = None, kept.get("model")
+        payload = json.dumps(kept["answer"], ensure_ascii=False, sort_keys=True, allow_nan=False)
     now = _now()
     cur = c.execute(
         "INSERT INTO invocations(run_id, step_id, attempt, provider, model_requested, model_actual, request_hash, budget_scope,"
         " status, max_cost_usd, cost_usd, cost_known, note, created_at, finished_at)"
         " VALUES (?,?,?,?,?,?,?,?,'succeeded','0','0',1,?,?,?)",
-        (run_id, step_id, attempt, provider, model, hit["model_actual"], request_hash, budget_scope,
-         f"{REUSED_NOTE}:{hit['id']}", now, now))
+        (run_id, step_id, attempt, provider, model, model_actual, request_hash, budget_scope,
+         f"{REUSED_NOTE}:{SAVED_ORIGIN if origin is None else origin}", now, now))
     new_id = int(cur.lastrowid)
-    c.execute("INSERT INTO artifacts VALUES (?,?,?,?)", (RESPONSE_KIND, str(new_id), hit["payload"], now))
-    return new_id, int(hit["id"]), json.loads(hit["payload"])["response"]
+    c.execute("INSERT INTO artifacts VALUES (?,?,?,?)", (RESPONSE_KIND, str(new_id), payload, now))
+    return new_id, origin, json.loads(payload)["response"]
 
 
 HOLDER_DIR = "call-holders"
@@ -665,9 +682,9 @@ def invoke(*, run_id: str, step_id: str, provider: str, model: str | None, max_c
         overall_budget.record_call(inv_id)  # 289: made on another store (a measurement's copy): into the work store's
         raise
     # 066 Á30: cost and tokens are saved with the response too, so that recovery after a shutdown can close it exactly
-    store.save_artifact(RESPONSE_KIND, str(inv_id), {"response": out.response, "model": out.model, "input_tokens": out.input_tokens,
-                                                     "output_tokens": out.output_tokens,
-                                                     "cost_usd": None if out.cost_usd is None else str(out.cost_usd)})
+    answer = {"response": out.response, "model": out.model, "input_tokens": out.input_tokens,
+              "output_tokens": out.output_tokens, "cost_usd": None if out.cost_usd is None else str(out.cost_usd)}
+    store.save_artifact(RESPONSE_KIND, str(inv_id), answer)
     # 075 (S02): the bound failed if the actual cost is above it; the answer is kept (the money is spent), but the run
     # may not reserve with this provider again (`_reserve`), because its other reservations may be too low as well
     overrun = out.cost_usd is not None and out.cost_usd > max_cost_usd
@@ -682,6 +699,8 @@ def invoke(*, run_id: str, step_id: str, provider: str, model: str | None, max_c
     if not closed:
         log.warning("call %s/%s answered (cost %s) after it was settled by hand; the settlement stays", run_id, step_id,
                     out.cost_usd)
+    elif reusable and request_hash:  # 290: kept in the answer folder too, for a run on another store (never raises)
+        answer_store.save(provider, request_hash, answer, model=out.model)
     overall_budget.record_call(inv_id)  # 289: made on another store (a measurement's copy): into the work store's
     if overrun:
         log.warning("call %s/%s cost %s, above its reserved maximum %s", run_id, step_id, out.cost_usd, max_cost_usd)
