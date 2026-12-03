@@ -47,11 +47,11 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from decimal import ROUND_CEILING, Decimal, InvalidOperation
+from decimal import ROUND_CEILING, Decimal
 from pathlib import Path
 from typing import IO, Any, Callable
 
-from jav.core import answer_store, overall_budget, providers, store
+from jav.core import answer_store, overall_budget, providers, store, values
 from jav.core import lock
 from jav.core.user_messages import explained
 from jav.core.clock import utc_stamp as _now
@@ -130,11 +130,8 @@ def budget_amount(value: Decimal | str | float | int) -> Decimal:
     NaN cannot be compared: Python's `Decimal` raises on it). An overall budget a person types is read by
     `overall_budget` (thousands separators and a decimal comma too), and the service's run settings by their own
     checks, each with its own named error."""
-    try:
-        amount = Decimal(str(value))
-    except (InvalidOperation, ValueError):
-        amount = None
-    if amount is None or not amount.is_finite() or amount < 0:
+    amount = values.stored_decimal(value)  # a plain decimal or a finite number; "NaN", "1E+3", "12,5" are none
+    if amount is None or amount < 0:
         raise explained(BudgetAmountInvalid, "a budget must be an amount of 0 USD or more: {{value}}", value=value)
     return amount
 

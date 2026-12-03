@@ -92,6 +92,7 @@ def test_public_doc_has_no_internal_information(doc):
     "line",
     [
         "see the T3.4 report (internal: `reports/2026-09-28-t3.md`)",
+        "a removed item reads `removed`). 289/294: a run's start",  # 294: rounds joined by a slash
         "handoff 054",
         "History: plans/056/PLAN.md",
         "assessment (FRAMEWORK_ASSESSMENT_2026-09-22.md)",

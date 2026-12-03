@@ -50,8 +50,9 @@ def test_a_due_look_whose_configured_budget_is_no_amount_is_kept_with_its_reason
     from jav.core import cfg
 
     _versions(where / "cache", hours_ago=48)
-    service = {**cfg.load("service"), "backup": {**cfg.load("service").get("backup", {}), "jev_version_usd": configured}}
-    monkeypatch.setattr(jev_version.cfg, "load", lambda name, *a, **kw: service if name == "service" else cfg.load(name))
+    real = cfg.load
+    service = {**real("service"), "backup": {**real("service").get("backup", {}), "jev_version_usd": configured}}
+    monkeypatch.setattr(jev_version.cfg, "load", lambda name, *a, **kw: service if name == "service" else real(name, *a, **kw))
     with pytest.raises(jev_version.LookFailed, match="budget was refused"):
         jev_version.refresh(adapter=_adapter(where / "cache"), pinned="jev-1.14.0")
     st = jev_version.status(cache_dir=where / "cache", pinned="jev-1.14.0")
@@ -90,3 +91,10 @@ def test_a_later_good_look_clears_the_reason(where: Path) -> None:
     jev_version._keep_look(failed=False)
     assert jev_version.status(cache_dir=where / "cache", pinned="jev-1.14.0")["look_failed_reason"] is None
     assert json.loads(jev_version.LOOK_PATH.read_text(encoding="utf-8"))["reason"] is None  # not kept
+
+
+def test_a_first_look_refused_is_said_before_any_look_resolved_the_name(where: Path) -> None:
+    with pytest.raises(jev_version.LookFailed, match="budget was refused"):  # no earlier resolution: due
+        jev_version.refresh(adapter=_adapter(where / "cache"), pinned="jev-1.14.0", budget_usd=Decimal("0.01"))
+    ok, line = jev_version.verdict(jev_version.status(cache_dir=where / "cache", pinned="jev-1.14.0"))
+    assert ok and "not looked up yet" in line and "its budget was refused" in line

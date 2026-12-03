@@ -16,7 +16,7 @@ from jav.cli import cli_options
 from jav.cli.cli_options import usd_arg
 from jav.core import calls, overall_budget, store
 
-BAD = ["NaN", "nan", "Infinity", "-inf", "-0.01", "abc", ""]
+BAD = ["NaN", "nan", "Infinity", "-inf", "-0.01", "abc", "", "1E+3", "12,5"]
 
 
 def _budgets() -> list:
@@ -24,7 +24,7 @@ def _budgets() -> list:
         return c.execute("SELECT scope, provider, limit_usd FROM budgets").fetchall()
 
 
-@pytest.mark.parametrize("good", ["0", "0.05", "1", Decimal("2.5"), 3])
+@pytest.mark.parametrize("good", ["0", "0.05", "1", Decimal("2.5"), 3, 0.5])
 def test_an_amount_of_0_or_more_is_a_budget(good) -> None:
     assert calls.budget_amount(good) == Decimal(str(good))
 
@@ -195,3 +195,25 @@ def test_the_stand_alone_tools_refuse_it_before_they_start(module, argv, said, c
         (tool._main if hasattr(tool, "_main") else tool.main)(argv)
     assert stopped.value.code == 2
     assert said in capsys.readouterr().err
+
+
+
+def test_the_probe_keeps_a_valid_limit(capsys) -> None:
+    from jav.evals import document_injection_probe as probe
+
+    assert probe._provider_budget("jev=0.05") == "jev=0.05"
+    assert probe._main(["--budget-usd", "jev=0.05", "--budget-usd", "openai=0.1"]) == 0  # a plan only, nothing sent
+    assert "hard limit: {'jev': Decimal('0.05'), 'openai': Decimal('0.1')}" in capsys.readouterr().out
+
+
+def test_the_smoke_test_keeps_a_valid_budget(capsys, monkeypatch) -> None:
+    import smoke_test
+    from jav.core.config import MissingAPIKeyError
+
+    def no_key():
+        raise MissingAPIKeyError("invented: no key here")
+
+    assert smoke_test._usd("0.05") == "0.05"
+    monkeypatch.setattr(smoke_test, "get_api_key", no_key)
+    assert smoke_test.main(["--jev-budget-usd", "0.05"]) == 1  # past the option: stopped by the missing key
+    assert "[ERROR] invented: no key here" in capsys.readouterr().out

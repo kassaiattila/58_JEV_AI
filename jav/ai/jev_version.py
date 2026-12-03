@@ -123,8 +123,11 @@ def verdict(st: dict[str, Any]) -> tuple[bool, str]:
     pinned = st["pinned"]
     if not _CONCRETE_MODEL.match(pinned):
         return True, f"not pinned: the model is the moving name {pinned}"
-    if not st["latest"]:
-        return True, f"{pinned} pinned; {WATCH_ALIAS} not looked up yet"
+    if not st["latest"]:  # 294: a first look that failed says so, with its reason when known
+        failed = (f"; the last daily look failed ({st['look_failed_at'][:10]}: "
+                  f"{st.get('look_failed_reason') or 'no answer from JEV, see the backup log'})"
+                  if st.get("look_failed_at") else "")
+        return True, f"{pinned} pinned; {WATCH_ALIAS} not looked up yet{failed}"
     when = (st["checked_at"] or "")[:10]
     if st["newer"]:
         line = (f"{pinned} pinned; a newer JEV version is out: {WATCH_ALIAS} is {st['latest']} (checked {when}); "

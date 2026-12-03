@@ -8,18 +8,18 @@
   {
    "id": "amount-finite",
    "file": "jav/core/calls.py",
-   "old": "    if amount is None or not amount.is_finite() or amount < 0:",
-   "new": "    if amount is None or amount < 0:",
+   "old": "    if amount is None or amount < 0:",
+   "new": "    if amount is not None and amount < 0:",
    "tests": [
     "tests/test_budget_amount_294.py"
    ],
-   "why": "NaN and infinity are no budget"
+   "why": "an amount the shared reader refuses (NaN, infinity, 1E+3) is no budget"
   },
   {
    "id": "amount-not-negative",
    "file": "jav/core/calls.py",
-   "old": "    if amount is None or not amount.is_finite() or amount < 0:",
-   "new": "    if amount is None or not amount.is_finite():",
+   "old": "    if amount is None or amount < 0:",
+   "new": "    if amount is None:",
    "tests": [
     "tests/test_budget_amount_294.py"
    ],
@@ -296,6 +296,66 @@
     "tests/test_jev_version_refused_294.py"
    ],
    "why": "the daily look's configured amount is checked"
+  },
+  {
+   "id": "amount-shared-reader",
+   "file": "jav/core/calls.py",
+   "old": "    amount = values.stored_decimal(value)  # a plain decimal or a finite number; \"NaN\", \"1E+3\", \"12,5\" are none",
+   "new": "    amount = Decimal(str(value))  # a plain decimal or a finite number; \"NaN\", \"1E+3\", \"12,5\" are none",
+   "tests": [
+    "tests/test_budget_amount_294.py"
+   ],
+   "why": "the amount is read as a stored amount is"
+  },
+  {
+   "id": "probe-checks-the-amount",
+   "file": "jav/evals/document_injection_probe.py",
+   "old": "    calls.usd_option(amount)\n    return item",
+   "new": "    calls.usd_option(item)\n    return item",
+   "tests": [
+    "tests/test_budget_amount_294.py"
+   ],
+   "why": "the probe keeps a valid limit"
+  },
+  {
+   "id": "probe-keeps-the-item",
+   "file": "jav/evals/document_injection_probe.py",
+   "old": "    calls.usd_option(amount)\n    return item",
+   "new": "    calls.usd_option(amount)\n    return amount",
+   "tests": [
+    "tests/test_budget_amount_294.py"
+   ],
+   "why": "the probe keeps the whole limit"
+  },
+  {
+   "id": "smoke-keeps-the-budget",
+   "file": "smoke_test.py",
+   "old": "    return calls.usd_option(raw)",
+   "new": "    calls.usd_option(raw)",
+   "tests": [
+    "tests/test_budget_amount_294.py"
+   ],
+   "why": "the smoke test keeps a valid budget"
+  },
+  {
+   "id": "first-look-says-why",
+   "file": "jav/ai/jev_version.py",
+   "old": "        return True, f\"{pinned} pinned; {WATCH_ALIAS} not looked up yet{failed}\"",
+   "new": "        return True, f\"{pinned} pinned; {WATCH_ALIAS} not looked up yet\"",
+   "tests": [
+    "tests/test_jev_version_refused_294.py"
+   ],
+   "why": "a first look refused is said"
+  },
+  {
+   "id": "public-text-slash-rounds",
+   "file": "tests/test_public_docs_076.py",
+   "old": "(?:1\\d\\d|2\\d\\d)(?:/(?:1\\d\\d|2\\d\\d))*(?:-[A-Z])?:",
+   "new": "(?:1\\d\\d|2\\d\\d)(?:-[A-Z])?:",
+   "tests": [
+    "tests/test_public_docs_076.py"
+   ],
+   "why": "rounds joined by a slash are caught"
   }
  ]
 }
