@@ -428,7 +428,7 @@
   {
    "id": "default-out-folder",
    "file": "jav/evals/measure_estimate.py",
-   "old": "    out = out or config.RUNS_DIR / f\"{started:%Y%m%d_%H%M%S}_measure_estimate\"",
+   "old": "    out = out or config.RUNS_DIR / store_copies.estimate_folder(\"measure\", started)",
    "new": "    out = out or config.RUNS_DIR",
    "tests": [
     "tests/test_measure_estimate_288.py"

@@ -1,0 +1,300 @@
+{
+ "meta": {
+  "stage": "291",
+  "branch": "answers-latest-291",
+  "note": "Plan 291: the answer folder keeps the latest asked answer (its original call's time), the call log takes the later of its own and the kept one, unsound answers are never kept, and the 290 review's smaller findings."
+ },
+ "breakages": [
+  {
+   "id": "live-asked-at",
+   "file": "jav/core/calls.py",
+   "old": "answer_store.save(provider, request_hash, answer, model=out.model, asked_at=asked_at)",
+   "new": "answer_store.save(provider, request_hash, answer, model=out.model, asked_at=None)",
+   "tests": [
+    "tests/test_answer_store_latest_291.py"
+   ],
+   "why": "a live answer records when it was asked"
+  },
+  {
+   "id": "log-answer-asked-at",
+   "file": "jav/core/calls.py",
+   "old": "model=hit[\"model_actual\"], asked_at=asked_at)",
+   "new": "model=hit[\"model_actual\"], asked_at=None)",
+   "tests": [
+    "tests/test_answer_store_290.py"
+   ],
+   "why": "an answer reused from the log is kept with its original call's time"
+  },
+  {
+   "id": "later-replaces",
+   "file": "jav/core/answer_store.py",
+   "old": "        if kept is not None and not later(when, asked(kept)):",
+   "new": "        if kept is not None:",
+   "tests": [
+    "tests/test_answer_store_latest_291.py"
+   ],
+   "why": "an answer asked later replaces the kept one"
+  },
+  {
+   "id": "same-time-keeps",
+   "file": "jav/core/answer_store.py",
+   "old": "    return first is not None and (second is None or first > second)",
+   "new": "    return first is not None and (second is None or first >= second)",
+   "tests": [
+    "tests/test_answer_store_latest_291.py"
+   ],
+   "why": "an answer asked at the same time never replaces the kept one"
+  },
+  {
+   "id": "unknown-is-oldest",
+   "file": "jav/core/answer_store.py",
+   "old": "    return first is not None and (second is None or first > second)",
+   "new": "    return first is not None and second is not None and first > second",
+   "tests": [
+    "tests/test_answer_store_latest_291.py"
+   ],
+   "why": "a kept answer of unknown time gives way to a timed one"
+  },
+  {
+   "id": "unknown-never-replaces",
+   "file": "jav/core/answer_store.py",
+   "old": "    return first is not None and (second is None or first > second)",
+   "new": "    return second is None or (first is not None and first > second)",
+   "tests": [
+    "tests/test_answer_store_latest_291.py"
+   ],
+   "why": "an answer of unknown time never replaces a kept one"
+  },
+  {
+   "id": "time-zone-kept",
+   "file": "jav/core/answer_store.py",
+   "old": "    return moment if moment.tzinfo is not None else moment.replace(tzinfo=timezone.utc)",
+   "new": "    return moment.replace(tzinfo=timezone.utc)",
+   "tests": [
+    "tests/test_answer_store_latest_291.py"
+   ],
+   "why": "times in another zone are compared as the same moment"
+  },
+  {
+   "id": "reuse-takes-later",
+   "file": "jav/core/calls.py",
+   "old": "                             or answer_store.later(answer_store.asked(kept), answer_store.parse_time(asked_at))):",
+   "new": "                             or False):",
+   "tests": [
+    "tests/test_answer_store_latest_291.py"
+   ],
+   "why": "the call log takes the kept answer asked later than its own"
+  },
+  {
+   "id": "reuse-unknown-takes-folder",
+   "file": "jav/core/calls.py",
+   "old": "    if kept is not None and (hit is None or asked_at is None\n",
+   "new": "    if kept is not None and (hit is None\n",
+   "tests": [
+    "tests/test_answer_store_latest_291.py"
+   ],
+   "why": "a log row from the folder gives way to the folder's answer, of unknown time too"
+  },
+  {
+   "id": "chain-followed",
+   "file": "jav/core/calls.py",
+   "old": "        origin = answer_store.origin_of(note)\n        if origin is None:\n            return created",
+   "new": "        origin = answer_store.origin_of(note)\n        if True:\n            return created",
+   "tests": [
+    "tests/test_answer_store_latest_291.py"
+   ],
+   "why": "a copied answer counts as asked when its original call asked it"
+  },
+  {
+   "id": "folder-row-no-time",
+   "file": "jav/core/calls.py",
+   "old": "            return None  # `saved`: from the answer folder",
+   "new": "            return created  # `saved`: from the answer folder",
+   "tests": [
+    "tests/test_answer_store_latest_291.py"
+   ],
+   "why": "a row taken from the folder has no asking time of its own"
+  },
+  {
+   "id": "import-copies-brought-with-original",
+   "file": "jav/core/answer_store.py",
+   "old": "            if isinstance(origin, int) and origin in ids:\n                continue",
+   "new": "            pass",
+   "tests": [
+    "tests/test_answer_store_import_290.py"
+   ],
+   "why": "a row that copied an answer of its log is brought in with it"
+  },
+  {
+   "id": "import-asked-at",
+   "file": "jav/core/answer_store.py",
+   "old": "asked_at=r[\"created_at\"] if origin is None else None)",
+   "new": "asked_at=None)",
+   "tests": [
+    "tests/test_answer_store_latest_291.py"
+   ],
+   "why": "the import keeps the latest answer whatever order the stores are read in"
+  },
+  {
+   "id": "import-replaced-counted",
+   "file": "jav/core/answer_store.py",
+   "old": "\"replaced\": counts[REPLACED],",
+   "new": "\"replaced\": 0,",
+   "tests": [
+    "tests/test_answer_store_import_290.py",
+    "tests/test_answer_store_latest_291.py"
+   ],
+   "why": "an older answer replaced is counted"
+  },
+  {
+   "id": "import-unsound-named",
+   "file": "jav/core/answer_store.py",
+   "old": "            if outcome == UNSOUND:\n",
+   "new": "            if False:\n",
+   "tests": [
+    "tests/test_answer_store_latest_291.py"
+   ],
+   "why": "an unsound saved answer of a store is named"
+  },
+  {
+   "id": "import-no-key-left-alone",
+   "file": "jav/core/answer_store.py",
+   "old": "            if _path(r[\"provider\"], r[\"request_hash\"]) is None:\n                continue  # not an answer key",
+   "new": "            if False:\n                continue  # not an answer key",
+   "tests": [
+    "tests/test_answer_store_latest_291.py"
+   ],
+   "why": "a row whose question is no answer key is neither kept nor a failure"
+  },
+  {
+   "id": "save-unsound-refused",
+   "file": "jav/core/answer_store.py",
+   "old": "    if not _sound_answer(answer) or not (model",
+   "new": "    if not (model",
+   "tests": [
+    "tests/test_answer_store_latest_291.py"
+   ],
+   "why": "an answer that is no call-log response is never kept"
+  },
+  {
+   "id": "save-model-text",
+   "file": "jav/core/answer_store.py",
+   "old": "or not (model is None or isinstance(model, str)) or (asked_at",
+   "new": "or False or (asked_at",
+   "tests": [
+    "tests/test_answer_store_latest_291.py"
+   ],
+   "why": "a model that is no text is never kept"
+  },
+  {
+   "id": "save-time-text",
+   "file": "jav/core/answer_store.py",
+   "old": "and when is None):",
+   "new": "and False):",
+   "tests": [
+    "tests/test_answer_store_latest_291.py"
+   ],
+   "why": "a time that is no text is never kept"
+  },
+  {
+   "id": "load-model-text",
+   "file": "jav/core/answer_store.py",
+   "old": " and (kept.get(\"model\") is None or isinstance(kept[\"model\"], str))",
+   "new": "",
+   "tests": [
+    "tests/test_answer_store_latest_291.py"
+   ],
+   "why": "a kept file whose model is no text is not used"
+  },
+  {
+   "id": "load-time-text",
+   "file": "jav/core/answer_store.py",
+   "old": "\n             and (kept.get(\"asked_at\") is None or asked(kept) is not None))",
+   "new": ")",
+   "tests": [
+    "tests/test_answer_store_latest_291.py"
+   ],
+   "why": "a kept file whose time is no text is not used"
+  },
+  {
+   "id": "race-compared",
+   "file": "jav/core/answer_store.py",
+   "old": "        if not path.exists() and jsonfile.write_atomic(path, record, keep_existing=True):\n            return KEPT",
+   "new": "        if not path.exists():\n            return KEPT if jsonfile.write_atomic(path, record, keep_existing=True) else FAILED",
+   "tests": [
+    "tests/test_answer_store_latest_291.py"
+   ],
+   "why": "a file kept by another process meanwhile is compared, not a failure"
+  },
+  {
+   "id": "cli-replaced-shown",
+   "file": "jav/cli/work_cli.py",
+   "old": "(an older one replaced: {out['replaced']};",
+   "new": "(an older one replaced: 0;",
+   "tests": [
+    "tests/test_answer_store_latest_291.py"
+   ],
+   "why": "the command says how many older answers it replaced"
+  },
+  {
+   "id": "estimate-folder-shared",
+   "file": "jav/core/store_copies.py",
+   "old": "    return f\"{started:%Y%m%d_%H%M%S}_{kind}{ESTIMATE_FOLDER}\"",
+   "new": "    return f\"{started:%Y%m%d_%H%M%S}_{kind}_estimates\"",
+   "tests": [
+    "tests/test_answer_store_latest_291.py"
+   ],
+   "why": "an estimate's output folder is named so that the imports leave it out"
+  },
+  {
+   "id": "replay-reads-named-folder",
+   "file": "jav/evals/before_after_replay.py",
+   "old": "            adapters.enter_context(answer_store.use_root(cache))  # 291: GPT's kept answers too, read only\n",
+   "new": "",
+   "tests": [
+    "tests/test_before_after_replay_173.py"
+   ],
+   "why": "the replay reads GPT's kept answers from its --jev-cache folder"
+  },
+  {
+   "id": "replay-keeps-nothing",
+   "file": "jav/evals/before_after_replay.py",
+   "old": "            adapters.enter_context(answer_store.not_saved())\n",
+   "new": "",
+   "tests": [
+    "tests/test_before_after_replay_173.py"
+   ],
+   "why": "the replay keeps no answer"
+  },
+  {
+   "id": "replay-records-gpt",
+   "file": "jav/evals/before_after_replay.py",
+   "old": "\"ocr_cache\": ocr_cache, \"gpt_answers\": gpt_answers,",
+   "new": "\"ocr_cache\": ocr_cache,",
+   "tests": [
+    "tests/test_before_after_replay_173.py"
+   ],
+   "why": "the replay's record names GPT's kept answers"
+  },
+  {
+   "id": "replay-diff-gpt",
+   "file": "jav/evals/before_after_replay.py",
+   "old": "    if isinstance(meta.get(\"gpt_answers\"), dict):  # 291",
+   "new": "    if False:  # 291",
+   "tests": [
+    "tests/test_before_after_replay_173.py"
+   ],
+   "why": "the diff compares GPT's kept answers of two replays"
+  },
+  {
+   "id": "jsonfile-temp-removed-on-failure",
+   "file": "jav/core/jsonfile.py",
+   "old": "    finally:\n        tmp.unlink(missing_ok=True)",
+   "new": "    finally:\n        pass",
+   "tests": [
+    "tests/test_answer_store_latest_291.py"
+   ],
+   "why": "a write that fails leaves no temporary file"
+  }
+ ]
+}

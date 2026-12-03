@@ -141,11 +141,32 @@ def test_an_answer_the_log_copied_counts_as_asked_when_its_original_call_asked_i
 def test_a_row_the_log_took_from_the_folder_gives_way_to_the_folder_s_later_answer(tmp_path, clock) -> None:
     answer_store.save("openai", KEY, {"response": {"value": "first"}}, model="gpt-test-2026", asked_at=NOVEMBER)
     with store.use_store(tmp_path / "a.sqlite"), calls.use_run(budget_scope=None, reuse=True):
-        clock("2026-12-01T10:00:00+00:00")
-        assert _ask("run-a", "never asked").response == {"value": "first"}  # its row: `reused_answer:saved`
-        answer_store.save("openai", KEY, {"response": {"value": "newer"}}, model="gpt-test-2026", asked_at=DECEMBER)
         clock("2026-12-04T10:00:00+00:00")
-        assert _ask("run-b", "never asked").response == {"value": "newer"}
+        assert _ask("run-a", "never asked").response == {"value": "first"}  # its row: `reused_answer:saved`
+        # asked on another store before that row was written, brought into the folder only afterwards
+        answer_store.save("openai", KEY, {"response": {"value": "newer"}}, model="gpt-test-2026", asked_at=DECEMBER)
+        clock("2026-12-05T10:00:00+00:00")
+        assert _ask("run-b", "never asked").response == {"value": "newer"}  # the row's time is no asking time
+
+
+def test_a_row_from_the_folder_gives_way_to_a_kept_answer_of_unknown_time_too(tmp_path) -> None:
+    def kept_before_291(value: str) -> None:
+        _write_kept({"provider": "openai", "request_hash": KEY, "model": "gpt-test-2026",
+                     "answer": {"response": {"value": value}}})
+
+    kept_before_291("first")
+    with store.use_store(tmp_path / "a.sqlite"), calls.use_run(budget_scope=None, reuse=True):
+        assert _ask("run-a", "never asked").response == {"value": "first"}
+        kept_before_291("brought in later")  # the folder only ever moves to a later answer
+        assert _ask("run-b", "never asked").response == {"value": "brought in later"}
+
+
+def test_the_command_says_how_many_older_answers_it_replaced(tmp_path, clock, capsys) -> None:
+    clock(DECEMBER)
+    copy = _store_asked(tmp_path / "copy.sqlite", "december")
+    answer_store.save("openai", KEY, {"response": {"value": "november"}}, model="gpt-test-2026", asked_at=NOVEMBER)
+    assert main(["answers-save", str(copy)]) == 0
+    assert "answers kept: 0 (an older one replaced: 1; already kept, as new or newer: 0;" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("answer", [None, [1], {}, {"output": 1}, {"response": float("nan")}],
