@@ -56,12 +56,15 @@ def main(argv: list[str] | None = None) -> int:
 
     # 289: every command given a paid budget says what is left of the overall budget (or that none applies, with the
     # store it read) and stops before it starts when its budget is larger; a refusal later is said, not a traceback
-    budgets = given_budgets(args)
-    if budgets and not within_overall(budgets):
-        return 2
     try:
+        budgets = given_budgets(args)
+        if budgets and not within_overall(budgets):
+            return 2
         return args.fn(args)
     except calls.OverallBudgetExceeded as exc:
         print(f"Refused: {exc} (python -m jav.cli budget).")
+        return 2
+    except calls.BudgetAmountInvalid as exc:  # 294: an amount that is no budget, wherever it was found
+        print(f"Refused: {exc}.")
         return 2
 

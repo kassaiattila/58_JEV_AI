@@ -8,7 +8,7 @@ import argparse
 import json
 from pathlib import Path
 
-from jav.cli.cli_options import budget_args
+from jav.cli.cli_options import budget_args, usd_arg
 
 
 def _refresh_jev_version() -> None:
@@ -755,6 +755,20 @@ def _print_run(run: dict) -> None:
               f" clause {p['clause']})" + (f" -> {p['rule_ref']}" if p["rule_ref"] else ""))
 
 
+def _judge_budget(args: argparse.Namespace) -> str:
+    """294: the budget rule-propose's `--jev-budget-usd` is: the judging engine's service's (`given_budgets`)."""
+    from jav.app import rule_proposal_runs
+
+    return rule_proposal_runs.judge_budget_provider()
+
+
+def _recheck_judge_budget(args: argparse.Namespace) -> str:
+    """294: the same for rule-proposals-recheck, which falls back to JEV when the application engine judges nothing."""
+    from jav.app import rule_proposal_runs
+
+    return rule_proposal_runs.judge_budget_provider(recheck=True)
+
+
 def cmd_rule_proposals_recheck(args: argparse.Namespace) -> int:
     """231 (stage U, U-A3): a finished run's undecided proposals checked again with the code as it is now, from the
     answers it keeps (free: no model is asked again; with `--jev-budget-usd`, JEV judges the ones code no longer blocks).
@@ -994,7 +1008,7 @@ def register(sub) -> None:
     p.add_argument("--verify", action="store_true", help="have JEV judge each proposal code found nothing blocking in")
     p.add_argument("--maker", required=True, help="the person asking")
     budget_args(p)
-    p.set_defaults(fn=cmd_rule_propose)
+    p.set_defaults(fn=cmd_rule_propose, jev_budget_usd_of=_judge_budget)
     p = sub.add_parser("rule-proposals", help="the rule proposal runs, or one run with its proposals")
     p.add_argument("--document", help="only the runs of this document version")
     p.add_argument("--run", help="one run with its proposals")
@@ -1003,8 +1017,9 @@ def register(sub) -> None:
                                                       "code as it is now, from its kept answers (free; JEV with a budget)")
     p.add_argument("run", help="the run (rpr-...)")
     p.add_argument("--document", help="a newer version of the run's document (<id>@<n>) the rules cite from now on")
-    p.add_argument("--jev-budget-usd", type=float, help="JEV judges the proposals code no longer blocks, within this budget")
-    p.set_defaults(fn=cmd_rule_proposals_recheck)
+    p.add_argument("--jev-budget-usd", type=usd_arg,
+                   help="JEV judges the proposals code no longer blocks, within this budget")
+    p.set_defaults(fn=cmd_rule_proposals_recheck, jev_budget_usd_of=_recheck_judge_budget)
     p = sub.add_parser("rule-proposal-decide", help="accept, correct or reject one proposal (an accepted one becomes a draft rule)")
     p.add_argument("proposal", type=int)
     p.add_argument("action", choices=("accept", "correct", "reject"))
@@ -1157,7 +1172,7 @@ def register(sub) -> None:
                    help="download the missing language packs configs/ocr.json pins, each checked by its SHA-256")
     p.add_argument("--engine", choices=("native", "azure_di"), default=None,
                    help="the engine to read with (default: the text layer, else the configured engine); azure_di is paid")
-    p.add_argument("--azure-budget-usd", default=None,
+    p.add_argument("--azure-budget-usd", default=None, type=usd_arg,
                    help="hard Azure budget for a live Azure recognition (--engine azure_di); without it only a kept one")
     p.add_argument("--check-azure", action="store_true",
                    help="check the Azure endpoint and key for free (the resource's details; nothing is analysed)")

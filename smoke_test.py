@@ -26,9 +26,16 @@ QUESTIONS = {
 }
 
 
+def _usd(raw: str) -> str:
+    """294: the budget option's type, as every command's (`calls.usd_option`)."""
+    from jav.core import calls
+
+    return calls.usd_option(raw)
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--jev-budget-usd", help="a hard JEV budget for one live call; without it nothing is sent")
+    ap.add_argument("--jev-budget-usd", type=_usd, help="a hard JEV budget for one live call; without it nothing is sent")
     args = ap.parse_args(argv)
     print(f"Python : {sys.version.split()[0]}  ({sys.executable})")
     print(f".env   : {ENV_FILE}  ({'present' if ENV_FILE.exists() else 'MISSING'})")

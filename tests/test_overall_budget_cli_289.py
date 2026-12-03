@@ -137,11 +137,13 @@ def test_detect_golden_s_budget_is_checked_against_the_answering_engine_s(engine
     assert f"left for {checked}" in out and ("left for OpenAI" not in out if checked == "JEV" else True)
 
 
-def test_a_budget_that_is_not_a_number_is_left_to_the_command(capsys, tmp_path) -> None:
+def test_a_budget_that_is_not_a_number_is_refused_by_the_option(capsys, tmp_path) -> None:
     pdf = tmp_path / "invented.pdf"
     pdf.write_bytes(b"%PDF-1.4")
-    assert main(["ocr", str(pdf), "--engine", "azure_di", "--azure-budget-usd", "abc"]) == 2
-    assert "--azure-budget-usd is not an amount: abc" in capsys.readouterr().out
+    with pytest.raises(SystemExit) as stopped:  # 294: the option's own type, before the command starts
+        main(["ocr", str(pdf), "--engine", "azure_di", "--azure-budget-usd", "abc"])
+    assert stopped.value.code == 2
+    assert "a budget must be an amount of 0 USD or more: abc" in capsys.readouterr().err
 
 
 def test_an_import_of_a_folder_without_stores_is_no_success(tmp_path, capsys) -> None:
@@ -152,28 +154,33 @@ def test_an_import_of_a_folder_without_stores_is_no_success(tmp_path, capsys) ->
     assert "Stores read: 0" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("refusal", ["overall", "amount"])  # 294: an amount that is no budget too
 @pytest.mark.parametrize("module", ["jav.evals.extract_cases", "jav.evals.document_injection_probe"])
-def test_the_stand_alone_paid_tools_say_a_refusal(module, capsys, monkeypatch) -> None:
+def test_the_stand_alone_paid_tools_say_a_refusal(module, refusal, capsys, monkeypatch) -> None:
     import importlib
 
     tool = importlib.import_module(module)
 
     def refused(argv=None):
+        if refusal == "amount":
+            calls.budget_amount("-1")
         raise calls.OverallBudgetExceeded("the JEV budget of 1 USD is more than the 0 USD left of the overall budget")
 
     monkeypatch.setattr(tool, "_main", refused)
     assert tool.main([]) == 2
-    assert capsys.readouterr().out.startswith("Refused: the JEV budget of 1 USD")
+    expected = ("Refused: a budget must be an amount of 0 USD or more: -1." if refusal == "amount"
+                else "Refused: the JEV budget of 1 USD")
+    assert capsys.readouterr().out.startswith(expected)
 
 
 @pytest.mark.parametrize("raw", ["NaN", "Infinity"])
-def test_a_budget_that_is_no_finite_amount_is_left_to_the_command(raw, capsys, monkeypatch) -> None:
-    import types
-
+def test_a_budget_that_is_no_finite_amount_is_refused_by_the_option(raw, capsys, monkeypatch) -> None:
     from jav.evals import goldens
 
     overall_budget.set_total("openai", "1", note="invented", actor="Owner")
-    monkeypatch.setattr(goldens, "measure_round", lambda *a, **kw: types.SimpleNamespace(exit_code=0))
-    assert main(["measure", "reconcile:credit_kinds", "--budget-usd", raw]) == 0  # no traceback at the entry
-    assert "Overall budget:" not in capsys.readouterr().out
+    monkeypatch.setattr(goldens, "measure_round", lambda *a, **kw: pytest.fail("the round must not start"))
+    with pytest.raises(SystemExit) as stopped:  # 294: refused by name before anything starts, no traceback
+        main(["measure", "reconcile:credit_kinds", "--budget-usd", raw])
+    assert stopped.value.code == 2
+    assert f"a budget must be an amount of 0 USD or more: {raw}" in capsys.readouterr().err
 

@@ -34,7 +34,7 @@ FORBIDDEN = {
     "later round number": re.compile(
         r"\b(?:[Ss]ince|[Uu]ntil|[Bb]uilt in|[Rr]etired in|[Ss]plit by field in|DECISIONS?|round|plan|stage) (?:1\d\d|2\d\d)\b"
         r"|\((?:1\d\d|2\d\d)(?:-[A-Z])?(?:[);:]|,(?!\d))"
-        r"|(?:^|\| |^- |[;.] )(?:1\d\d|2\d\d)(?:-[A-Z])?:"
+        r"|(?:^|\| |^- |[;.] )(?:1\d\d|2\d\d)(?:/(?:1\d\d|2\d\d))*(?:-[A-Z])?:"  # 294: "289/294:" too
         r"|(?<=[;,] )(?:1\d\d|2\d\d)(?:-[A-Z])?[);]"),
     # 281: a round number at the start of a table cell or of a code comment, before the words it labelled ("| 135 their
     # hits", "# 134 AI proposals"); a count in a cell ("| 250 candidates |", "| 120 |") is not one
@@ -92,6 +92,7 @@ def test_public_doc_has_no_internal_information(doc):
     "line",
     [
         "see the T3.4 report (internal: `reports/2026-09-28-t3.md`)",
+        "a removed item reads `removed`). 289/294: a run's start",  # 294: rounds joined by a slash
         "handoff 054",
         "History: plans/056/PLAN.md",
         "assessment (FRAMEWORK_ASSESSMENT_2026-09-22.md)",

@@ -1574,6 +1574,7 @@
   "path does not exist: {{name}}": "Az útvonal nem létezik: {{name}}",
   "invocation {{invocation_id}} is not uncertain": "A(z) {{invocation_id}} hívás kimenetele nem bizonytalan",
   "the {{budget}} budget of {{amount}} USD is more than the {{left}} USD left of the overall budget": "A(z) {{budget}} {{amount}} USD-s kerete több, mint a teljes keretből maradt {{left}} USD",
+  "a budget must be an amount of 0 USD or more: {{value}}": "A keret csak 0 USD vagy annál nagyobb összeg lehet: {{value}}",
   "{{value}} can be read two ways: write the amount without a thousands separator (1000) or with two decimals (1.00)": "A(z) {{value}} kétféleképpen olvasható: írd ezres elválasztó nélkül (1000) vagy két tizedesjeggyel (1,00)",
   "not an amount: {{value}}": "Nem összeg: {{value}}",
   "an overall budget cannot be negative: {{value}}": "A teljes keret nem lehet negatív: {{value}}",
