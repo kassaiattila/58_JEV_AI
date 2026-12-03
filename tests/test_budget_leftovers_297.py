@@ -32,8 +32,10 @@ def test_the_probe_refuses_a_limit_for_an_unknown_provider() -> None:
 
     with pytest.raises(argparse.ArgumentTypeError) as refused:
         probe._provider_budget("opneai=0.5")
-    assert str(refused.value) == f"unknown provider of a limit: opneai (one of {', '.join(providers.budgets())})"
+    assert str(refused.value) == f"unknown provider of a limit: opneai (one of {', '.join(providers.ids())})"
     assert probe._provider_budget("openai=0.5") == "openai=0.5"
+    # review: OpenAI Decisions has no budget of its own, but the call log pools its limit into OpenAI's: still taken
+    assert probe._provider_budget("openai_decisions=0.5") == "openai_decisions=0.5"
 
 
 def test_the_probe_s_command_refuses_it_before_it_starts(capsys) -> None:

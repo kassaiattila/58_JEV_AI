@@ -8,7 +8,7 @@
   {
    "id": "probe-unknown-provider",
    "file": "jav/evals/document_injection_probe.py",
-   "old": "    if provider not in providers.budgets():\n",
+   "old": "    if provider not in providers.ids():\n",
    "new": "    if False:\n",
    "tests": [
     "tests/test_budget_leftovers_297.py"
@@ -64,6 +64,16 @@
     "tests/test_budget_leftovers_297.py"
    ],
    "why": "only a recheck falls back to the registry's default engine"
+  },
+  {
+   "id": "probe-decisions-taken",
+   "file": "jav/evals/document_injection_probe.py",
+   "old": "    if provider not in providers.ids():\n",
+   "new": "    if provider not in providers.budgets():\n",
+   "tests": [
+    "tests/test_budget_leftovers_297.py::test_the_probe_refuses_a_limit_for_an_unknown_provider"
+   ],
+   "why": "OpenAI Decisions' limit is still taken (pooled into OpenAI's)"
   }
  ]
 }
