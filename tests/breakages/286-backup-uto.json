@@ -148,8 +148,8 @@
   {
    "id": "copy-says-not-removed",
    "file": "jav/runtime/backup.py",
-   "old": "\"answers_lost\": lost, **({\"not_removed\": stuck} if stuck else {})}",
-   "new": "\"answers_lost\": lost}",
+   "old": "\"answers_unsure\": unsure, **({\"not_removed\": stuck} if stuck else {})}",
+   "new": "\"answers_unsure\": unsure}",
    "tests": [
     "tests/test_backup_extra_286.py"
    ],
