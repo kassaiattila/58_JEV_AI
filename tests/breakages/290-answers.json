@@ -101,8 +101,8 @@
   {
    "id": "damaged-replaced",
    "file": "jav/core/answer_store.py",
-   "old": "        kept = load(provider, request_hash)  # kept before",
-   "new": "        kept = load(provider, request_hash) or {}  # kept before",
+   "old": "            except ValueError:\n                kept = _checked(None, path, provider, request_hash)",
+   "new": "            except ValueError:\n                return NEWER",
    "tests": [
     "tests/test_answer_store_290.py",
     "tests/test_answer_store_latest_291.py"

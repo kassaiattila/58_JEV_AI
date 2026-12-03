@@ -497,6 +497,9 @@ def cmd_backup(args: argparse.Namespace) -> int:
         for answer_kind, holder in (place.get("answers_lost") or {}).items():
             print(f"warning: the saved answers of kind {answer_kind} are gone; the backup {holder} {where} still holds"
                   f" them ({backup.ANSWERS_ARCHIVE}) and is kept from pruning: unpack it into runs/cache/")
+        for name in place.get("answers_unsure") or []:
+            print(f"warning: the saved answers of the backup {name} {where} could not be read now; it is kept from this"
+                  " run's pruning")
     if not m["ok"]:
         return 1
     if copy and not copy["ok"]:

@@ -6,8 +6,10 @@
 # The task runs as the signed-in user, without a password (only while signed in), and opens no window (pythonw).
 # What it does: python -m jav.cli backup --scheduled (a local backup and a checked copy to the second location).
 # Result: store\backups\backup-status.json and runs\logs\backup.log; in the interface: Settings > System.
-# Result code: 0 fine, 1 the local backup failed, 2 the local one is fine but the copy failed, 3 done but a further
-# folder (JAV_BACKUP_EXTRA_DOCS) was left out (check it: python -m jav.cli backup --check).
+# Result code: 0 fine, 1 the local backup failed, 2 the local one is fine but the copy failed, 3 done with a warning:
+# a further folder (JAV_BACKUP_EXTRA_DOCS) was left out (check it: python -m jav.cli backup --check), or a kind of
+# saved answer is gone from runs\cache (backup-status.json "answers_lost" names the backup still holding it: unpack
+# its answer-cache.zip into runs\cache).
 # The script's strings are ASCII on purpose: Windows PowerShell 5.1 can misread a non-ASCII literal (CLAUDE.md 7).
 # The task's name below stays as it was installed (renaming it would leave the installed task behind).
 param(

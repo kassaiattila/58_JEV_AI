@@ -52,14 +52,20 @@ def test_a_live_answer_is_asked_when_its_call_was_reserved(tmp_path, at) -> None
     assert row["created_at"] == RESERVED and answer_store.load("openai", KEY)["asked_at"] == RESERVED
 
 
-@pytest.mark.parametrize("offset", [0, 5], ids=["itself", "a-later-row"])
-def test_a_note_naming_no_earlier_call_never_holds_the_reuse_up(offset, tmp_path) -> None:
+@pytest.mark.parametrize("names", ["itself", "a-later-row"])
+def test_a_note_naming_no_earlier_call_never_holds_the_reuse_up(names, tmp_path) -> None:
     path = tmp_path / "a.sqlite"
+    other = calls.answer_key("openai", "gpt-test", "another invented document")
     with store.use_store(path), answer_store.not_saved(), calls.use_run(budget_scope=None):
         _ask("run-a", "first")
+        calls.invoke(run_id="run-x", step_id="openai:q:x", provider="openai", model="gpt-test",
+                     max_cost_usd=Decimal("0.05"), request_hash=other, reusable=True,
+                     fn=lambda: calls.Outcome(response={"value": "another question"}, cost_usd=Decimal("0.01")))
     with closing(sqlite3.connect(str(path))) as c, c:  # an edited store: the row's note names itself, or a later row
         (row,) = c.execute("SELECT id FROM invocations WHERE run_id='run-a'").fetchone()
-        c.execute("UPDATE invocations SET note=? WHERE id=?", (f"{calls.REUSED_NOTE}:{row + offset}", row))
+        (later,) = c.execute("SELECT id FROM invocations WHERE run_id='run-x'").fetchone()  # it exists
+        c.execute("UPDATE invocations SET note=? WHERE id=?",
+                  (f"{calls.REUSED_NOTE}:{row if names == 'itself' else later}", row))
     with store.use_store(path), calls.use_run(budget_scope=None, reuse=True):
         again = _ask("run-b", "never asked")
     assert again.response == {"value": "first"} and again.reused_from == row
@@ -123,3 +129,20 @@ def test_a_kept_file_that_cannot_be_read_for_a_moment_is_never_replaced(monkeypa
     saved = answer_store.save("openai", KEY, {"response": {"value": "later"}}, model=None, asked_at=ANSWERED)
     monkeypatch.undo()
     assert saved == answer_store.FAILED and held.read_bytes() == before
+
+
+def test_a_kept_file_gone_between_the_look_and_the_read_is_written(monkeypatch) -> None:
+    assert answer_store.save("openai", KEY, {"response": {"value": "kept"}}, model=None,
+                             asked_at=RESERVED) == answer_store.KEPT
+    read_text = Path.read_text
+
+    def removed_meanwhile(self, *args, **kwargs):
+        if self == _kept_file() and self.exists():
+            self.unlink()  # another process removed it after the look
+        return read_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", removed_meanwhile)
+    saved = answer_store.save("openai", KEY, {"response": {"value": "later"}}, model=None, asked_at=ANSWERED)
+    monkeypatch.undo()
+    assert saved == answer_store.REPLACED
+    assert answer_store.load("openai", KEY)["answer"]["response"] == {"value": "later"}

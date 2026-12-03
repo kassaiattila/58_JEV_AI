@@ -123,16 +123,17 @@ def test_an_archive_that_cannot_be_read_is_passed_over_for_an_older_holder(db, c
     with caplog.at_level(logging.WARNING, logger="jav.runtime.backup"):
         m = backup.backup(out_root=root, keep=5)
     assert m["answers_lost"] == {"jev": older}
-    assert any("cannot be read" in r.getMessage() and newer.name in r.getMessage() for r in caplog.records)
+    assert any("is damaged" in r.getMessage() and newer.name in r.getMessage() for r in caplog.records)
 
 
 def test_the_second_place_keeps_its_own_newest_holder(db) -> None:
-    root, second = db / "local", db / "nas"
+    second = db / "nas"
     _answers(config.CACHE_DIR)
-    first = Path(backup.backup(out_root=root, keep=1, copy_to=second)["dir"]).name
+    first = Path(backup.backup(out_root=db / "local", keep=1, copy_to=second)["dir"]).name
     _drop_jev(config.CACHE_DIR)
-    m = backup.backup(out_root=root, keep=1, copy_to=second)
-    assert m["copy"]["ok"] and m["copy"]["answers_lost"] == {"jev": first}
+    (db / "fresh-local" / first).mkdir(parents=True)  # a new backup of the same second takes another name there
+    m = backup.backup(out_root=db / "fresh-local", keep=1, copy_to=second)  # no earlier backup here: only there
+    assert m["answers_lost"] == {} and m["copy"]["ok"] and m["copy"]["answers_lost"] == {"jev": first}
     assert first in _names(second)
     with zipfile.ZipFile(second / first / backup.ANSWERS_ARCHIVE) as z:
         assert "j1.json" in z.namelist()
@@ -170,3 +171,51 @@ def test_the_newest_good_holder_is_named_not_an_older_or_a_failed_one(db) -> Non
     (failed / "manifest.json").write_text(json.dumps({**manifest, "ok": False}), encoding="utf-8")  # failed its check
     _drop_jev(config.CACHE_DIR)
     assert backup.backup(out_root=root, keep=5)["answers_lost"] == {"jev": newest_good}
+
+
+def test_a_folder_emptied_whole_keeps_the_holder_at_the_second_place_too(db) -> None:
+    second = db / "nas"
+    _answers(config.CACHE_DIR)
+    first = Path(backup.backup(out_root=db / "local", keep=1, copy_to=second)["dir"]).name
+    shutil.rmtree(config.CACHE_DIR)
+    config.CACHE_DIR.mkdir()
+    m = backup.backup(out_root=db / "local", keep=1, copy_to=second)
+    assert m["copy"]["answers_lost"] == {"jev": first, "decisions": first, "answers/openai": first}
+    assert first in _names(second) and first in _names(db / "local")
+
+
+def test_the_command_says_a_kind_gone_at_the_second_place_alone(db, capsys) -> None:
+    second = db / "nas"
+    _answers(config.CACHE_DIR)
+    assert main(["backup", "--out", str(db / "local"), "--keep", "1", "--copy-to", str(second)]) == 0
+    first = _names(second)[0]
+    _drop_jev(config.CACHE_DIR)
+    (db / "fresh-local" / first).mkdir(parents=True)  # a new backup of the same second takes another name there
+    assert main(["backup", "--out", str(db / "fresh-local"), "--keep", "1", "--copy-to", str(second)]) == 3
+    out = capsys.readouterr().out
+    assert (f"warning: the saved answers of kind jev are gone; the backup {first} at the second place still holds "
+            f"them ({backup.ANSWERS_ARCHIVE}) and is kept from pruning: unpack it into runs/cache/") in out
+    assert " here still holds" not in out  # the fresh local place has no earlier backup
+
+
+def test_an_archive_that_cannot_be_read_now_is_kept_from_that_run_s_pruning(db, monkeypatch, caplog, capsys) -> None:
+    root = db / "local"
+    _answers(config.CACHE_DIR)
+    only = Path(backup.backup(out_root=root, keep=1)["dir"]).name
+    _drop_jev(config.CACHE_DIR)
+    read = backup._answer_kinds
+
+    def refused(archive: Path):
+        if archive.parent.name == only:
+            raise PermissionError("invented: the share refused the read")
+        return read(archive)
+
+    monkeypatch.setattr(backup, "_answer_kinds", refused)
+    with caplog.at_level(logging.WARNING, logger="jav.runtime.backup"):
+        m = backup.backup(out_root=root, keep=1)
+    assert m["answers_lost"] == {} and m["answers_unsure"] == [only] and only in _names(root)  # the only holder stays
+    assert any("cannot be read now" in r.getMessage() and only in r.getMessage() for r in caplog.records)
+    assert main(["backup", "--out", str(root), "--keep", "1"]) == 0
+    assert f"warning: the saved answers of the backup {only} here could not be read now" in capsys.readouterr().out
+    monkeypatch.setattr(backup, "_answer_kinds", read)
+    assert backup.backup(out_root=root, keep=1)["answers_lost"] == {"jev": only}  # read again: the loss is told

@@ -128,18 +128,6 @@ def _sound_answer(answer: object) -> bool:
     return True
 
 
-def _readable(path: Path) -> bool:
-    """292: whether a kept file can be read at all (one gone meanwhile can: nothing is there to keep); a file held by
-    another process for a moment cannot, and is not taken for a damaged one."""
-    try:
-        path.read_bytes()
-    except FileNotFoundError:
-        return True
-    except OSError:
-        return False
-    return True
-
-
 def save(provider: str, request_hash: str, answer: dict[str, Any], *, model: str | None,
          asked_at: str | None) -> Outcome:
     """Keeps an answer (the call log's saved response: `response`, `model`, tokens, `cost_usd`) asked at `asked_at`
@@ -161,10 +149,19 @@ def save(provider: str, request_hash: str, answer: dict[str, Any], *, model: str
     try:
         if not path.exists() and jsonfile.write_atomic(path, record, keep_existing=True):
             return KEPT
-        kept = load(provider, request_hash)  # kept before, or by another process since the look above
-        if kept is None and not _readable(path):  # 292: held for a moment, not damaged: never replaced unseen
-            log.warning("the kept answer %s cannot be read now; it is not replaced, a later answer tries again", path)
+        try:  # kept before, or by another process since the look above; 292: read once, and that read decides
+            text = path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            kept = None  # gone meanwhile: nothing there to keep
+        except OSError as exc:  # held for a moment, not damaged: never replaced unseen
+            log.warning("the kept answer %s cannot be read now (%s: %s); it is not replaced, a later answer tries again",
+                        path, type(exc).__name__, exc)
             return FAILED
+        else:
+            try:
+                kept = _checked(json.loads(text), path, provider, request_hash)
+            except ValueError:
+                kept = _checked(None, path, provider, request_hash)
         if kept is not None and not later(when, asked(kept)):
             return NEWER
         jsonfile.write_atomic(path, record)
@@ -190,14 +187,18 @@ def load(provider: str, request_hash: str) -> dict[str, Any] | None:
         return None
     if not present:
         return None
-    kept = jsonfile.read_tolerant(path)  # an unreadable file is logged there
+    return _checked(jsonfile.read_tolerant(path), path, provider, request_hash)  # an unreadable file is logged there
+
+
+def _checked(kept: object, path: Path, provider: str, request_hash: str) -> dict[str, Any] | None:
+    """The kept file's content when it is its question's sound answer; otherwise None, named in the log."""
     sound = (isinstance(kept, dict) and kept.get("provider") == provider and kept.get("request_hash") == request_hash
              and _sound_answer(kept.get("answer")) and (kept.get("model") is None or isinstance(kept["model"], str))
              and (kept.get("asked_at") is None or asked(kept) is not None))
     if not sound:
         log.warning("the kept answer %s is not used (damaged, or not its question's); the next answer replaces it", path)
         return None
-    return kept
+    return kept  # type: ignore[return-value]  # a dict: `sound` checked it
 
 
 def import_stores(paths: Iterable[Path], *, provider_names: tuple[str, ...] = ("openai",)) -> dict[str, Any]:

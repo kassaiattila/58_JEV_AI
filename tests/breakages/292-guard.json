@@ -28,7 +28,7 @@
   {
    "id": "kind-versions-record",
    "file": "jav/runtime/backup.py",
-   "old": " or parts[-1].startswith(\"_\") or",
+   "old": " or parts[-1] == jev.MODEL_VERSIONS_FILE or",
    "new": " or",
    "tests": [
     "tests/test_backup_answers_292.py"
@@ -38,7 +38,7 @@
   {
    "id": "kind-too-large",
    "file": "jav/runtime/backup.py",
-   "old": " or \"too_large\" in parts[:-1]:",
+   "old": " or jev.TOO_LARGE_DIR in parts[:-1]:",
    "new": ":",
    "tests": [
     "tests/test_backup_answers_292.py"
@@ -88,7 +88,7 @@
   {
    "id": "lost-unreadable-passed",
    "file": "jav/runtime/backup.py",
-   "old": "        except (OSError, ValueError, zipfile.BadZipFile) as exc:\n            log.warning(\"backup: the saved answers' archive",
+   "old": "        except (ValueError, zipfile.BadZipFile) as exc:\n            log.warning(\"backup: the saved answers' archive",
    "new": "        except KeyError as exc:\n            log.warning(\"backup: the saved answers' archive",
    "tests": [
     "tests/test_backup_answers_292.py"
@@ -168,8 +168,8 @@
   {
    "id": "held-file-never-replaced",
    "file": "jav/core/answer_store.py",
-   "old": "        if kept is None and not _readable(path):",
-   "new": "        if False:",
+   "old": "        except OSError as exc:  # held for a moment, not damaged: never replaced unseen",
+   "new": "        except KeyError as exc:  # held for a moment, not damaged: never replaced unseen",
    "tests": [
     "tests/test_answer_store_followup_292.py"
    ],
@@ -185,6 +185,86 @@
     "tests/test_answer_store_latest_291.py"
    ],
    "why": "the answer folder reads stamps with the shared clock"
+  },
+  {
+   "id": "unsure-kept-here",
+   "file": "jav/runtime/backup.py",
+   "old": "set(lost.values()) | set(unsure)\n",
+   "new": "set(lost.values())\n",
+   "tests": [
+    "tests/test_backup_answers_292.py"
+   ],
+   "why": "a backup whose archive cannot be read now is kept from that run's pruning"
+  },
+  {
+   "id": "unsure-named",
+   "file": "jav/runtime/backup.py",
+   "old": "            unsure.append(candidate.name)\n",
+   "new": "",
+   "tests": [
+    "tests/test_backup_answers_292.py"
+   ],
+   "why": "a backup whose archive cannot be read now is named"
+  },
+  {
+   "id": "unsure-kept-there",
+   "file": "jav/runtime/backup.py",
+   "old": "protect=protect | set(lost.values()) | set(unsure)",
+   "new": "protect=protect | set(lost.values())",
+   "tests": [
+    "tests/test_backup_answers_292.py"
+   ],
+   "why": "the second place keeps a backup it cannot read now from that run's pruning"
+  },
+  {
+   "id": "cli-says-unsure",
+   "file": "jav/cli/maintenance_cli.py",
+   "old": "        for name in place.get(\"answers_unsure\") or []:",
+   "new": "        for name in []:",
+   "tests": [
+    "tests/test_backup_answers_292.py"
+   ],
+   "why": "the command says a backup that could not be read now"
+  },
+  {
+   "id": "cli-second-place-said",
+   "file": "jav/cli/maintenance_cli.py",
+   "old": "((m, \"here\"), (copy or {}, \"at the second place\"))",
+   "new": "((m, \"here\"),)",
+   "tests": [
+    "tests/test_backup_answers_292.py"
+   ],
+   "why": "the command says a kind gone at the second place"
+  },
+  {
+   "id": "cli-exit-3-second-place",
+   "file": "jav/cli/maintenance_cli.py",
+   "old": " or (copy or {}).get(\"answers_lost\") else 0",
+   "new": " else 0",
+   "tests": [
+    "tests/test_backup_answers_292.py"
+   ],
+   "why": "the command ends with 3 when only the second place tells a loss"
+  },
+  {
+   "id": "gone-meanwhile-written",
+   "file": "jav/core/answer_store.py",
+   "old": "            kept = None  # gone meanwhile: nothing there to keep",
+   "new": "            return FAILED  # gone meanwhile: nothing there to keep",
+   "tests": [
+    "tests/test_answer_store_followup_292.py"
+   ],
+   "why": "a kept file gone between the look and the read is written"
+  },
+  {
+   "id": "chain-later-row-guard",
+   "file": "jav/core/calls.py",
+   "old": "or origin >= row_id:",
+   "new": "or origin == row_id:",
+   "tests": [
+    "tests/test_answer_store_followup_292.py"
+   ],
+   "why": "a note naming a later row has no asking time"
   }
  ]
 }
