@@ -1,0 +1,320 @@
+{
+ "meta": {
+  "stage": "292",
+  "branch": "answers-guard-292",
+  "note": "Plan 292: the backup counts the saved answers by kind, tells a kind gone and keeps its newest holder from pruning here and at the second location; the 291 review's leftovers."
+ },
+ "breakages": [
+  {
+   "id": "kind-jev",
+   "file": "jav/runtime/backup.py",
+   "old": "    if len(parts) == 1:\n        return \"jev\"",
+   "new": "    if len(parts) == 1:\n        return \"root\"",
+   "tests": [
+    "tests/test_backup_answers_292.py"
+   ],
+   "why": "JEV's answers in the folder itself are their own kind"
+  },
+  {
+   "id": "kind-gpt-provider",
+   "file": "jav/runtime/backup.py",
+   "old": "        return f\"{parts[0]}/{parts[1]}\"",
+   "new": "        return parts[0]",
+   "tests": [
+    "tests/test_backup_answers_292.py"
+   ],
+   "why": "the kept GPT answers are a kind per provider"
+  },
+  {
+   "id": "kind-versions-record",
+   "file": "jav/runtime/backup.py",
+   "old": " or parts[-1] == config.CACHE_VERSIONS_FILE or",
+   "new": " or",
+   "tests": [
+    "tests/test_backup_answers_292.py"
+   ],
+   "why": "the model versions record is no answer"
+  },
+  {
+   "id": "kind-too-large",
+   "file": "jav/runtime/backup.py",
+   "old": " or config.CACHE_TOO_LARGE_DIR in parts[:-1]:",
+   "new": ":",
+   "tests": [
+    "tests/test_backup_answers_292.py"
+   ],
+   "why": "the too-large marks are no answers"
+  },
+  {
+   "id": "kinds-recorded",
+   "file": "jav/runtime/backup.py",
+   "old": "            entry[\"answers\"] = _answer_kinds(target)",
+   "new": "            entry[\"answers\"] = {}",
+   "tests": [
+    "tests/test_backup_answers_292.py"
+   ],
+   "why": "the archive's answers are counted by kind"
+  },
+  {
+   "id": "lost-detected",
+   "file": "jav/runtime/backup.py",
+   "old": "            if n > 0 and not now.get(k) and k not in lost:",
+   "new": "            if False:",
+   "tests": [
+    "tests/test_backup_answers_292.py"
+   ],
+   "why": "a kind an earlier backup holds but the new one lacks is told"
+  },
+  {
+   "id": "lost-newest-holder",
+   "file": "jav/runtime/backup.py",
+   "old": "            if n > 0 and not now.get(k) and k not in lost:",
+   "new": "            if n > 0 and not now.get(k):",
+   "tests": [
+    "tests/test_backup_answers_292.py"
+   ],
+   "why": "the newest holder is named"
+  },
+  {
+   "id": "lost-skips-failed",
+   "file": "jav/runtime/backup.py",
+   "old": "        if manifest.get(\"ok\") is False:\n            continue  # a failed backup is no holder",
+   "new": "        if False:\n            continue  # a failed backup is no holder",
+   "tests": [
+    "tests/test_backup_answers_292.py"
+   ],
+   "why": "a failed backup is no holder"
+  },
+  {
+   "id": "lost-unreadable-passed",
+   "file": "jav/runtime/backup.py",
+   "old": "        except (ValueError, zipfile.BadZipFile) as exc:\n            log.warning(\"backup: the saved answers' archive",
+   "new": "        except KeyError as exc:\n            log.warning(\"backup: the saved answers' archive",
+   "tests": [
+    "tests/test_backup_answers_292.py"
+   ],
+   "why": "an archive that cannot be read is passed over for an older holder"
+  },
+  {
+   "id": "local-holder-kept",
+   "file": "jav/runtime/backup.py",
+   "old": "        protect = {d for d in keep_for.values() if d} | set(lost.values())",
+   "new": "        protect = {d for d in keep_for.values() if d}",
+   "tests": [
+    "tests/test_backup_answers_292.py"
+   ],
+   "why": "the newest holder is kept from pruning"
+  },
+  {
+   "id": "copy-holder-kept",
+   "file": "jav/runtime/backup.py",
+   "old": "protect=protect | set(lost.values())",
+   "new": "protect=protect",
+   "tests": [
+    "tests/test_backup_answers_292.py"
+   ],
+   "why": "the second location keeps its own newest holder"
+  },
+  {
+   "id": "copy-told-what-is-held",
+   "file": "jav/runtime/backup.py",
+   "old": "answers_now=manifest.get(\"answers_now\"))",
+   "new": "answers_now=None)",
+   "tests": [
+    "tests/test_backup_answers_292.py"
+   ],
+   "why": "the second location is told the kinds the backup holds"
+  },
+  {
+   "id": "failed-archive-claims-no-loss",
+   "file": "jav/runtime/backup.py",
+   "old": "        held_now = None if answers_dir is None or (answers is not None and answers[\"integrity\"] != \"ok\") else (",
+   "new": "        held_now = None if answers_dir is None else (",
+   "tests": [
+    "tests/test_backup_answers_292.py"
+   ],
+   "why": "an archive that failed claims no loss"
+  },
+  {
+   "id": "emptied-folder-loses-all",
+   "file": "jav/runtime/backup.py",
+   "old": "answers.get(\"answers\", {}) if answers is not None else {})",
+   "new": "answers.get(\"answers\", {}) if answers is not None else None)",
+   "tests": [
+    "tests/test_backup_answers_292.py"
+   ],
+   "why": "a folder emptied whole loses every kind"
+  },
+  {
+   "id": "cli-says-a-kind-gone",
+   "file": "jav/cli/maintenance_cli.py",
+   "old": "        for answer_kind, holder in (place.get(\"answers_lost\") or {}).items():",
+   "new": "        for answer_kind, holder in {}.items():",
+   "tests": [
+    "tests/test_backup_answers_292.py"
+   ],
+   "why": "the command says a kind gone"
+  },
+  {
+   "id": "cli-exit-3-for-a-kind-gone",
+   "file": "jav/cli/maintenance_cli.py",
+   "old": "m.get(\"warnings\") or m.get(\"answers_lost\") or",
+   "new": "m.get(\"warnings\") or",
+   "tests": [
+    "tests/test_backup_answers_292.py"
+   ],
+   "why": "the command ends with 3 when a kind is gone"
+  },
+  {
+   "id": "held-file-never-replaced",
+   "file": "jav/core/answer_store.py",
+   "old": "        except OSError as exc:  # held for a moment, not damaged: never replaced unseen",
+   "new": "        except KeyError as exc:  # held for a moment, not damaged: never replaced unseen",
+   "tests": [
+    "tests/test_answer_store_followup_292.py"
+   ],
+   "why": "a kept file held for a moment is never replaced unseen"
+  },
+  {
+   "id": "clock-shared-stamp",
+   "file": "jav/core/answer_store.py",
+   "old": "        return parse_stamp(stamp)",
+   "new": "        return datetime.fromisoformat(stamp)",
+   "tests": [
+    "tests/test_answer_store_followup_292.py",
+    "tests/test_answer_store_latest_291.py"
+   ],
+   "why": "the answer folder reads stamps with the shared clock"
+  },
+  {
+   "id": "unsure-kept-here",
+   "file": "jav/runtime/backup.py",
+   "old": "set(lost.values()) | set(unsure)\n",
+   "new": "set(lost.values())\n",
+   "tests": [
+    "tests/test_backup_answers_292.py"
+   ],
+   "why": "a backup whose archive cannot be read now is kept from that run's pruning"
+  },
+  {
+   "id": "unsure-named",
+   "file": "jav/runtime/backup.py",
+   "old": "pruning\", archive, type(exc).__name__, exc)\n            unsure.append(candidate.name)\n",
+   "new": "pruning\", archive, type(exc).__name__, exc)\n",
+   "tests": [
+    "tests/test_backup_answers_292.py"
+   ],
+   "why": "a backup whose archive cannot be read now is named"
+  },
+  {
+   "id": "unsure-kept-there",
+   "file": "jav/runtime/backup.py",
+   "old": "protect=protect | set(lost.values()) | set(unsure)",
+   "new": "protect=protect | set(lost.values())",
+   "tests": [
+    "tests/test_backup_answers_292.py"
+   ],
+   "why": "the second place keeps a backup it cannot read now from that run's pruning"
+  },
+  {
+   "id": "cli-says-unsure",
+   "file": "jav/cli/maintenance_cli.py",
+   "old": "        for name in place.get(\"answers_unsure\") or []:",
+   "new": "        for name in []:",
+   "tests": [
+    "tests/test_backup_answers_292.py"
+   ],
+   "why": "the command says a backup that could not be read now"
+  },
+  {
+   "id": "cli-second-place-said",
+   "file": "jav/cli/maintenance_cli.py",
+   "old": "((m, \"here\"), (copy or {}, \"at the second place\"))",
+   "new": "((m, \"here\"),)",
+   "tests": [
+    "tests/test_backup_answers_292.py"
+   ],
+   "why": "the command says a kind gone at the second place"
+  },
+  {
+   "id": "cli-exit-3-second-place",
+   "file": "jav/cli/maintenance_cli.py",
+   "old": " or (copy or {}).get(\"answers_lost\") else 0",
+   "new": " else 0",
+   "tests": [
+    "tests/test_backup_answers_292.py"
+   ],
+   "why": "the command ends with 3 when only the second place tells a loss"
+  },
+  {
+   "id": "gone-meanwhile-written",
+   "file": "jav/core/answer_store.py",
+   "old": "            kept = None  # gone meanwhile: nothing there to keep",
+   "new": "            return FAILED  # gone meanwhile: nothing there to keep",
+   "tests": [
+    "tests/test_answer_store_followup_292.py"
+   ],
+   "why": "a kept file gone between the look and the read is written"
+  },
+  {
+   "id": "chain-later-row-guard",
+   "file": "jav/core/calls.py",
+   "old": "or origin >= row_id:",
+   "new": "or origin == row_id:",
+   "tests": [
+    "tests/test_answer_store_followup_292.py"
+   ],
+   "why": "a note naming a later row has no asking time"
+  },
+  {
+   "id": "no-text-is-damaged",
+   "file": "jav/core/answer_store.py",
+   "old": "        except ValueError:  # bytes that are no UTF-8 text",
+   "new": "        except KeyError:  # bytes that are no UTF-8 text",
+   "tests": [
+    "tests/test_answer_store_followup_292.py"
+   ],
+   "why": "a kept file that is no text is replaced as damaged"
+  },
+  {
+   "id": "save-checks-the-kept-file",
+   "file": "jav/core/answer_store.py",
+   "old": "                kept = _checked(json.loads(text), path, provider, request_hash)",
+   "new": "                kept = json.loads(text)",
+   "tests": [
+    "tests/test_answer_store_followup_292.py"
+   ],
+   "why": "a kept file that is no sound answer is replaced"
+  },
+  {
+   "id": "manifest-unreadable-named",
+   "file": "jav/runtime/backup.py",
+   "old": "possibly holding the answers\", candidate.name)\n            unsure.append(candidate.name)\n",
+   "new": "possibly holding the answers\", candidate.name)\n",
+   "tests": [
+    "tests/test_backup_answers_292.py"
+   ],
+   "why": "a holder whose manifest cannot be read is named"
+  },
+  {
+   "id": "copy-warns-a-kind-gone",
+   "file": "jav/runtime/backup.py",
+   "old": "        for answer_kind_, holder in lost.items():\n            log.warning(\"backup: the saved answers of kind %s are gone, while the backup %s at the second place",
+   "new": "        for answer_kind_, holder in {}.items():\n            log.warning(\"backup: the saved answers of kind %s are gone, while the backup %s at the second place",
+   "tests": [
+    "tests/test_backup_answers_292.py"
+   ],
+   "why": "the second place's lost kind is in the log"
+  },
+  {
+   "id": "refused-look-is-unsure",
+   "file": "jav/runtime/backup.py",
+   "old": "        try:  # a refused look (a stat the share or the permissions refuse) is \"cannot be read now\", never the run's end\n            present = archive.is_file()\n        except OSError as exc:",
+   "new": "        try:  # a refused look (a stat the share or the permissions refuse) is \"cannot be read now\", never the run's end\n            present = archive.is_file()\n        except KeyError as exc:",
+   "tests": [
+    "tests/test_backup_answers_292.py"
+   ],
+   "why": "a refused look at an older backup's archive never fails the backup"
+  }
+ ]
+}

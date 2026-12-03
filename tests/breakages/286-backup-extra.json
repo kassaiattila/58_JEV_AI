@@ -242,8 +242,8 @@
   {
    "id": "copy-told-what-was-left-out",
    "file": "jav/runtime/backup.py",
-   "old": "left_out=[w[\"folder\"] for w in manifest[\"warnings\"]])",
-   "new": "left_out=[])",
+   "old": "left_out=[w[\"folder\"] for w in manifest[\"warnings\"]],",
+   "new": "left_out=[],",
    "tests": [
     "tests/test_backup_extra_286.py"
    ],
@@ -262,8 +262,8 @@
   {
    "id": "last-good-not-the-new-backup",
    "file": "jav/runtime/backup.py",
-   "old": "and p.name != exclude\n",
-   "new": "\n",
+   "old": "and p.name != exclude\n                             and not _failed(p) and _kind(p) == kind)",
+   "new": "\n                             and not _failed(p) and _kind(p) == kind)",
    "tests": [
     "tests/test_backup_extra_286.py"
    ],
@@ -272,8 +272,8 @@
   {
    "id": "last-good-newest-first",
    "file": "jav/runtime/backup.py",
-   "old": "key=_order, reverse=True):",
-   "new": "key=_order):",
+   "old": "and _kind(p) == kind),\n                            key=_order, reverse=True):",
+   "new": "and _kind(p) == kind),\n                            key=_order):",
    "tests": [
     "tests/test_backup_extra_286.py"
    ],
@@ -373,7 +373,7 @@
   {
    "id": "exit-3-for-a-warning",
    "file": "jav/cli/maintenance_cli.py",
-   "old": "    return 3 if m.get(\"warnings\") else 0\n",
+   "old": "    return 3 if m.get(\"warnings\") or m.get(\"answers_lost\") or (copy or {}).get(\"answers_lost\") else 0\n",
    "new": "    return 0\n",
    "tests": [
     "tests/test_backup_extra_docs_285.py"
@@ -593,8 +593,8 @@
   {
    "id": "last-good-by-number",
    "file": "jav/runtime/backup.py",
-   "old": "key=_order, reverse=True):",
-   "new": "key=lambda p: p.name, reverse=True):",
+   "old": "and _kind(p) == kind),\n                            key=_order, reverse=True):",
+   "new": "and _kind(p) == kind),\n                            key=lambda p: p.name, reverse=True):",
    "tests": [
     "tests/test_backup_extra_286.py"
    ],

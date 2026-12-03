@@ -458,7 +458,8 @@ def cmd_store(args: argparse.Namespace) -> int:
 
 def cmd_backup(args: argparse.Namespace) -> int:
     """0: done; 1: the backup failed; 2: the copy to the second location failed; 3 (286): done, with a further
-    folder left out. `--check` (286) only checks the further folders: 0 when every one can be backed up, 1 if not."""
+    folder left out (292: or a kind of saved answer gone, its newest holder kept). `--check` (286) only checks the
+    further folders: 0 when every one can be backed up, 1 if not."""
     from jav.runtime import backup
     from jav.core import applog
 
@@ -492,11 +493,18 @@ def cmd_backup(args: argparse.Namespace) -> int:
         print(f"warning: {w['folder']} was left out: {w['detail']}{kept}")
     if m.get("warnings"):
         print(backup.EXTRA_DOCS_FIX)
+    for place, where in ((m, "here"), (copy or {}, "at the second place")):  # 292: a kind of saved answer gone
+        for answer_kind, holder in (place.get("answers_lost") or {}).items():
+            print(f"warning: the saved answers of kind {answer_kind} are gone; the backup {holder} {where} still holds"
+                  f" them ({backup.ANSWERS_ARCHIVE}) and is kept from pruning: unpack it into runs/cache/")
+        for name in place.get("answers_unsure") or []:
+            print(f"warning: the saved answers of the backup {name} {where} could not be read now; it is kept from this"
+                  " run's pruning")
     if not m["ok"]:
         return 1
     if copy and not copy["ok"]:
         return 2
-    return 3 if m.get("warnings") else 0
+    return 3 if m.get("warnings") or m.get("answers_lost") or (copy or {}).get("answers_lost") else 0
 
 
 def _check_further_folders() -> int:

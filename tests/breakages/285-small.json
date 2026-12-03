@@ -128,8 +128,8 @@
   {
    "id": "extra-docs-relative-names",
    "file": "jav/runtime/backup.py",
-   "old": "        return _zip([(p, p.relative_to(folder).as_posix()) for p in found], target,",
-   "new": "        return _zip([(p, p.as_posix()) for p in found], target,",
+   "old": "        entry = _zip([(p, p.relative_to(folder).as_posix()) for p in found], target,\n                     f\"{folder} (further internal documents)\")",
+   "new": "        entry = _zip([(p, p.as_posix()) for p in found], target,\n                     f\"{folder} (further internal documents)\")",
    "tests": [
     "tests/test_backup_extra_docs_285.py"
    ],

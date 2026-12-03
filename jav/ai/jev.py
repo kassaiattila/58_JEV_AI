@@ -56,14 +56,14 @@ from typesafe_sdk import Choice, Noul, Score, SystemOneResponse, TypeSafeClient,
 from pydantic import ValidationError
 
 from jav.core import store
-from jav.core.config import CACHE_DIR, JEV_ALIAS_TTL_H, JEV_CACHE_VERSION, JEV_MODEL, JEV_RETRY, JEV_USD_PER_MTOK, MissingAPIKeyError, make_client
+from jav.core.config import CACHE_DIR, CACHE_TOO_LARGE_DIR, CACHE_VERSIONS_FILE, JEV_ALIAS_TTL_H, JEV_CACHE_VERSION, JEV_MODEL, JEV_RETRY, JEV_USD_PER_MTOK, MissingAPIKeyError, make_client
 from jav.ai.models import JevCall
 from jav.core import observability  # 231 (E4): the calls are timed through one helper
 
 Question = Choice | Noul | Score
 CACHE_VERSION = JEV_CACHE_VERSION  # configs/models.json - bumping it invalidates every cache key
-MODEL_VERSIONS_FILE = "_model_versions.json"  # in the cache folder: alias -> {model, resolved_at}
-TOO_LARGE_DIR = "too_large"  # 200: in the cache folder, the keys of requests refused for the token limit
+MODEL_VERSIONS_FILE = CACHE_VERSIONS_FILE  # in the cache folder: alias -> {model, resolved_at}
+TOO_LARGE_DIR = CACHE_TOO_LARGE_DIR  # 200: in the cache folder, the keys of requests refused for the token limit
 TOKEN_LIMIT_MARK = "max_tokens_exceeded"  # the service's error type for a request over its token limit
 _CONCRETE_MODEL = re.compile(r"^jev-\d+\.\d+\.\d+$")
 # The probe: the smallest valid request; only the answer's `model` field is needed from it.
