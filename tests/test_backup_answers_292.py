@@ -219,3 +219,22 @@ def test_an_archive_that_cannot_be_read_now_is_kept_from_that_run_s_pruning(db, 
     assert f"warning: the saved answers of the backup {only} here could not be read now" in capsys.readouterr().out
     monkeypatch.setattr(backup, "_answer_kinds", read)
     assert backup.backup(out_root=root, keep=1)["answers_lost"] == {"jev": only}  # read again: the loss is told
+
+
+def test_the_second_place_keeps_a_backup_it_cannot_read_now(db, monkeypatch) -> None:
+    second = db / "nas"
+    _answers(config.CACHE_DIR)
+    first = Path(backup.backup(out_root=db / "local", keep=1, copy_to=second)["dir"]).name
+    _drop_jev(config.CACHE_DIR)
+    read = backup._answer_kinds
+
+    def refused_there(archive: Path):
+        if second in archive.parents:
+            raise PermissionError("invented: the share refused the read")
+        return read(archive)
+
+    monkeypatch.setattr(backup, "_answer_kinds", refused_there)
+    (db / "fresh-local" / first).mkdir(parents=True)  # a new backup of the same second takes another name there
+    m = backup.backup(out_root=db / "fresh-local", keep=1, copy_to=second)
+    assert m["copy"]["ok"] and m["copy"]["answers_lost"] == {} and m["copy"]["answers_unsure"] == [first]
+    assert first in _names(second)  # it may be the only holder: kept from that run's pruning

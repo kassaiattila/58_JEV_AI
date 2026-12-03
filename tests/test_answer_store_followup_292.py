@@ -9,6 +9,7 @@ Stand-in calls and invented stores only; every test has its own temporary answer
 """
 
 import json
+import logging
 import sqlite3
 from contextlib import closing
 from datetime import datetime, timezone
@@ -111,7 +112,7 @@ def test_stamps_with_and_without_an_offset_compare_as_moments() -> None:
     assert save("a second later", "2026-12-03T05:02:01+00:00") == answer_store.REPLACED
 
 
-def test_a_kept_file_that_cannot_be_read_for_a_moment_is_never_replaced(monkeypatch) -> None:
+def test_a_kept_file_that_cannot_be_read_for_a_moment_is_never_replaced(monkeypatch, caplog) -> None:
     assert answer_store.save("openai", KEY, {"response": {"value": "kept"}}, model=None,
                              asked_at=RESERVED) == answer_store.KEPT
     before = _kept_file().read_bytes()
@@ -126,9 +127,11 @@ def test_a_kept_file_that_cannot_be_read_for_a_moment_is_never_replaced(monkeypa
 
     monkeypatch.setattr(Path, "read_text", denied(Path.read_text))
     monkeypatch.setattr(Path, "read_bytes", denied(Path.read_bytes))
-    saved = answer_store.save("openai", KEY, {"response": {"value": "later"}}, model=None, asked_at=ANSWERED)
+    with caplog.at_level(logging.WARNING, logger="jav.core.answer_store"):
+        saved = answer_store.save("openai", KEY, {"response": {"value": "later"}}, model=None, asked_at=ANSWERED)
     monkeypatch.undo()
     assert saved == answer_store.FAILED and held.read_bytes() == before
+    assert any("cannot be read now" in r.getMessage() and "is not replaced" in r.getMessage() for r in caplog.records)
 
 
 def test_a_kept_file_gone_between_the_look_and_the_read_is_written(monkeypatch) -> None:
