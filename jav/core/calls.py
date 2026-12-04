@@ -396,9 +396,12 @@ def estimate_max_cost(*, input_bytes: int, max_output_tokens: int, usd_per_mtok:
 
 def set_budget(scope: str, provider: str, limit_usd: Decimal) -> None:
     """Opens the budget, or sets its limit anew. 289: by no more than is left of the overall budget (the rise only, for
-    one already open), else `OverallBudgetExceeded` and nothing changes."""
+    one already open), else `OverallBudgetExceeded` and nothing changes. 298 (review): the check and the write under one
+    write lock, so two budgets opened at the same moment (two run starts) are checked one after the other, the second
+    beside the first."""
     limit_usd = budget_amount(limit_usd)  # 294: refused by name before anything is read or compared
     with store.connect() as c:
+        store.begin_immediate(c)
         before = c.execute("SELECT limit_usd FROM budgets WHERE scope=? AND provider=?", (scope, provider)).fetchone()
         _within_overall(provider, limit_usd - (Decimal(before["limit_usd"]) if before else Decimal(0)))
         c.execute("INSERT INTO budgets(scope, provider, limit_usd, created_at) VALUES (?,?,?,?)"
@@ -407,9 +410,11 @@ def set_budget(scope: str, provider: str, limit_usd: Decimal) -> None:
 
 def ensure_budget(scope: str, provider: str, limit_usd: Decimal) -> None:
     """063: adds a budget only if there is none yet (to complete a half-finished run start; an existing one stays).
-    289: a new one by no more than is left of the overall budget. 294: its amount checked first (`budget_amount`)."""
+    289: a new one by no more than is left of the overall budget. 294: its amount checked first (`budget_amount`). 298:
+    the check and the write under one write lock, as `set_budget`'s."""
     limit_usd = budget_amount(limit_usd)
     with store.connect() as c:
+        store.begin_immediate(c)
         if c.execute("SELECT 1 FROM budgets WHERE scope=? AND provider=?", (scope, provider)).fetchone() is None:
             _within_overall(provider, Decimal(limit_usd))
         c.execute("INSERT INTO budgets(scope, provider, limit_usd, created_at) VALUES (?,?,?,?) ON CONFLICT(scope, provider) DO NOTHING",

@@ -281,6 +281,8 @@ def _budget_lines(rows: list[dict[str, Any]]) -> str:
         lines.append(f"{r['label']} ({r['budget']}): overall budget {total}")
         lines.append(f"  spent: {_usd(r['spent_here_usd'])} in the call log, {_usd(r['spent_elsewhere_usd'])} elsewhere, "
                      f"{_usd(r['corrections_usd'])} by correction; held for calls of unknown cost: {_usd(r['held_usd'])}")
+        lines.append(f"  reserved for queued and running runs (their budgets not spent yet): "
+                     f"{_usd(r['reserved_for_runs_usd'])}")  # 298
         if r["left_usd"] is not None:
             lines.append(f"  left: {_usd(r['left_usd'])}")
     return "\n".join(lines)

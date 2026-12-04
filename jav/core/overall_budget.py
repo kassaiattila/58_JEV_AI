@@ -13,7 +13,9 @@ what is left (`jav/core/calls.py`).
 - **Spent:** the known cost of every call in the work store's call log, per budget (`providers.budget_of`: OpenAI
   Decisions' calls count in OpenAI's), plus what was spent elsewhere (`overall_budget_elsewhere`, one row per call,
   never twice) and the corrections. **Held:** the reserved maximum of the calls whose cost is not known (reserved,
-  uncertain, failed or answered without a cost), as a run's budget counts them. **Left:** the amount less both.
+  uncertain, failed or answered without a cost), as a run's budget counts them. **Reserved for runs** (298, the
+  owner's decision of 2026-12-03): what the queued and running runs (the application's `runs` table) have not spent of
+  their budgets yet. **Left:** the amount less all three.
 - **Elsewhere:** a call made on another store is recorded when it closes (`record_call`), or later from that store's
   call log (`import_stores`), keyed by its run, step, attempt, provider and time, so a store copied from the work store
   (whose calls are already in the work store's log) adds nothing twice. A call whose cost is not known yet there (still
@@ -21,7 +23,8 @@ what is left (`jav/core/calls.py`).
   the call is settled (recorded again, or read again).
 - `not_counted()`: a stand-in round (the free estimate) neither checks nor records: it sends nothing.
 
-Money: `Decimal`, kept as text. Layer: shared core; it imports only the store, the providers, the versions and who acts.
+Money: `Decimal`, kept as text. Layer: shared core; it imports only the store, the providers, the versions and who acts;
+it reads the application's `runs` table by name (298), and a store without it holds nothing for runs.
 """
 
 from __future__ import annotations
@@ -288,18 +291,46 @@ def import_stores(paths: Iterable[Path]) -> dict[str, Any]:
             "estimates_left_out": found.estimates, "skipped": skipped}
 
 
+OPEN_RUNS = ("queued", "running")  # 298: the runs whose unspent budgets are held from what is left
+
+
+def _run_reservations(c: sqlite3.Connection) -> dict[str, Decimal]:
+    """298 (the owner's decision of 2026-12-03): per budget, what the queued and running runs have not spent of their
+    budgets yet (a run's budget less what its calls have committed, each call at its known cost or, unknown, its
+    reserved maximum; never below 0), so runs side by side never go past the overall budget together. A run's own
+    calls are checked against its own budget only (the overall budget is checked when a budget opens or rises), so a
+    running run is never refused what its budget holds. A store without runs holds nothing."""
+    if not store.has_table(c, "runs"):
+        return {}
+    marks = ",".join("?" * len(OPEN_RUNS))
+    rows = c.execute(f"SELECT b.scope, b.provider, b.limit_usd FROM budgets b JOIN runs r ON r.run_id = b.scope"
+                     f" WHERE r.status IN ({marks})", OPEN_RUNS).fetchall()
+    out: dict[str, Decimal] = {}
+    for row in rows:
+        budget = providers.budget_of(row["provider"])
+        members = providers.sharing(budget)
+        spent = c.execute(f"SELECT cost_usd, cost_known, max_cost_usd FROM invocations WHERE budget_scope=?"
+                          f" AND provider IN ({','.join('?' * len(members))})", (row["scope"], *members)).fetchall()
+        unspent = Decimal(row["limit_usd"]) - sum((_cost(r)[0] for r in spent), Decimal(0))
+        if unspent > 0:
+            out[budget] = out.get(budget, Decimal(0)) + unspent
+    return out
+
+
 def status(budget_id: str | None = None) -> list[dict[str, Any]]:
     """Per budget (one, or every one): the overall budget (None when not set) with its version, what is spent in the
-    work store's call log, elsewhere and by correction, what is held for calls of unknown cost, and what is left (None
-    without an overall budget)."""
+    work store's call log, elsewhere and by correction, what is held for calls of unknown cost, what the queued and
+    running runs have not spent of their budgets yet (298), and what is left (None without an overall budget)."""
     wanted = [_budget(budget_id)] if budget_id else budget_ids()
     if not store.STORE_PATH.is_file():
-        return [_row(b, None, {}, [], [], []) for b in wanted]
+        return [_row(b, None, {}, [], [], [], Decimal(0)) for b in wanted]
     with _work() as c:
+        store.begin_read(c)  # 298 (review): one snapshot, so a call made meanwhile is in both reads or in neither
         calls = c.execute("SELECT provider, status, cost_usd, cost_known, max_cost_usd FROM invocations").fetchall()
         elsewhere = c.execute("SELECT budget_id, usd, known FROM overall_budget_elsewhere").fetchall()
         corrections = c.execute("SELECT * FROM overall_budget_corrections ORDER BY id DESC").fetchall()
         history = c.execute("SELECT * FROM overall_budget_versions ORDER BY budget_id, version DESC").fetchall()
+        reserved = _run_reservations(c)
     spent: dict[tuple[str, bool], Decimal] = {}
     for r in calls:
         usd, known = _cost(r)
@@ -307,11 +338,11 @@ def status(budget_id: str | None = None) -> list[dict[str, Any]]:
         spent[key] = spent.get(key, Decimal(0)) + usd
     return [_row(b, next((h for h in history if h["budget_id"] == b and h["state"] == versions.ACTIVE), None), spent,
                  [e for e in elsewhere if e["budget_id"] == b], [k for k in corrections if k["budget_id"] == b],
-                 [h for h in history if h["budget_id"] == b]) for b in wanted]
+                 [h for h in history if h["budget_id"] == b], reserved.get(b, Decimal(0))) for b in wanted]
 
 
 def _row(budget_id: str, active: Any, spent: dict[tuple[str, bool], Decimal], elsewhere: list[Any],
-         corrections: list[Any], history: list[Any]) -> dict[str, Any]:
+         corrections: list[Any], history: list[Any], runs: Decimal) -> dict[str, Any]:
     here = spent.get((budget_id, True), Decimal(0))
     held = spent.get((budget_id, False), Decimal(0)) + sum((Decimal(e["usd"]) for e in elsewhere if not e["known"]),
                                                            Decimal(0))
@@ -321,7 +352,8 @@ def _row(budget_id: str, active: Any, spent: dict[tuple[str, bool], Decimal], el
     return {"budget": budget_id, "label": providers.label(budget_id),
             "total_usd": total, "version": active["version"] if active is not None else None,
             "spent_here_usd": here, "spent_elsewhere_usd": away, "corrections_usd": fixed, "held_usd": held,
-            "left_usd": None if total is None else total - here - away - fixed - held,
+            "reserved_for_runs_usd": runs,
+            "left_usd": None if total is None else total - here - away - fixed - held - runs,
             "history": [{"version": h["version"], "state": h["state"], "usd": Decimal(h["usd"]), "note": h["note"],
                          "by": h["made_by"], "at": h["made_at"]} for h in history],
             "corrections": [{"usd": Decimal(k["usd"]), "note": k["note"], "by": k["made_by"], "at": k["made_at"]}

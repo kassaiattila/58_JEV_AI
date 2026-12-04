@@ -790,6 +790,15 @@ def table_marks(c: sqlite3.Connection, spec: dict[str, str | None]) -> list[Any]
     return out
 
 
+def begin_read(c: sqlite3.Connection) -> None:
+    """298: one snapshot for the several reads of a block, so a write another connection commits meanwhile is seen by
+    all of them or by none (the store is in WAL mode: the readers do not wait for the writer). Inside an enclosing
+    transaction (a shared session's block under a write lock, a savepoint) it does nothing: that transaction already
+    reads one state. The snapshot ends with the block (`connect()` commits; a read-only connection closes)."""
+    if not c.in_transaction:
+        c.execute("BEGIN")
+
+
 def begin_immediate(c: sqlite3.Connection) -> None:
     """Write lock at the start of the block, before the first read (066 Á32): this way read–decide–write does not
     interleave even between two parallel calls. Any work not yet committed is committed first (like the end of a
