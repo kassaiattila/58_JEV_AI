@@ -88,8 +88,8 @@
   {
    "id": "own-calls-by-budget",
    "file": "jav/core/overall_budget.py",
-   "old": "    rows = c.execute(\"SELECT cost_usd, cost_known, max_cost_usd FROM invocations WHERE budget_scope=?\"\n",
-   "new": "    rows = c.execute(\"SELECT cost_usd, cost_known, max_cost_usd FROM invocations WHERE run_id=?\"\n",
+   "old": "    rows = c.execute(\"SELECT id, cost_usd, cost_known, max_cost_usd FROM invocations WHERE budget_scope=?\"\n",
+   "new": "    rows = c.execute(\"SELECT id, cost_usd, cost_known, max_cost_usd FROM invocations WHERE run_id=?\"\n",
    "tests": [
     "tests/test_overall_budget_runs_298.py::test_a_run_subtracts_only_its_own_calls"
    ],

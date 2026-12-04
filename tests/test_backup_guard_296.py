@@ -53,6 +53,17 @@ def test_a_removal_leftover_whose_look_is_refused_is_named_and_left(tmp_path, mo
     assert (root / LEFT).exists()
 
 
+def test_a_leftover_this_run_already_tried_is_named_once_when_its_look_is_refused(tmp_path, monkeypatch) -> None:
+    """300 (T-mentes-uto-296): a removal's leftover whose sweep already failed in this run (`_remove` -> `_sweep` named
+    it) is not looked at again, so a refused look does not name it a second time (the command said it twice)."""
+    root = tmp_path / "local"
+    (root / LEFT).mkdir(parents=True)
+    _refuse_look(monkeypatch, {LEFT})
+    stuck = [LEFT]
+    assert backup._leftovers(root, stuck) == [] and stuck == [LEFT]
+    assert (root / LEFT).exists()
+
+
 def test_a_refused_look_at_a_leftover_never_fails_a_good_backup(db, monkeypatch) -> None:
     root = db / "local"
     (root / LEFT).mkdir(parents=True)

@@ -129,7 +129,9 @@ def budget_amount(value: Decimal | str | float | int) -> Decimal:
     log's openings, every budget option's type (`usd_option`) and the commands' entry use it, before any comparison (a
     NaN cannot be compared: Python's `Decimal` raises on it). An overall budget a person types is read by
     `overall_budget` (thousands separators and a decimal comma too), and the service's run settings by their own
-    checks, each with its own named error."""
+    checks, each with its own named error. 300 (the owner's decision of 2026-12-03): it is not built on
+    `values.stored_decimal`, which reads only a plain decimal and so refuses ".5" and "+1"; those are clear amounts a
+    person may type, and they stay accepted."""
     try:
         amount = Decimal(str(value))
     except (InvalidOperation, ValueError):

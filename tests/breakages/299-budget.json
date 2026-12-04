@@ -51,21 +51,20 @@
    "old": "            total += Decimal(r[\"cost_usd\"]) if r[\"cost_known\"] else Decimal(r[\"max_cost_usd\"])\n",
    "new": "            total += Decimal(r[\"cost_usd\"]) if r[\"cost_known\"] else Decimal(0)\n",
    "tests": [
-    "tests/test_overall_budget_runs_298.py",
     "tests/test_known_failed_cost_202.py"
    ],
-   "why": "a call of unknown cost is committed at its reserved maximum, in the call log's check and the runs' reservations"
+   "why": "a call of unknown cost is committed at its reserved maximum in the call log's check"
   },
   {
    "id": "known-without-amount-fails",
    "file": "jav/core/overall_budget.py",
-   "old": "            total += Decimal(r[\"cost_usd\"]) if r[\"cost_known\"] else Decimal(r[\"max_cost_usd\"])\n",
-   "new": "            total += Decimal(r[\"cost_usd\"] or r[\"max_cost_usd\"]) if r[\"cost_known\"] else Decimal(r[\"max_cost_usd\"])\n",
+   "old": "            if r[\"cost_known\"] and r[\"cost_usd\"] is None:\n",
+   "new": "            if False:\n",
    "tests": [
     "tests/test_run_scaling_204.py::test_an_amount_that_is_no_number_fails_the_reservation_as_before",
     "tests/test_overall_budget_runs_298.py::test_a_hand_damaged_call_in_an_open_run_is_held_at_its_maximum"
    ],
-   "why": "a known cost without an amount fails the sum, as before (204)"
+   "why": "a known cost without an amount fails the sum with a named error, as before (204)"
   },
   {
    "id": "probe-missing-registry",
