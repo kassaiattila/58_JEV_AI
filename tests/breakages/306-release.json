@@ -1,0 +1,40 @@
+{
+ "meta": {
+  "stage": "306",
+  "branch": "release-uto-306",
+  "note": "The 303 review's leftovers."
+ },
+ "breakages": [
+  {
+   "id": "no-case-keeps-earlier-result",
+   "file": "jav/evals/goldens.py",
+   "old": "            if not (row.get(\"refused\") or row.get(\"error\") or not row.get(\"cases\") or not row.get(\"answered\")):\n",
+   "new": "            if not (row.get(\"refused\") or row.get(\"error\") or (row.get(\"cases\") and not row.get(\"answered\"))):\n",
+   "tests": [
+    "tests/test_release_leftovers_306.py::test_a_round_whose_set_found_no_case_keeps_the_earlier_result"
+   ],
+   "why": "a round whose set found no case keeps the set's earlier result"
+  },
+  {
+   "id": "no-case-own-line",
+   "file": "jav/evals/goldens.py",
+   "old": "    if not_answered := unchecked(results, no_case=False)[\"none\"]:\n",
+   "new": "    if not_answered := unchecked(results)[\"none\"]:\n",
+   "tests": [
+    "tests/test_release_leftovers_306.py::test_a_set_that_found_no_case_is_named_on_its_own_line",
+    "tests/test_release_leftovers_306.py::test_a_round_whose_every_set_found_no_case_suggests_no_paid_round"
+   ],
+   "why": "a set that found no case is not offered a paid round"
+  },
+  {
+   "id": "added-nested-repository",
+   "file": "jav/devtools/lang_guard.py",
+   "old": "            if (root / rel).is_dir():  # 306 (T-release-uto-303): an added nested repository, listed as its folder (a\n",
+   "new": "            if False:  # 306 (T-release-uto-303): an added nested repository, listed as its folder (a\n",
+   "tests": [
+    "tests/test_release_leftovers_306.py::test_the_guard_passes_over_an_added_nested_repository"
+   ],
+   "why": "an added nested repository is no unreadable file"
+  }
+ ]
+}

@@ -78,8 +78,8 @@
   {
    "id": "unchecked-none-found",
    "file": "jav/evals/goldens.py",
-   "old": "for r in measured if not r.outcome.answered]",
-   "new": "for r in measured if False]",
+   "old": "                     if not r.outcome.answered and (no_case or r.outcome.cases)],",
+   "new": "                     if False and (no_case or r.outcome.cases)],",
    "tests": [
     "tests/test_release_guard_uto_287.py"
    ],

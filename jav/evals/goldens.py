@@ -604,13 +604,15 @@ def _result_text(golden: Golden, outcome: Outcome) -> str:
             f"{share}{missing}{failed}")
 
 
-def unchecked(results: list[Result]) -> dict[str, list[str]]:
+def unchecked(results: list[Result], *, no_case: bool = True) -> dict[str, list[str]]:
     """287 (the owner's report of 2026-12-02): the sets a round could not check. A free round answers only from earlier
     answers, so a set none of whose cases has one gets no result at all, and comparing it with an earlier round says
     nothing ("the same": nothing then, nothing now). `none`: no case has a result (or the set found no case, as the
-    type recognition without the legacy project); `partly`: some have none."""
+    type recognition without the legacy project); `partly`: some have none. 306: without `no_case`, `none` leaves out
+    the sets that found no case (the round says them on their own line: a paid round would find none either)."""
     measured = [r for r in results if not (r.outcome.refused or r.outcome.error)]  # a set that found no case: none
-    return {"none": [f"{r.golden.key} ({r.outcome.cases} cases)" for r in measured if not r.outcome.answered],
+    return {"none": [f"{r.golden.key} ({r.outcome.cases} cases)" for r in measured
+                     if not r.outcome.answered and (no_case or r.outcome.cases)],
             "partly": [f"{r.golden.key} ({r.outcome.without_result} of {r.outcome.cases})" for r in measured
                        if 0 < r.outcome.without_result < r.outcome.cases]}
 
@@ -704,9 +706,14 @@ def measure_round(selected: list[Golden], options: Options, *, runs_dir: Path | 
             results.append(Result(golden, outcome, raw, round(time.perf_counter() - t0, 1)))
             print(_result_text(golden, outcome), flush=True)
     head["unchecked"] = left = unchecked(results)
-    if left["none"]:
+    # 306 (T-release-uto-303): a set that found no case (the legacy golden sets out of reach) is said on its own line,
+    # as a paid round would find none either; the receipt's `unchecked` keeps it under `none`, as before
+    no_case = [r.golden.key for r in results if not (r.outcome.refused or r.outcome.error) and not r.outcome.cases]
+    if no_case:
+        print("\nFound no case (out of reach: is the legacy project reachable, JAV_LEGACY_ROOT?): " + ", ".join(no_case))
+    if not_answered := unchecked(results, no_case=False)["none"]:
         print("\nNot checked at all (no case has a result; a free round needs earlier answers, a paid round with a "
-              f"sub-budget measures it): {', '.join(left['none'])}")
+              f"sub-budget measures it): {', '.join(not_answered)}")
     if left["partly"]:
         print(f"Partly checked (cases without a result): {', '.join(left['partly'])}")
     lines = [head] + [{"key": r.golden.key, "layer": r.golden.layer, "owner": r.golden.owner,
@@ -733,7 +740,8 @@ def latest_results(runs_dir: Path | None = None) -> dict[str, dict[str, Any]]:
             continue
         head = rows[0]
         for row in rows[1:]:
-            if not (row.get("refused") or row.get("error") or (row.get("cases") and not row.get("answered"))):
+            # 306 (T-release-uto-303): a set that found no case measured nothing either, as `_exit_code` counts it
+            if not (row.get("refused") or row.get("error") or not row.get("cases") or not row.get("answered")):
                 latest[row["key"]] = {**row, "receipt": path.name, "commit": head.get("commit"),
                                       "clean": head.get("clean"), "engine": head.get("engine")}
     return latest
