@@ -312,8 +312,8 @@ def run(*, ui: bool = True, worktree: Path = WORKTREE, part: tuple[int, int] | N
         with preflight.full_run_lock():
             return _run(ui=ui, worktree=worktree, part=part, ui_part=ui_part)
     except lock.AlreadyRunning:
-        raise WorktreeError("another full test run, a before/after comparison or a breakage run is going on this "
-                            "machine; run one at a time") from None  # 295: a breakage run holds the lock too
+        raise WorktreeError(f"{preflight.FULL_RUN_HOLDERS} is going on this machine; run one at a time"
+                            ) from None  # 295: a breakage run holds the lock too (301: the holders named once)
 
 
 def _run(*, ui: bool, worktree: Path, part: tuple[int, int] | None,

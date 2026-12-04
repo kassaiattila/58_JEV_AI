@@ -207,8 +207,13 @@ def cmd_deps_audit(args: argparse.Namespace) -> int:
     return 0 if ok and current is not None and not current["errors"] else 1
 
 
-_HEAVY_RUN = ("a full test run, a breakage run or another comparison is going on this machine; run them one after the "
-              "other (side by side they slowed each other into test failures)")  # 295: a breakage run holds it too
+def _heavy_run() -> str:
+    """265 (R4-b): why a before/after comparison is refused beside another heavy run. 301 (T-eszkoz-or-uto-295): the
+    lock's holders named once (`preflight.FULL_RUN_HOLDERS`)."""
+    from jav.devtools import preflight
+
+    return (f"{preflight.FULL_RUN_HOLDERS} is going on this machine; run them one after the other (side by side they "
+            "slowed each other into test failures)")
 
 
 def cmd_before_after_snapshot(args: argparse.Namespace) -> int:
@@ -223,7 +228,7 @@ def cmd_before_after_snapshot(args: argparse.Namespace) -> int:
             counts = before_after.static_snapshot(Path(args.baseline), Path(args.work), Path(args.out),
                                                   items=not args.no_items, matches=args.matches)
     except lock.AlreadyRunning:
-        print(f"no snapshot: {_HEAVY_RUN}")
+        print(f"no snapshot: {_heavy_run()}")
         return 2
     except before_after.SnapshotError as exc:
         print(f"no snapshot: {exc}")
@@ -245,7 +250,7 @@ def cmd_before_after_replay(args: argparse.Namespace) -> int:
             result = before_after_replay.running_snapshot(Path(args.baseline), Path(args.work), Path(args.out), size=args.size,
                                                           jev_cache=Path(args.jev_cache) if args.jev_cache else None)
     except lock.AlreadyRunning:
-        print(f"no replay: {_HEAVY_RUN}")
+        print(f"no replay: {_heavy_run()}")
         return 2
     except before_after.SnapshotError as exc:
         print(f"no replay: {exc}")

@@ -56,9 +56,15 @@ UI_PREFIX = "ui/"  # 286: a test under it is the UI's, run with vitest
 NOTE = Path("runs") / "breakages" / "in-progress.json"  # 286: the original of the file a breakage is applied to
 RUN_LOCK = Path("runs") / "breakages" / "run.lock"
 KITS = Path("tests") / "breakages"  # 295: where the kits are kept; the start-up check reads every one
-HEAVY_RUN = ("a full test run, a before/after comparison or a breakage run in another folder holds this machine "
-             "(`test-worktree`, `preflight`); run the breakages after it: a full test run carries the uncommitted "
-             "changes, and with them a breakage applied at that moment")
+def heavy_run() -> str:
+    """295: why a breakage run is refused beside another heavy run. 301 (T-eszkoz-or-uto-295): the lock's holders named
+    once (`preflight.FULL_RUN_HOLDERS`); a function, so loading this module (the start-up check reads the kits through
+    it) never loads the start-up check."""
+    from jav.devtools import preflight
+
+    return (f"{preflight.FULL_RUN_HOLDERS} in another folder holds this machine (`test-worktree`, `preflight`); run the "
+            "breakages after it: a full test run carries the uncommitted changes, and with them a breakage applied at "
+            "that moment")
 TESTS_TIMEOUT_S = 15 * 60  # 286: one breakage's tests; a kit's sets take seconds, a looping breakage forever
 
 
@@ -146,7 +152,11 @@ def stale(breakages: Sequence[Breakage], root: Path = PROJECT_ROOT, *, dirty: Co
     out = []
     for b in breakages:
         path = root / b.file
-        text = _read(path) if path.is_file() else None
+        try:
+            text = _read(path) if path.is_file() else None
+        except (OSError, UnicodeDecodeError) as exc:  # 301 (T-eszkoz-or-uto-295): named, never a traceback
+            out.append(f"{b.id}: {b.file} cannot be read ({type(exc).__name__})")
+            continue
         count = -1 if text is None else text.count(b.old)
         if count == 0 and b.file in dirty and b.new and b.new not in b.old and b.new in text:
             out.append(f"{b.id}: its breakage seems left in {b.file} (its replacement is there, its line is not): "
@@ -286,7 +296,7 @@ def _tail(output: str, lines: int = 12) -> str:
 
 def _machine() -> contextlib.ExitStack:
     """295 (T-rontas-probasor-egyszerre): the machine's full test run lock, held for the whole breakage run, or
-    `BreakageError` (`HEAVY_RUN`) when another heavy run holds it. A full test run takes the same lock, so it is refused
+    `BreakageError` (`heavy_run`) when another heavy run holds it. A full test run takes the same lock, so it is refused
     while a breakage run goes."""
     from jav.devtools import preflight  # here: the start-up check reads the kits through this module
 
@@ -294,7 +304,7 @@ def _machine() -> contextlib.ExitStack:
     try:
         held.enter_context(preflight.full_run_lock())
     except lock.AlreadyRunning:
-        raise BreakageError(HEAVY_RUN) from None
+        raise BreakageError(heavy_run()) from None
     return held
 
 
