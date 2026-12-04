@@ -466,6 +466,7 @@ def cmd_backup(args: argparse.Namespace) -> int:
     folder left out (292: or a kind of saved answer gone, its newest holder kept; 293: or a backup that may hold saved
     answers could not be read now, kept from pruning while it cannot). `--check` (286) only checks the
     further folders: 0 when every one can be backed up, 1 if not."""
+    from jav.documents import native_results
     from jav.runtime import backup
     from jav.core import applog
 
@@ -502,8 +503,8 @@ def cmd_backup(args: argparse.Namespace) -> int:
     for place, where in ((m, "here"), (copy or {}, "at the second place")):  # 292: a kind of saved answer gone
         for answer_kind, holder in (place.get("answers_lost") or {}).items():
             # 305: the native reading's answers (`native/<kind>`) have their own archive and folder
-            into = ("store/native/provider_cache/" if answer_kind.startswith(backup.NATIVE_KIND_PREFIX)
-                    else "runs/cache/")
+            into = (f"store/{native_results.PROVIDER_CACHE.as_posix()}/"
+                    if answer_kind.startswith(backup.NATIVE_KIND_PREFIX) else "runs/cache/")
             print(f"warning: the saved answers of kind {answer_kind} are gone; the backup {holder} {where} still holds"
                   f" them ({backup.archive_of_kind(answer_kind)}) and is kept from pruning: unpack it into {into}")
         for name in place.get("answers_unsure") or []:

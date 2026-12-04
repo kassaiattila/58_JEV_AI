@@ -47,8 +47,9 @@ and that backup is kept from pruning, here and at the second place, by every bac
 earlier archives are read themselves, so a backup made before 292 counts too; one that cannot be read at that
 moment (its archive, a look at it, or its manifest while it holds an archive: a refused read, say at the second place)
 is named (`answers_unsure`) and kept from pruning while it cannot be read, since it may be the only holder (293: the
-command then ends with 3 too). To end it, unpack the named backup's archive into `runs/cache/` (or delete that
-backup by hand when the answers were removed on purpose). Only a kind gone whole is told: one cut down to a few
+command then ends with 3 too). To end it, unpack the named backup's archive into its folder: `answer-cache.zip`
+into `runs/cache/`, or for a `native/<kind>` (305) `native-answers.zip` into `store/native/provider_cache/` (or delete
+that backup by hand when the answers were removed on purpose). Only a kind gone whole is told: one cut down to a few
 answers (a few asked again after the folder emptied) is not.
 
 Restore (manual, after stopping the service and the worker): copy the saved `jav.sqlite` back under `store/`, the
@@ -353,7 +354,8 @@ def _local(root: Path, *, with_burr: bool, keep: int, docs_root: Path | None = N
         if native_answers is not None:
             files.append(native_answers)
         # 292: the kinds of answer held now (none when the folder is missing or empty); unknown when an archive
-        # failed; 305: the native answers' kinds too, as `native/<kind>`
+        # failed; 305: the native answers' kinds too, as `native/<kind>`. Either archive failing makes them all unknown,
+        # so the check waits until both can be read (that backup fails and prunes nothing meanwhile)
         held_now = None if answers_dir is None or any(x is not None and x["integrity"] != "ok"
                                                       for x in (answers, native_answers)) else {
             **(answers.get("answers", {}) if answers is not None else {}),

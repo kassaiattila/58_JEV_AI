@@ -76,13 +76,16 @@ def test_the_whole_native_folder_gone_is_told_kind_by_kind(db) -> None:
     assert m["ok"] and m["answers_lost"] == {"native/jev": first, "native/decisions": first}
 
 
-def test_a_native_kind_gone_is_kept_at_the_second_place_too(db) -> None:
+def test_a_native_kind_gone_is_kept_at_the_second_place_too(db, caplog) -> None:
     root, nas = db / "local", db / "nas"
     cache = _native(db)
     first = Path(backup.backup(out_root=root, keep=1, copy_to=nas)["dir"]).name
     (cache / "n1.json").unlink()
-    m = backup.backup(out_root=root, keep=1, copy_to=nas)
+    with caplog.at_level(logging.WARNING, logger="jav.runtime.backup"):
+        m = backup.backup(out_root=root, keep=1, copy_to=nas)
     assert m["copy"]["ok"] and m["copy"]["answers_lost"] == {"native/jev": first} and first in _names(nas)
+    there = [r.getMessage() for r in caplog.records if "at the second place" in r.getMessage()]
+    assert there and "native/jev" in there[0] and backup.NATIVE_ANSWERS_ARCHIVE in there[0]
 
 
 def test_the_backup_command_names_the_native_archive_and_folder(db, capsys) -> None:
@@ -136,3 +139,71 @@ def test_a_round_that_cannot_count_the_native_answers_says_why(tmp_path, monkeyp
     assert head["native_answers"] is None and head["native_answers_error"].endswith("PermissionError: refused")
     line = next(x for x in capsys.readouterr().out.splitlines() if x.startswith("The native reading's"))
     assert line.endswith("cannot be counted (" + head["native_answers_error"] + ")") and "see the log" not in line
+
+
+def test_a_jev_kind_gone_names_the_answers_folder_and_its_archive(db, caplog) -> None:
+    root = db / "local"
+    config.CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    (config.CACHE_DIR / "j1.json").write_text('{"answer": "invented"}', encoding="utf-8")
+    first = Path(backup.backup(out_root=root, keep=1)["dir"]).name
+    (config.CACHE_DIR / "j1.json").unlink()
+    with caplog.at_level(logging.WARNING, logger="jav.runtime.backup"):
+        assert backup.backup(out_root=root, keep=1)["answers_lost"] == {"jev": first}
+    said = next(r.getMessage() for r in caplog.records if "kind jev are gone" in r.getMessage())
+    assert str(config.CACHE_DIR) in said and backup.ANSWERS_ARCHIVE in said and "provider_cache" not in said
+
+
+def _refuse_native_walk(monkeypatch) -> None:
+    walk = backup._walk
+
+    def refused(folder):
+        if folder.name == "provider_cache":
+            raise PermissionError("refused")
+        return walk(folder)
+
+    monkeypatch.setattr(backup, "_walk", refused)
+
+
+def test_a_failed_native_archive_claims_no_loss_here_or_at_the_second_place(db, monkeypatch) -> None:
+    """The kinds held are unknown when the native archive failed, so no kind is claimed gone (the answers'
+    archive is fine): unpacking an old archive would be the wrong advice."""
+    root, nas = db / "local", db / "nas"
+    config.CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    (config.CACHE_DIR / "j1.json").write_text('{"answer": "invented"}', encoding="utf-8")
+    _native(db)
+    assert backup.backup(out_root=root, keep=1, copy_to=nas)["ok"]
+    _refuse_native_walk(monkeypatch)
+    m = backup.backup(out_root=root, keep=1, copy_to=nas)
+    assert m["ok"] is False and m["answers_now"] is None and m["answers_lost"] == {}
+    assert m["copy"]["answers_lost"] == {}
+
+
+def _both_archives_backup(db: Path, root: Path) -> str:
+    config.CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    (config.CACHE_DIR / "j1.json").write_text('{"answer": "invented"}', encoding="utf-8")
+    _native(db)
+    return Path(backup.backup(out_root=root, keep=1)["dir"]).name
+
+
+def test_a_damaged_answers_archive_does_not_hide_the_same_backup_s_native_kinds(db) -> None:
+    root = db / "local"
+    first = _both_archives_backup(db, root)
+    (root / first / backup.ANSWERS_ARCHIVE).write_bytes(b"not a zip")  # damaged; its native archive is fine
+    (db / "native" / "provider_cache" / "n1.json").unlink()
+    m = backup.backup(out_root=root, keep=1)
+    assert m["answers_lost"] == {"native/jev": first} and first in _names(root)
+
+
+def test_a_backup_whose_two_archives_cannot_be_read_is_named_once(db, monkeypatch) -> None:
+    root = db / "local"
+    first = _both_archives_backup(db, root)
+    kinds = backup._answer_kinds
+
+    def unreadable(archive):
+        if archive.parent.name == first:
+            raise PermissionError("refused")
+        return kinds(archive)
+
+    monkeypatch.setattr(backup, "_answer_kinds", unreadable)
+    m = backup.backup(out_root=root, keep=1)
+    assert m["answers_unsure"] == [first] and first in _names(root)

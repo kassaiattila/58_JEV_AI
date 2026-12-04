@@ -57,6 +57,56 @@
     "tests/test_native_answers_305.py::test_a_round_that_cannot_count_the_native_answers_says_why"
    ],
    "why": "a round that cannot count the native answers says why"
+  },
+  {
+   "id": "failed-native-archive-unknown",
+   "file": "jav/runtime/backup.py",
+   "old": "                                                      for x in (answers, native_answers)) else {\n",
+   "new": "                                                      for x in (answers,)) else {\n",
+   "tests": [
+    "tests/test_native_answers_305.py::test_a_failed_native_archive_claims_no_loss_here_or_at_the_second_place"
+   ],
+   "why": "a failed native archive makes the kinds held unknown, so no kind is claimed gone"
+  },
+  {
+   "id": "damaged-archive-passes-to-the-next",
+   "file": "jav/runtime/backup.py",
+   "old": "passed over\", archive,\n                            type(exc).__name__, exc)\n                continue\n",
+   "new": "passed over\", archive,\n                            type(exc).__name__, exc)\n                break\n",
+   "tests": [
+    "tests/test_native_answers_305.py::test_a_damaged_answers_archive_does_not_hide_the_same_backup_s_native_kinds"
+   ],
+   "why": "a damaged answers archive does not hide the same backup's native kinds"
+  },
+  {
+   "id": "unsure-named-once",
+   "file": "jav/runtime/backup.py",
+   "old": "                if candidate.name not in unsure:\n                    unsure.append(candidate.name)\n",
+   "new": "                unsure.append(candidate.name)\n",
+   "tests": [
+    "tests/test_native_answers_305.py::test_a_backup_whose_two_archives_cannot_be_read_is_named_once"
+   ],
+   "why": "a backup whose two archives cannot be read is named once"
+  },
+  {
+   "id": "second-place-names-the-archive",
+   "file": "jav/runtime/backup.py",
+   "old": "                        target_root, archive_of_kind(answer_kind_))\n",
+   "new": "                        target_root, ANSWERS_ARCHIVE)\n",
+   "tests": [
+    "tests/test_native_answers_305.py::test_a_native_kind_gone_is_kept_at_the_second_place_too"
+   ],
+   "why": "the second place's line names the native archive for a native kind"
+  },
+  {
+   "id": "local-line-names-the-folder",
+   "file": "jav/runtime/backup.py",
+   "old": "            folder = native_results.provider_cache_dir(src) if answer_kind_.startswith(NATIVE_KIND_PREFIX) else answers_dir\n",
+   "new": "            folder = native_results.provider_cache_dir(src)\n",
+   "tests": [
+    "tests/test_native_answers_305.py::test_a_jev_kind_gone_names_the_answers_folder_and_its_archive"
+   ],
+   "why": "the local line names the answers' folder for a plain kind"
   }
  ]
 }
