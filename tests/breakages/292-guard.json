@@ -58,8 +58,8 @@
   {
    "id": "lost-detected",
    "file": "jav/runtime/backup.py",
-   "old": "            if n > 0 and not now.get(k) and k not in lost:",
-   "new": "            if False:",
+   "old": "                if n > 0 and not now.get(prefix + k) and prefix + k not in lost:",
+   "new": "                if False:",
    "tests": [
     "tests/test_backup_answers_292.py"
    ],
@@ -68,8 +68,8 @@
   {
    "id": "lost-newest-holder",
    "file": "jav/runtime/backup.py",
-   "old": "            if n > 0 and not now.get(k) and k not in lost:",
-   "new": "            if n > 0 and not now.get(k):",
+   "old": "                if n > 0 and not now.get(prefix + k) and prefix + k not in lost:",
+   "new": "                if n > 0 and not now.get(prefix + k):",
    "tests": [
     "tests/test_backup_answers_292.py"
    ],
@@ -88,8 +88,8 @@
   {
    "id": "lost-unreadable-passed",
    "file": "jav/runtime/backup.py",
-   "old": "        except (ValueError, zipfile.BadZipFile) as exc:\n            log.warning(\"backup: the saved answers' archive",
-   "new": "        except KeyError as exc:\n            log.warning(\"backup: the saved answers' archive",
+   "old": "            except (ValueError, zipfile.BadZipFile) as exc:\n                log.warning(\"backup: the saved answers' archive",
+   "new": "            except KeyError as exc:\n                log.warning(\"backup: the saved answers' archive",
    "tests": [
     "tests/test_backup_answers_292.py"
    ],
@@ -128,8 +128,8 @@
   {
    "id": "failed-archive-claims-no-loss",
    "file": "jav/runtime/backup.py",
-   "old": "        held_now = None if answers_dir is None or (answers is not None and answers[\"integrity\"] != \"ok\") else (",
-   "new": "        held_now = None if answers_dir is None else (",
+   "old": "        held_now = None if answers_dir is None or any(x is not None and x[\"integrity\"] != \"ok\"",
+   "new": "        held_now = None if answers_dir is None or any(False",
    "tests": [
     "tests/test_backup_answers_292.py"
    ],
@@ -199,7 +199,7 @@
   {
    "id": "unsure-named",
    "file": "jav/runtime/backup.py",
-   "old": "pruning\", archive, type(exc).__name__, exc)\n            unsure.append(candidate.name)\n",
+   "old": "pruning\", archive, type(exc).__name__, exc)\n                if candidate.name not in unsure:\n                    unsure.append(candidate.name)\n",
    "new": "pruning\", archive, type(exc).__name__, exc)\n",
    "tests": [
     "tests/test_backup_answers_292.py"
@@ -309,8 +309,8 @@
   {
    "id": "refused-look-is-unsure",
    "file": "jav/runtime/backup.py",
-   "old": "        try:  # a refused look (a stat the share or the permissions refuse) is \"cannot be read now\", never the run's end\n            present = archive.is_file()\n        except OSError as exc:",
-   "new": "        try:  # a refused look (a stat the share or the permissions refuse) is \"cannot be read now\", never the run's end\n            present = archive.is_file()\n        except KeyError as exc:",
+   "old": "        try:  # a refused look (a stat the share or the permissions refuse) is \"cannot be read now\", never the run's end\n            present = [(candidate / name, prefix) for name, prefix in ANSWER_ARCHIVES if (candidate / name).is_file()]\n        except OSError as exc:",
+   "new": "        try:  # a refused look (a stat the share or the permissions refuse) is \"cannot be read now\", never the run's end\n            present = [(candidate / name, prefix) for name, prefix in ANSWER_ARCHIVES if (candidate / name).is_file()]\n        except KeyError as exc:",
    "tests": [
     "tests/test_backup_answers_292.py"
    ],

@@ -648,26 +648,27 @@ def _head(selected: list[Golden], options: Options, started: datetime, store_pat
             "jev_budget_usd": str(options.jev_budget_usd) if options.jev_budget_usd is not None else None,
             "budget_usd": str(options.budget_usd) if options.budget_usd is not None else None,
             "store": str(store_path) if store_path else None, "selected": [g.key for g in selected],
-            "own_defaults": defaults, "native_answers": native_answers(store_path)}
+            "own_defaults": defaults, **dict(zip(("native_answers", "native_answers_error"), native_answers(store_path)))}
 
 
-def native_answers(store_path: Path | None) -> int | None:
+def native_answers(store_path: Path | None) -> tuple[int | None, str | None]:
     """302 (the owner's decision of 2026-12-04): how many of the native path's judgement answers lie beside the store
     the round measures (a store copy has none unless they were unpacked next to it); the round says it and the receipt
     keeps it, so a fact set's judgement support that had to be asked again is not taken for a change. Answers only, as
-    the backup counts them (`backup.answers_held`); None when the folder cannot be walked (logged and said), never the
-    0 of an empty one."""
+    the backup counts them (`backup.answers_held`). (count, None), or (None, why) when the folder cannot be walked,
+    never the 0 of an empty one; 305: the reason goes on the screen and into the receipt, as the measure command keeps
+    no log of its own."""
     from jav.core import store
     from jav.documents import native_results
     from jav.runtime import backup
 
     folder = native_results.provider_cache_dir(store_path or store.current_path())
     try:
-        return sum(backup.answers_held(folder).values())
+        return sum(backup.answers_held(folder).values()), None
     except OSError as exc:
-        log.warning("measure: the native reading's judgement answers in %s cannot be counted (%s: %s)", folder,
-                    type(exc).__name__, exc)
-        return None
+        why = f"{folder}: {type(exc).__name__}: {exc}"
+        log.warning("measure: the native reading's judgement answers cannot be counted (%s)", why)
+        return None, why
 
 
 def measure_round(selected: list[Golden], options: Options, *, runs_dir: Path | None = None,
@@ -687,7 +688,7 @@ def measure_round(selected: list[Golden], options: Options, *, runs_dir: Path | 
     head = _head(selected, options, started, store_path, defaults)
     held = head["native_answers"]
     print("The native reading's judgement answers beside the store: "
-          f"{'cannot be counted (see the log)' if held is None else held}", flush=True)
+          f"{held if held is not None else 'cannot be counted (' + head['native_answers_error'] + ')'}", flush=True)
     if defaults:
         print(f"The installation keeps its own defaults of {', '.join(defaults)}; this measurement reads the rule files.")
     results: list[Result] = []

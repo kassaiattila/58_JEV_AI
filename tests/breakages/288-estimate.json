@@ -29,8 +29,8 @@
   {
    "id": "answers-tmp-left-out",
    "file": "jav/runtime/backup.py",
-   "old": "found = [p for p in _walk(folder) if not p.name.endswith(\".tmp\")]",
-   "new": "found = list(_walk(folder))",
+   "old": "    return [p for p in _walk(folder) if not p.name.endswith(\".tmp\")]",
+   "new": "    return list(_walk(folder))",
    "tests": [
     "tests/test_backup_answers_288.py"
    ],

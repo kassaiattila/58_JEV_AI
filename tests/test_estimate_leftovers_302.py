@@ -91,9 +91,9 @@ def _native_cache(store_file: Path) -> Path:
 
 def test_a_measurement_counts_the_native_answers_beside_its_store(tmp_path) -> None:
     copy = tmp_path / "measure" / "jav-copy.sqlite"
-    assert goldens.native_answers(copy) == 0  # a store copy: none unless unpacked next to it
+    assert goldens.native_answers(copy) == (0, None)  # a store copy: none unless unpacked next to it
     _native_cache(copy)
-    assert goldens.native_answers(copy) == 2  # the answers, not the records beside them
+    assert goldens.native_answers(copy) == (2, None)  # the answers, not the records beside them
 
 
 def test_a_folder_that_cannot_be_walked_is_not_counted_as_empty(tmp_path, monkeypatch, caplog) -> None:
@@ -104,8 +104,9 @@ def test_a_folder_that_cannot_be_walked_is_not_counted_as_empty(tmp_path, monkey
         raise PermissionError("refused")
 
     monkeypatch.setattr(backup, "_walk", refused)
-    assert goldens.native_answers(copy) is None
-    assert "cannot be counted (PermissionError: refused)" in caplog.text
+    held, why = goldens.native_answers(copy)
+    assert held is None and why.endswith("provider_cache: PermissionError: refused")
+    assert "cannot be counted" in caplog.text and "PermissionError: refused" in caplog.text
 
 
 def test_the_round_says_and_keeps_the_native_answers_beside_its_store(tmp_path, capsys) -> None:

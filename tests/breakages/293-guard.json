@@ -100,8 +100,8 @@
   {
    "id": "kind-gone-whole",
    "file": "jav/runtime/backup.py",
-   "old": "            if n > 0 and not now.get(k) and k not in lost:",
-   "new": "            if n > 0 and now.get(k, 0) < n and k not in lost:",
+   "old": "                if n > 0 and not now.get(prefix + k) and prefix + k not in lost:",
+   "new": "                if n > 0 and now.get(prefix + k, 0) < n and prefix + k not in lost:",
    "tests": [
     "tests/test_backup_listing_293.py"
    ],
