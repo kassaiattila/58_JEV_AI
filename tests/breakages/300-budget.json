@@ -1,0 +1,30 @@
+{
+ "meta": {
+  "stage": "300",
+  "branch": "budget-uto-300",
+  "note": "Smaller, invisible leftovers."
+ },
+ "breakages": [
+  {
+   "id": "leftover-tried-before-look",
+   "file": "jav/runtime/backup.py",
+   "old": "        if stuck is not None and name in stuck:\n            continue  # this run already tried it (300: before the look, so a refused look does not name it twice)\n",
+   "new": "",
+   "tests": [
+    "tests/test_backup_guard_296.py::test_a_leftover_this_run_already_tried_is_named_once_when_its_look_is_refused"
+   ],
+   "why": "a leftover this run already tried is named once"
+  },
+  {
+   "id": "named-unreadable-call",
+   "file": "jav/core/overall_budget.py",
+   "old": "                raise CommittedUnreadable(f\"call {r['id']} in budget scope {scope} is marked as of known cost but has \"\n",
+   "new": "                raise TypeError(f\"call {r['id']} in budget scope {scope} is marked as of known cost but has \"\n",
+   "tests": [
+    "tests/test_run_scaling_204.py::test_an_amount_that_is_no_number_fails_the_reservation_as_before",
+    "tests/test_overall_budget_runs_298.py::test_a_hand_damaged_call_in_an_open_run_is_held_at_its_maximum"
+   ],
+   "why": "a hand-damaged call fails the exact sum with the named error"
+  }
+ ]
+}

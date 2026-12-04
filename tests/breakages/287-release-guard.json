@@ -200,7 +200,7 @@
   {
    "id": "tried-once-a-run",
    "file": "jav/runtime/backup.py",
-   "old": "        if stuck is not None and name in stuck:\n            continue  # this run already tried it\n",
+   "old": "        if stuck is not None and name in stuck:\n            continue  # this run already tried it (300: before the look, so a refused look does not name it twice)\n",
    "new": "",
    "tests": [
     "tests/test_backup_leftovers_287.py"

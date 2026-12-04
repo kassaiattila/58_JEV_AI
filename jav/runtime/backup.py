@@ -926,6 +926,8 @@ def _leftovers(root: Path, stuck: list[str] | None) -> list[str]:
         part = name.endswith(".part") and bool(_STAMP.match(name[:-5]))
         if not (part or (name.endswith(REMOVING) and _STAMP.match(name[:-len(REMOVING)]))):
             continue
+        if stuck is not None and name in stuck:
+            continue  # this run already tried it (300: before the look, so a refused look does not name it twice)
         try:
             if not path.is_dir() or (part and time.time() - path.stat().st_mtime <= PART_STALE_S):
                 continue
@@ -937,8 +939,6 @@ def _leftovers(root: Path, stuck: list[str] | None) -> list[str]:
             if stuck is not None:
                 stuck.append(name)
             continue
-        if stuck is not None and name in stuck:
-            continue  # this run already tried it
         if _sweep(path, stuck):
             removed.append(name)
     return removed

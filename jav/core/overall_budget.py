@@ -46,7 +46,7 @@ from jav.core.user_messages import explained
 
 log = logging.getLogger(__name__)
 
-__all__ = ["BudgetValueError", "UnknownBudget", "budget_ids", "committed", "correct", "import_stores", "left", "not_counted",
+__all__ = ["BudgetValueError", "CommittedUnreadable", "UnknownBudget", "budget_ids", "committed", "correct", "import_stores", "left", "not_counted",
            "record_call", "set_total", "status"]
 
 store.register_schema("runtime.overall_budget", """
@@ -99,6 +99,13 @@ class UnknownBudget(versions.VersionNotFound):
 
 class BudgetStateError(versions.VersionStateError):
     """A version not in a state that allows this."""
+
+
+class CommittedUnreadable(TypeError):
+    """300 (T-keret-uto-299): the call log's exact committed sum met a call marked known without an amount (never
+    written by the call log, only by hand); it names the call and its budget scope. A `TypeError`, as the bare one it
+    replaces (204: the sum fails rather than counting the call as something it is not), so nothing that let it through
+    before catches it now."""
 
 
 class BudgetValueError(ValueError):
@@ -303,12 +310,15 @@ def committed(c: sqlite3.Connection, scope: str, provider: str | None = None, *,
     `exact` (the overview: what the runs hold, beside what is held): it is counted at its reserved maximum, as `held`
     counts it (`_cost`), so one damaged row does not stop every budget opening and the Cost budget page."""
     members = providers.sharing(providers.budget_of(provider)) if provider else []
-    rows = c.execute("SELECT cost_usd, cost_known, max_cost_usd FROM invocations WHERE budget_scope=?"
+    rows = c.execute("SELECT id, cost_usd, cost_known, max_cost_usd FROM invocations WHERE budget_scope=?"
                      + (f" AND provider IN ({','.join('?' * len(members))})" if members else ""),
                      (scope, *members)).fetchall()
     total = Decimal(0)
     for r in rows:
         if exact:
+            if r["cost_known"] and r["cost_usd"] is None:
+                raise CommittedUnreadable(f"call {r['id']} in budget scope {scope} is marked as of known cost but has "
+                                          "no amount (the call log never writes such a row): correct it by hand")
             total += Decimal(r["cost_usd"]) if r["cost_known"] else Decimal(r["max_cost_usd"])
         else:
             total += _cost(r)[0]

@@ -289,15 +289,16 @@ def test_a_reservation_decides_as_before_at_the_edges_of_the_budget(isolated, li
 
 def test_an_amount_that_is_no_number_fails_the_reservation_as_before(isolated):
     """A known cost without an amount (never written by the call log, only by hand) made the exact sum fail; it still
-    does, rather than being counted as nothing."""
+    does, rather than being counted as nothing. 300: with a named error that names the call (a `TypeError` still)."""
     calls.set_budget("trial", "openai", Decimal("1"))
     _settled("trial", "s1", max_cost="0.1", cost="0.05")
     with store.connect() as c:
         c.execute("UPDATE invocations SET cost_usd=NULL WHERE step_id='s1'")
-    with pytest.raises(TypeError):
+    with pytest.raises(overall_budget.CommittedUnreadable, match=r"^call \d+ in budget scope trial is marked as of known"):
         _fits_before_204("trial", "openai", Decimal("0.1"), Decimal("1"))
-    with pytest.raises(TypeError):
+    with pytest.raises(overall_budget.CommittedUnreadable):
         _decision("trial", max_cost="0.1", lean=None)
+    assert issubclass(overall_budget.CommittedUnreadable, TypeError)  # what let the bare one through lets it through
 
 
 def test_the_run_list_counts_open_to_dos_without_reading_every_item_of_the_package(tmp_path):

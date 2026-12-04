@@ -237,6 +237,6 @@ def test_a_hand_damaged_call_in_an_open_run_is_held_at_its_maximum(wp) -> None:
     assert row["reserved_for_runs_usd"] == Decimal("0.40")  # 0.70 - 0.30
     assert row["held_usd"] == Decimal("0.30") and row["left_usd"] == Decimal("1.30")  # 2 - 0.30 - 0.40
     calls.within_overall({"jev": Decimal("1.30")})  # a budget opening is checked, not stopped
-    with pytest.raises(TypeError):
+    with pytest.raises(ob.CommittedUnreadable, match="in budget scope run-d is marked as of known cost"):
         with store.connect(store.STORE_PATH) as c:
-            ob.committed(c, "run-d", "jev")  # the call log's exact rule (204) still refuses the sum
+            ob.committed(c, "run-d", "jev")  # the call log's exact rule (204) still refuses the sum, naming the call
