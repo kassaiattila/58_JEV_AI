@@ -399,7 +399,7 @@
   {
    "id": "note-removed-once-back",
    "file": "jav/devtools/breakages.py",
-   "old": "            (root / NOTE).unlink(missing_ok=True)  # only once the file is back: a failed write keeps the note\n",
+   "old": "            _drop_note(root / NOTE, run=True, stopped=stopped)  # only once the file is back: a failed write keeps it\n",
    "new": "            pass\n",
    "tests": [
     "tests/test_breakages_ui_286.py"
@@ -669,8 +669,8 @@
   {
    "id": "note-written-before-the-break",
    "file": "jav/devtools/breakages.py",
-   "old": "        _note(root, b, original, broken)  # 286: before the file is touched, so a stopped run can be undone\n        try:\n            _write(path, broken)\n",
-   "new": "        try:\n            _write(path, broken)\n            _note(root, b, original, broken)\n",
+   "old": "        _note(root, b, original, broken)  # 286: before the file is touched, so a stopped run can be undone\n        stopped: BaseException | None = None\n        try:\n            _write(path, broken)\n",
+   "new": "        stopped: BaseException | None = None\n        try:\n            _write(path, broken)\n            _note(root, b, original, broken)\n",
    "tests": [
     "tests/test_breakages_ui_286.py"
    ],

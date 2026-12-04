@@ -5,7 +5,8 @@ breakage run for memory, the breakage stayed in the source, because the copy tha
 the stopped process. Now tests under `ui/` run with the UI's own vitest, read through its JSON report as pytest's codes
 (failing tests catch, a file that cannot load or no test at all is an error). Before each breakage a note with the
 file's original is written and removed once the file is back; the next `run`, `check` or `restore` puts a left
-breakage back from it, but only when the file still holds exactly what the breakage made. Invented files in a temporary
+breakage back from it, but only when the file still holds exactly what the breakage made, or (311) only the beginning
+of its original, as a put-back that stopped half way leaves it. Invented files in a temporary
 folder and stand-in runners; one real vitest run where the UI's packages are installed.
 """
 
@@ -204,9 +205,158 @@ def test_a_failed_write_back_keeps_the_note(repo, monkeypatch) -> None:
         real(path, text)
 
     monkeypatch.setattr(breakages, "_write", write)
-    with pytest.raises(OSError, match="disk full"):
+    with pytest.raises(BreakageError, match=r"code\.py cannot be written back after the breakage limit-edge \(OSError\): "
+                                            + PUT_BACK_WHOLE) as refused:  # 311: named, never a traceback
         breakages.run(breakages.load([_kit(repo, [_entry()])], repo), root=repo, runner=_catching(repo), check_git=False)
+    assert isinstance(refused.value.__cause__, OSError) and "disk full" in str(refused.value.__cause__)
     assert json.loads((repo / NOTE).read_text(encoding="utf-8"))["original"] == CODE
+
+
+def test_a_run_s_note_that_cannot_be_removed_is_refused_by_name(repo, monkeypatch) -> None:
+    """311 (T-eszkoz-or-uto-309): the run put the file back; its note that cannot be removed is said, as the restore's."""
+    real = Path.unlink
+
+    def unlink(self, *args, **kwargs):
+        if self.name == NOTE.name:
+            raise PermissionError(13, "Access is denied", str(self))
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", unlink)
+    with pytest.raises(BreakageError, match=r"the note of this breakage run cannot be removed \(.+in-progress\.json, "
+                                            r"PermissionError\): its file is back; delete the note by hand; the run "
+                                            r"ended here: run the kit again"):
+        breakages.run(breakages.load([_kit(repo, [_entry()])], repo), root=repo, runner=_catching(repo), check_git=False)
+    assert _code(repo) == CODE and (repo / NOTE).exists()
+
+
+def test_a_run_s_note_gone_meanwhile_is_no_refusal(repo) -> None:
+    """311: a note already gone when the file is back (removed by hand meanwhile) ends nothing, as before 311."""
+    def runner(tests):
+        (repo / NOTE).unlink(missing_ok=True)  # also called once clean, before any note
+        return _catching(repo)(tests)
+
+    [outcome] = breakages.run(breakages.load([_kit(repo, [_entry()])], repo), root=repo, runner=runner, check_git=False)
+    assert outcome.caught and _code(repo) == CODE and not (repo / NOTE).exists()
+
+
+def test_a_failed_write_back_names_what_stopped_the_run(repo, monkeypatch) -> None:
+    """311: when the tests themselves stopped the run, the refusal of the failed put-back names that too."""
+    real = breakages._write
+    writes = []
+
+    def write(path, text):
+        writes.append(text)
+        if len(writes) == 2:
+            raise OSError("disk full")
+        real(path, text)
+
+    def runner(tests):
+        if ">= 3" not in _code(repo):
+            return 0, "1 passed"  # the clean run before any breakage
+        raise RuntimeError("invented: the tests could not start")
+
+    monkeypatch.setattr(breakages, "_write", write)
+    with pytest.raises(BreakageError, match=r"code\.py cannot be written back after the breakage limit-edge \(OSError, "
+                                            r"while RuntimeError had stopped the run: invented: the tests could not "
+                                            r"start\): " + PUT_BACK_WHOLE):
+        breakages.run(breakages.load([_kit(repo, [_entry()])], repo), root=repo, runner=runner, check_git=False)
+    assert (repo / NOTE).exists()
+
+
+@pytest.mark.parametrize("cut", [0, 12], ids=["emptied", "cut-short"])
+def test_a_put_back_that_stopped_half_way_is_put_back_whole(repo, cut) -> None:
+    """311 (T-eszkoz-or-uto-309): the file is opened for writing first, so a put-back that fails may leave it empty or
+    holding only the beginning of its original; the next run puts the whole original back."""
+    _left_by_a_stopped_run(repo)
+    (repo / "code.py").write_bytes(CODE.encode("utf-8")[:cut])
+    assert breakages.restore_left(repo) == ("code.py held only the beginning of its original after the breakage "
+                                            "limit-edge (a put-back that stopped half way, or a cut made by hand); the "
+                                            "whole original is put back")
+    assert _code(repo) == CODE and not (repo / NOTE).exists()
+
+
+def test_a_file_whose_bytes_cannot_be_read_either_is_refused_by_name(repo, monkeypatch) -> None:
+    """311 (T-eszkoz-or-uto-309): not text, and its bytes cannot be read for the cut-short check: both named, nothing
+    put back, the note kept."""
+    _left_by_a_stopped_run(repo)
+    (repo / "code.py").write_bytes(b"def limit(n):\n    return n \xff 3\n")
+
+    def refused(self):
+        raise PermissionError(13, "Access is denied", str(self))
+
+    with monkeypatch.context() as scoped:  # never `undo()`: it takes the shared patches away (conftest)
+        scoped.setattr(Path, "read_bytes", refused)
+        with pytest.raises(BreakageError, match=r"code\.py cannot be read after a stopped run left the breakage "
+                                                r"limit-edge in it \(UnicodeDecodeError, then PermissionError\): "
+                                                r"nothing put back; " + ORIGINAL_IS) as refused_by:
+            breakages.restore_left(repo)
+    assert isinstance(refused_by.value.__cause__, PermissionError)
+    assert (repo / NOTE).exists() and (repo / "code.py").read_bytes() == b"def limit(n):\n    return n \xff 3\n"
+
+
+def test_a_cut_short_file_that_cannot_be_written_is_refused_by_name(repo, monkeypatch) -> None:
+    _left_by_a_stopped_run(repo)
+    (repo / "code.py").write_bytes(CODE.encode("utf-8")[:12])
+
+    def refused(path, text):
+        raise PermissionError(13, "Access is denied", str(path))
+
+    monkeypatch.setattr(breakages, "_write", refused)
+    with pytest.raises(BreakageError, match=r"code\.py cannot be written to put back its original \(PermissionError\): "
+                                            + PUT_BACK_WHOLE):
+        breakages.restore_left(repo)
+    assert (repo / NOTE).exists()
+
+
+def test_a_run_s_note_refusal_names_what_stopped_the_run(repo, monkeypatch) -> None:
+    """311: the file is back, the note cannot be removed, and the tests had stopped the run: the refusal names it."""
+    real = Path.unlink
+
+    def unlink(self, *args, **kwargs):
+        if self.name == NOTE.name:
+            raise PermissionError(13, "Access is denied", str(self))
+        return real(self, *args, **kwargs)
+
+    def runner(tests):
+        if ">= 3" not in _code(repo):
+            return 0, "1 passed"  # the clean run before any breakage
+        raise RuntimeError("invented: the tests could not start")
+
+    monkeypatch.setattr(Path, "unlink", unlink)
+    with pytest.raises(BreakageError, match=r"the run ended here \(RuntimeError had stopped it: invented: the tests "
+                                            r"could not start\): run the kit again"):
+        breakages.run(breakages.load([_kit(repo, [_entry()])], repo), root=repo, runner=runner, check_git=False)
+    assert _code(repo) == CODE
+
+
+def test_a_put_back_cut_inside_a_character_is_put_back_whole(repo) -> None:
+    original = "def limit(n):  # \u00e9l\r\n    return n > 3\r\n"
+    (repo / "code.py").write_bytes(original.encode("utf-8"))
+    [b] = breakages.load([_kit(repo, [_entry()], "left.json")], repo)
+    breakages._note(repo, b, original, original.replace("n > 3", "n >= 3"))
+    raw = original.encode("utf-8")
+    (repo / "code.py").write_bytes(raw[:raw.index("\u00e9".encode("utf-8")) + 1])  # half of a two-byte character
+    assert breakages.restore_left(repo).endswith("the whole original is put back")
+    assert _code(repo) == original and not (repo / NOTE).exists()
+
+
+def test_the_command_says_a_failed_write_back_and_exits_refused(repo, monkeypatch, capsys) -> None:
+    """311: through the command, the refusal is a line and exit code 2, never a stack trace."""
+    real = breakages._write
+    writes = []
+
+    def write(path, text):
+        writes.append(text)
+        if len(writes) == 2:
+            raise OSError("disk full")
+        real(path, text)
+
+    monkeypatch.setattr(breakages, "_write", write)
+    monkeypatch.setattr(breakages, "uncommitted", lambda files, root: [])  # no git in the invented folder
+    kit = _kit(repo, [_entry()])
+    code = breakages.main(["run", str(kit)], root=repo, runner=_catching(repo))
+    out = capsys.readouterr()
+    assert code == 2 and "refused: code.py cannot be written back after the breakage limit-edge (OSError)" in out.out + out.err
 
 
 def _left_by_a_stopped_run(root: Path) -> None:
@@ -241,7 +391,10 @@ def test_a_file_deleted_after_the_stop_is_not_made_again(repo) -> None:
     assert not (repo / "code.py").exists() and (repo / NOTE).exists()
 
 
-ORIGINAL_IS = r"its original is the 'original' of .+in-progress\.json; undo the breakage by hand, then delete the note"
+ORIGINAL_IS = (r"its original is the 'original' of .+in-progress\.json: if the file is empty or cut short, put that "
+               r"back whole; if it holds later work, undo the breakage by hand; then delete the note")
+PUT_BACK_WHOLE = (r"it may hold the breakage or only part of its text now; its original is the 'original' of "
+                  r".+in-progress\.json: put that back whole by hand, then delete the note")
 
 
 def test_a_stopped_run_s_file_that_is_not_text_is_refused_by_name(repo) -> None:
@@ -249,7 +402,7 @@ def test_a_stopped_run_s_file_that_is_not_text_is_refused_by_name(repo) -> None:
     _left_by_a_stopped_run(repo)
     (repo / "code.py").write_bytes(b"def limit(n):\n    return n \xff 3\n")
     with pytest.raises(BreakageError, match=r"code\.py cannot be read after a stopped run left the breakage limit-edge "
-                                            r"in it \(UnicodeDecodeError\): nothing put back; " + ORIGINAL_IS):
+                                            r"in it \(UnicodeDecodeError\): nothing put back; " + ORIGINAL_IS):  # 311: no cut-short original either
         breakages.restore_left(repo)
     assert (repo / NOTE).exists()  # the note keeps the original
 
@@ -276,7 +429,7 @@ def test_a_stopped_run_s_file_that_cannot_be_written_is_refused_by_name(repo, mo
 
     monkeypatch.setattr(breakages, "_write", refused)
     with pytest.raises(BreakageError, match=r"code\.py cannot be written to put back the breakage limit-edge a stopped "
-                                            r"run left in it \(PermissionError\): " + ORIGINAL_IS):
+                                            r"run left in it \(PermissionError\): " + PUT_BACK_WHOLE):
         breakages.restore_left(repo)
     assert _code(repo) == BROKEN and (repo / NOTE).exists()
 

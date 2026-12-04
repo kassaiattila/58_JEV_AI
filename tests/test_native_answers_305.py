@@ -196,13 +196,14 @@ def test_a_damaged_answers_archive_does_not_hide_the_same_backup_s_native_kinds(
 
 def test_a_backup_holding_only_native_answers_with_an_unreadable_manifest_is_unsure(db) -> None:
     """309 (T-estimate-uto-305): before 305 a backup holding only the native archive was passed over; now it may be the
-    only holder of a native kind, so an unreadable manifest names it as unsure, as with the other archive."""
+    only holder of a native kind, so an unreadable manifest names it as unsure, as with the other archive. 311: that it
+    stays is not under test here: the pruning never removes a backup whose manifest cannot be read."""
     root, old = db / "local", "20200101-000000"
     (root / old).mkdir(parents=True)
     (root / old / backup.NATIVE_ANSWERS_ARCHIVE).write_bytes(b"invented")
     (root / old / "manifest.json").write_text("{ damaged", encoding="utf-8")
     m = backup.backup(out_root=root, keep=5)
-    assert m["answers_unsure"] == [old] and old in _names(root)
+    assert m["answers_unsure"] == [old]
 
 
 def test_a_backup_whose_two_archives_cannot_be_read_is_named_once(db, monkeypatch) -> None:

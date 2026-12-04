@@ -1,0 +1,143 @@
+{
+ "meta": {
+  "stage": "311",
+  "branch": "devtools-uto-311",
+  "note": "The developer tools' 309 review leftovers."
+ },
+ "breakages": [
+  {
+   "id": "run-write-back-named",
+   "file": "jav/devtools/breakages.py",
+   "old": "            except OSError as exc:  # 311 (T-eszkoz-or-uto-309): named, as the restore's own write-back is\n",
+   "new": "            except KeyError as exc:  # 311 (T-eszkoz-or-uto-309): named, as the restore's own write-back is\n",
+   "tests": [
+    "tests/test_breakages_ui_286.py::test_a_failed_write_back_keeps_the_note",
+    "tests/test_breakages_ui_286.py::test_the_command_says_a_failed_write_back_and_exits_refused"
+   ],
+   "why": "the run's failed write-back is refused by name"
+  },
+  {
+   "id": "run-note-named",
+   "file": "jav/devtools/breakages.py",
+   "old": "            _drop_note(root / NOTE, run=True, stopped=stopped)  # only once the file is back: a failed write keeps it\n",
+   "new": "            (root / NOTE).unlink(missing_ok=True)  # only once the file is back: a failed write keeps it\n",
+   "tests": [
+    "tests/test_breakages_ui_286.py::test_a_run_s_note_that_cannot_be_removed_is_refused_by_name"
+   ],
+   "why": "the run's note that cannot be removed is refused by name"
+  },
+  {
+   "id": "put-back-whole-advice",
+   "file": "jav/devtools/breakages.py",
+   "old": "                   \"put that back whole by hand, then delete the note\")\n",
+   "new": "                   \"undo the breakage by hand, then delete the note\")\n",
+   "tests": [
+    "tests/test_breakages_ui_286.py::test_a_failed_write_back_keeps_the_note",
+    "tests/test_breakages_ui_286.py::test_a_stopped_run_s_file_that_cannot_be_written_is_refused_by_name"
+   ],
+   "why": "a failed write's advice is to put the whole original back"
+  },
+  {
+   "id": "cut-short-put-back",
+   "file": "jav/devtools/breakages.py",
+   "old": "    if torn or (now is not None and original.startswith(now)):  # 311: a put-back that stopped half way (the file is\n",
+   "new": "    if False:  # 311: a put-back that stopped half way (the file is\n",
+   "tests": [
+    "tests/test_breakages_ui_286.py::test_a_put_back_that_stopped_half_way_is_put_back_whole",
+    "tests/test_breakages_ui_286.py::test_a_put_back_cut_inside_a_character_is_put_back_whole"
+   ],
+   "why": "a put-back that stopped half way is put back whole"
+  },
+  {
+   "id": "cut-inside-a-character",
+   "file": "jav/devtools/breakages.py",
+   "old": "        now, torn = None, _cut_short(path, original)\n",
+   "new": "        now, torn = None, False\n",
+   "tests": [
+    "tests/test_breakages_ui_286.py::test_a_put_back_cut_inside_a_character_is_put_back_whole"
+   ],
+   "why": "a put-back cut inside a character is put back whole"
+  },
+  {
+   "id": "unreadable-text-named",
+   "file": "jav/devtools/breakages.py",
+   "old": "        if not torn:\n",
+   "new": "        if False:\n",
+   "tests": [
+    "tests/test_breakages_ui_286.py::test_a_stopped_run_s_file_that_is_not_text_is_refused_by_name"
+   ],
+   "why": "a file that is not text and no cut-short original is refused by name"
+  },
+  {
+   "id": "names-what-stopped",
+   "file": "jav/devtools/breakages.py",
+   "old": "                during = f\", while {type(stopped).__name__} had stopped the run: {stopped}\" if stopped else \"\"\n",
+   "new": "                during = \"\"\n",
+   "tests": [
+    "tests/test_breakages_ui_286.py::test_a_failed_write_back_names_what_stopped_the_run"
+   ],
+   "why": "a failed put-back names what stopped the run"
+  },
+  {
+   "id": "note-gone-meanwhile",
+   "file": "jav/devtools/breakages.py",
+   "old": "        note.unlink(missing_ok=True)\n",
+   "new": "        note.unlink()\n",
+   "tests": [
+    "tests/test_breakages_ui_286.py::test_a_run_s_note_gone_meanwhile_is_no_refusal"
+   ],
+   "why": "a note already gone is no refusal"
+  },
+  {
+   "id": "undo-or-whole-advice",
+   "file": "jav/devtools/breakages.py",
+   "old": "                  \"it holds later work, undo the breakage by hand; then delete the note\")\n",
+   "new": "                  \"it holds later work, put that back whole; then delete the note\")\n",
+   "tests": [
+    "tests/test_breakages_ui_286.py::test_a_stopped_run_s_file_that_is_not_text_is_refused_by_name",
+    "tests/test_breakages_ui_286.py::test_a_stopped_run_s_file_that_cannot_be_opened_is_refused_by_name"
+   ],
+   "why": "the advice names both a cut-short file and later work"
+  },
+  {
+   "id": "cut-short-read-named",
+   "file": "jav/devtools/breakages.py",
+   "old": "        except OSError as err:  # read as text, then not as bytes either: both named\n",
+   "new": "        except KeyError as err:  # read as text, then not as bytes either: both named\n",
+   "tests": [
+    "tests/test_breakages_ui_286.py::test_a_file_whose_bytes_cannot_be_read_either_is_refused_by_name"
+   ],
+   "why": "a file whose bytes cannot be read either is refused by name"
+  },
+  {
+   "id": "half-way-says-the-fact",
+   "file": "jav/devtools/breakages.py",
+   "old": "        return (f\"{file} held only the beginning of its original after the breakage {left.get('id')} (a put-back that \"\n",
+   "new": "        return (f\"{file} put back: an earlier put-back of the breakage {left.get('id')} (a put-back that \"\n",
+   "tests": [
+    "tests/test_breakages_ui_286.py::test_a_put_back_that_stopped_half_way_is_put_back_whole"
+   ],
+   "why": "the put-back says the fact, not a guessed cause"
+  },
+  {
+   "id": "note-names-what-stopped",
+   "file": "jav/devtools/breakages.py",
+   "old": "        why = f\" ({type(stopped).__name__} had stopped it: {stopped})\" if stopped else \"\"\n",
+   "new": "        why = \"\"\n",
+   "tests": [
+    "tests/test_breakages_ui_286.py::test_a_run_s_note_refusal_names_what_stopped_the_run"
+   ],
+   "why": "the run's note refusal names what stopped the run"
+  },
+  {
+   "id": "half-way-write-named",
+   "file": "jav/devtools/breakages.py",
+   "old": "        _put_back(path, original, f\"{file} cannot be written to put back its original\", note)  # opened for writing first)\n",
+   "new": "        _put_back(path, original, f\"{file} cannot be written\", note)  # opened for writing first)\n",
+   "tests": [
+    "tests/test_breakages_ui_286.py::test_a_cut_short_file_that_cannot_be_written_is_refused_by_name"
+   ],
+   "why": "a cut-short file that cannot be written is refused by name"
+  }
+ ]
+}

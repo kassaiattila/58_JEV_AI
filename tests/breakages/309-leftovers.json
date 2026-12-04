@@ -8,8 +8,8 @@
   {
    "id": "restore-write-named",
    "file": "jav/devtools/breakages.py",
-   "old": "        except OSError as exc:  # 309 (T-eszkoz-or-uto-307): named, as the read is\n",
-   "new": "        except KeyError as exc:  # 309 (T-eszkoz-or-uto-307): named, as the read is\n",
+   "old": "    except OSError as exc:  # 309 (T-eszkoz-or-uto-307): named, as the read is\n",
+   "new": "    except KeyError as exc:  # 309 (T-eszkoz-or-uto-307): named, as the read is\n",
    "tests": [
     "tests/test_breakages_ui_286.py::test_a_stopped_run_s_file_that_cannot_be_written_is_refused_by_name"
    ],
@@ -18,8 +18,8 @@
   {
    "id": "restore-note-named",
    "file": "jav/devtools/breakages.py",
-   "old": "    except OSError as exc:\n        raise BreakageError(f\"the note of a stopped breakage run cannot be removed",
-   "new": "    except KeyError as exc:\n        raise BreakageError(f\"the note of a stopped breakage run cannot be removed",
+   "old": "    except OSError as exc:\n        why = ",
+   "new": "    except KeyError as exc:\n        why = ",
    "tests": [
     "tests/test_breakages_ui_286.py::test_a_note_that_cannot_be_removed_is_refused_by_name"
    ],
