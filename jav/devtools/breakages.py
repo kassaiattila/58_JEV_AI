@@ -278,7 +278,12 @@ def restore_left(root: Path = PROJECT_ROOT) -> str | None:
     path = root / file
     if not path.resolve().is_relative_to(root.resolve()):
         raise BreakageError(f"the note of a stopped breakage run names a file outside the repository: {file} ({note})")
-    now = _read(path) if path.is_file() else None
+    try:
+        now = _read(path) if path.is_file() else None
+    except (OSError, UnicodeDecodeError) as exc:  # 307 (T-eszkoz-or-uto-301): named, as the other refusals are
+        raise BreakageError(f"{file} cannot be read after a stopped run left the breakage {left.get('id')} in it "
+                            f"({type(exc).__name__}): nothing put back; its original is the 'original' of {note}; "
+                            "undo the breakage by hand, then delete the note") from exc
     if now == original:
         note.unlink()
         return f"{file} was already back after a stopped run; its note is removed"

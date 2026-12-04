@@ -1,0 +1,70 @@
+{
+ "meta": {
+  "stage": "307",
+  "branch": "devtools-uto-307",
+  "note": "The developer tools' review leftovers."
+ },
+ "breakages": [
+  {
+   "id": "restore-unreadable-named",
+   "file": "jav/devtools/breakages.py",
+   "old": "    except (OSError, UnicodeDecodeError) as exc:  # 307 (T-eszkoz-or-uto-301): named, as the other refusals are\n",
+   "new": "    except KeyError as exc:  # 307 (T-eszkoz-or-uto-301): named, as the other refusals are\n",
+   "tests": [
+    "tests/test_devtools_leftovers_307.py::test_a_stopped_run_s_file_that_is_not_text_is_refused_by_name",
+    "tests/test_devtools_leftovers_307.py::test_a_stopped_run_s_file_that_cannot_be_opened_is_refused_by_name"
+   ],
+   "why": "a stopped run's file that cannot be read is refused by name"
+  },
+  {
+   "id": "stale-oserror-named",
+   "file": "jav/devtools/breakages.py",
+   "old": "        except (OSError, UnicodeDecodeError) as exc:  # 301 (T-eszkoz-or-uto-295): named, never a traceback\n",
+   "new": "        except UnicodeDecodeError as exc:  # 301 (T-eszkoz-or-uto-295): named, never a traceback\n",
+   "tests": [
+    "tests/test_devtools_leftovers_307.py::test_the_start_up_check_names_a_kit_s_file_it_may_not_open"
+   ],
+   "why": "a kit's file the start-up check may not open is named"
+  },
+  {
+   "id": "holders-word-for-word",
+   "file": "jav/devtools/preflight.py",
+   "old": "FULL_RUN_HOLDERS = \"a full test run, a before/after comparison or a breakage run\"\n",
+   "new": "FULL_RUN_HOLDERS = \"a full test run or a breakage run\"\n",
+   "tests": [
+    "tests/test_devtools_leftovers_307.py::test_the_machine_lock_s_holders_are_named_word_for_word"
+   ],
+   "why": "every holder of the machine lock is named"
+  },
+  {
+   "id": "guard-reads-a-folder-link",
+   "file": "jav/devtools/lang_guard.py",
+   "old": "            if path.is_dir() and not path.is_symlink():  # 306 (T-release-uto-303): an added nested repository, listed\n",
+   "new": "            if path.is_dir():  # 306 (T-release-uto-303): an added nested repository, listed\n",
+   "tests": [
+    "tests/test_devtools_leftovers_307.py::test_the_language_guard_reads_a_link_to_a_folder"
+   ],
+   "why": "a link to a folder is read, not passed over"
+  },
+  {
+   "id": "no-case-line-only-when-any",
+   "file": "jav/evals/goldens.py",
+   "old": "    if no_case := found_no_case(results):\n",
+   "new": "    if (no_case := found_no_case(results)) or True:\n",
+   "tests": [
+    "tests/test_devtools_leftovers_307.py::test_a_round_that_found_every_set_s_cases_says_nothing_of_no_case"
+   ],
+   "why": "a round that found every set's cases says nothing of no case"
+  },
+  {
+   "id": "gate-passes-over-no-case",
+   "file": "jav/evals/goldens.py",
+   "old": "            if not (row.get(\"refused\") or row.get(\"error\") or not row.get(\"cases\") or not row.get(\"answered\")):\n",
+   "new": "            if not (row.get(\"refused\") or row.get(\"error\") or (row.get(\"cases\") and not row.get(\"answered\"))):\n",
+   "tests": [
+    "tests/test_devtools_leftovers_307.py::test_a_taught_pack_s_gate_passes_over_a_round_that_found_no_case"
+   ],
+   "why": "a taught pack's gate passes over a round that found no case"
+  }
+ ]
+}
