@@ -22,7 +22,9 @@ from jav.core import providers, store
 from jav.evals import before_after_replay, goldens, measure_estimate
 from jav.runtime import backup, deps_audit
 
-REGISTRY = ("TypeSafeJAV_API_KEY", "OPENAI_API_KEY", "INVENTED_PROVIDER_KEY", "AZURE_DI_ENDPOINT", "AZURE_DI_KEY")
+# a key name the secret-name filter does not catch (`config.ENV_SECRET_NAME`), so only the registry withholds it
+REGISTRY = ("TypeSafeJAV_API_KEY", "OPENAI_API_KEY", "INVENTED_PROVIDER_KEY", "INVENTED_PROVIDER_ENDPOINT",
+            "AZURE_DI_ENDPOINT", "AZURE_DI_KEY")
 
 
 def _part(live: int, upper: str, reserve: str) -> dict:
@@ -82,10 +84,10 @@ def test_a_measurement_counts_the_native_answers_beside_its_store(tmp_path) -> N
 
 def test_the_dependency_audit_drops_every_key_of_the_registry(monkeypatch) -> None:
     monkeypatch.setattr(providers, "key_variables", lambda: REGISTRY)
-    monkeypatch.setenv("INVENTED_PROVIDER_KEY", "invented")
+    monkeypatch.setenv("INVENTED_PROVIDER_ENDPOINT", "https://invented.example.invalid")
     monkeypatch.setenv("OPENAI_API_KEY", "invented")
     env = deps_audit.clean_env()
-    assert "INVENTED_PROVIDER_KEY" not in env and "OPENAI_API_KEY" not in env
+    assert "INVENTED_PROVIDER_ENDPOINT" not in env and "OPENAI_API_KEY" not in env
 
 
 def test_the_replay_withholds_every_key_of_the_registry(tmp_path, monkeypatch) -> None:
