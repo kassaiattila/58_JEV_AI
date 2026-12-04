@@ -1,0 +1,60 @@
+{
+ "meta": {
+  "stage": "302",
+  "branch": "estimate-uto-302",
+  "note": "The estimate's and the backup's smaller leftovers (the owner's decisions of 2026-12-04)."
+ },
+ "breakages": [
+  {
+   "id": "jev-after-stand-in-doubled",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "    return bool(jev[\"live\"] and gpt[\"live\"])\n",
+   "new": "    return False\n",
+   "tests": [
+    "tests/test_estimate_leftovers_302.py::test_a_set_where_jev_judges_gpt_stand_ins_gets_twice_the_jev_upper_bound",
+    "tests/test_estimate_leftovers_302.py::test_the_report_says_where_the_jev_sub_budget_is_doubled"
+   ],
+   "why": "a set where JEV judges GPT stand-ins gets twice the JEV upper bound"
+  },
+  {
+   "id": "backup-native-answers",
+   "file": "jav/runtime/backup.py",
+   "old": "        if native_answers is not None:\n            files.append(native_answers)\n",
+   "new": "        if native_answers is not None:\n            pass\n",
+   "tests": [
+    "tests/test_estimate_leftovers_302.py::test_the_backup_carries_the_native_reading_s_judgement_answers"
+   ],
+   "why": "the backup carries the native reading's judgement answers"
+  },
+  {
+   "id": "native-answers-counted",
+   "file": "jav/evals/goldens.py",
+   "old": "        return sum(1 for p in folder.rglob(\"*.json\")) if folder.is_dir() else 0\n",
+   "new": "        return sum(1 for p in folder.glob(\"*.json\")) if folder.is_dir() else 0\n",
+   "tests": [
+    "tests/test_estimate_leftovers_302.py::test_a_measurement_counts_the_native_answers_beside_its_store"
+   ],
+   "why": "a measurement counts the native answers beside its store, in their subfolders too"
+  },
+  {
+   "id": "audit-registry-keys",
+   "file": "jav/runtime/deps_audit.py",
+   "old": "    drop = set(providers.key_variables())",
+   "new": "    drop = {\"OPENAI_API_KEY\"}",
+   "tests": [
+    "tests/test_estimate_leftovers_302.py::test_the_dependency_audit_drops_every_key_of_the_registry"
+   ],
+   "why": "the dependency audit drops every key of the registry"
+  },
+  {
+   "id": "replay-registry-keys",
+   "file": "jav/evals/before_after_replay.py",
+   "old": "    keys = tuple(name for name in providers.key_variables() if name not in AZURE_DI_ENV_VARS)\n",
+   "new": "    keys = (\"TypeSafeJAV_API_KEY\", \"TYPESAFE_API_KEY\", \"OPENAI_API_KEY\")\n",
+   "tests": [
+    "tests/test_estimate_leftovers_302.py::test_the_replay_withholds_every_key_of_the_registry"
+   ],
+   "why": "the replay withholds every key of the registry"
+  }
+ ]
+}

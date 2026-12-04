@@ -120,7 +120,7 @@ def interpret(*, work_run_id: str, item_id: str, graph_id: str, reading_id: str,
     if judge is not None:  # the judgement service's own answers under the native cache folder
         adapter_class = engines.judge_adapter(judge)
         provider = engines.judge_provider(judge)
-        adapter = adapter_class(cache_dir=store.current_path().parent / "native" / "provider_cache"
+        adapter = adapter_class(cache_dir=native_results.provider_cache_dir(store.current_path())
                                 / getattr(adapter_class, "cache_subdir", ""))
 
     def gpt_receipt(result):

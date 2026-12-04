@@ -92,10 +92,12 @@ def test_an_interrupted_start_releases_its_claim(db, monkeypatch):
     def stopped(*args, **kwargs):  # the process stops while the package is being made
         raise KeyboardInterrupt
 
+    real = work.create_from_folder
     monkeypatch.setattr(work, "create_from_folder", stopped)
     with pytest.raises(KeyboardInterrupt):
         wf.advance(wf_id, actor="t")
-    monkeypatch.undo()
+    monkeypatch.setattr(work, "create_from_folder", real)  # 302: only its own stand-in taken back; undo() also
+    # took the shared guards (the OCR cache, the keys, OpenAI Decisions, the mailbox) away mid-test
     step = {s["id"]: s for s in wf.view(wf_id)["steps"]}["invoices"]
     assert step["state"] == "failed" and step["note"] == wf.INTERRUPTED
     out = wf.start_step(wf_id, "invoices", actor="t")  # a person starts it again

@@ -299,10 +299,13 @@ def offline(work_dir: Path) -> Iterator[None]:
     from jav.documents import ocr
     from jav.domains.finance import fx
     from jav.ai import jev
-    from jav.core.config import API_KEY_ENV_VARS, AZURE_DI_ENV_VARS, OPENAI_KEY_ENV_VAR
-    from jav.core import applog
+    from jav.core.config import AZURE_DI_ENV_VARS
+    from jav.core import applog, providers
 
-    values = {**dict.fromkeys((*API_KEY_ENV_VARS, OPENAI_KEY_ENV_VAR), PLACEHOLDER_KEY),
+    # 302 (T-estimate-uto-288): every provider's key from the registry is a placeholder, except Azure's, which is removed
+    # (Azure not configured: its recognition is skipped, not sent to the closed port)
+    keys = tuple(name for name in providers.key_variables() if name not in AZURE_DI_ENV_VARS)
+    values = {**dict.fromkeys(keys, PLACEHOLDER_KEY),
               **dict.fromkeys(_PROXY_VARS, CLOSED_PROXY), _OPENAI_BASE_URL: f"{CLOSED_PROXY}/v1"}
     removed = (*AZURE_DI_ENV_VARS, ocr.ENGINE_ENV, *_NO_PROXY_VARS)
     saved = {name: os.environ.get(name) for name in (*values, *removed)}

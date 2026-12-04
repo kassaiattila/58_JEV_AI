@@ -29,6 +29,16 @@ from jav.documents.readers.limits import DEFAULT_LIMITS
 from jav.documents.readers import pipeline
 from jav.documents.readers.pipeline import Delivery, digest, json_bytes
 
+# 302 (T-estimate-uto-288, the owner's decision of 2026-12-04): the native path keeps its judgement service's answers
+# here, beside the store file; the daily backup carries them (`native-answers.zip`) and a measurement names them
+PROVIDER_CACHE = Path("native") / "provider_cache"
+
+
+def provider_cache_dir(store_path: Path) -> Path:
+    """The folder of the native path's judgement answers that belongs to the store file `store_path`."""
+    return store_path.parent / PROVIDER_CACHE
+
+
 
 class NativeIntegrityError(ValueError):
     """A saved identity, source or artifact is missing or no longer intact."""

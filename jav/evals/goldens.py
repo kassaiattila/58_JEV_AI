@@ -644,7 +644,21 @@ def _head(selected: list[Golden], options: Options, started: datetime, store_pat
             "jev_budget_usd": str(options.jev_budget_usd) if options.jev_budget_usd is not None else None,
             "budget_usd": str(options.budget_usd) if options.budget_usd is not None else None,
             "store": str(store_path) if store_path else None, "selected": [g.key for g in selected],
-            "own_defaults": defaults}
+            "own_defaults": defaults, "native_answers": native_answers(store_path)}
+
+
+def native_answers(store_path: Path | None) -> int:
+    """302 (the owner's decision of 2026-12-04): how many of the native path's judgement answers lie beside the store
+    the round measures (a store copy has none unless they were unpacked next to it); the round says it and the receipt
+    keeps it, so a fact set's judgement support that had to be asked again is not taken for a change."""
+    from jav.core import store
+    from jav.documents import native_results
+
+    folder = native_results.provider_cache_dir(store_path or store.current_path())
+    try:
+        return sum(1 for p in folder.rglob("*.json")) if folder.is_dir() else 0
+    except OSError:  # a folder that cannot be walked: none counted, as none can be read
+        return 0
 
 
 def measure_round(selected: list[Golden], options: Options, *, runs_dir: Path | None = None,
@@ -662,6 +676,7 @@ def measure_round(selected: list[Golden], options: Options, *, runs_dir: Path | 
     log, receipt = runs_dir / f"{stamp}_{RECEIPT}.log", runs_dir / f"{stamp}_{RECEIPT}.jsonl"
     defaults = own_defaults()  # read from the work store, before a measurement store is used
     head = _head(selected, options, started, store_path, defaults)
+    print(f"The native reading's judgement answers beside the store: {head['native_answers']}", flush=True)
     if defaults:
         print(f"The installation keeps its own defaults of {', '.join(defaults)}; this measurement reads the rule files.")
     results: list[Result] = []

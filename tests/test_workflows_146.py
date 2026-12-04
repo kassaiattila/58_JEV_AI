@@ -245,6 +245,7 @@ def test_a_failed_step_shows_why_and_a_person_retries_it(db, monkeypatch):
         calls.append(1)
         raise OSError("the disk is gone")
 
+    real = work.create_from_folder
     monkeypatch.setattr(work, "create_from_folder", broken)
     made = wf.create(template_id="monthly_reconciliation", party_id=party, period_start=MONTH[0], period_end=MONTH[1],
                      steps={"invoices": {"source": {"kind": "folder", "folder": str(folder)}, "budget": {"jev": "9", "openai": "9", "azure_di": "9"}},
@@ -254,7 +255,8 @@ def test_a_failed_step_shows_why_and_a_person_retries_it(db, monkeypatch):
     view = wf.update(made["workflow"]["id"], actor="tester", auto=True)
     inv = _steps(view)["invoices"]
     assert inv["state"] == inv["status"] == "failed" and inv["note"] == "the disk is gone" and len(calls) == 1
-    monkeypatch.undo()
+    monkeypatch.setattr(work, "create_from_folder", real)  # 302: only its own stand-in taken back; undo() also
+    # took the shared guards (the OCR cache, the keys, OpenAI Decisions, the mailbox) away mid-test
     view = wf.start_step(view["workflow"]["id"], "invoices", actor="tester")
     assert _steps(view)["invoices"]["state"] == "started"
     with pytest.raises(wf.WorkflowError, match="cannot be started"):

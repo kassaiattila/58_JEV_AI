@@ -63,9 +63,10 @@ def _pip_audit_cmd() -> list[str] | None:
 def clean_env() -> dict[str, str]:
     """265 (code review TOOL-01): the audit tools' environment: this process's without the provider keys and any
     variable whose name says it holds a secret (`config.ENV_SECRET_NAME`); they query public databases only."""
-    from jav.core.config import API_KEY_ENV_VARS, AZURE_DI_ENV_VARS, ENV_SECRET_NAME, OPENAI_KEY_ENV_VAR
+    from jav.core import providers
+    from jav.core.config import ENV_SECRET_NAME
 
-    drop = {*API_KEY_ENV_VARS, OPENAI_KEY_ENV_VAR, *AZURE_DI_ENV_VARS}
+    drop = set(providers.key_variables())  # 302 (T-estimate-uto-288): every provider's key, from the registry
     return {k: v for k, v in os.environ.items() if k not in drop and not ENV_SECRET_NAME.search(k)} | {
         "PYTHONIOENCODING": "utf-8"}
 

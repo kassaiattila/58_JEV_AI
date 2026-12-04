@@ -19,7 +19,9 @@ Costs: a JEV request as `jev_estimate` prices it. A GPT request's input at about
 and at most 0.6 tokens per character (upper bound); its output at the mean (expected) and the largest (upper bound)
 output of the same kind of call in the store's call log, and without one, at the mean and the largest of any kind.
 The largest reservation a live call would make is reported per set: a hard sub-budget leaves room for it, so the
-suggested sub-budget of a set and service is its upper bound plus that reservation, rounded up to a cent.
+suggested sub-budget of a set and service is its upper bound plus that reservation, rounded up to a cent. 302: where a
+GPT stand-in answered in a set, its JEV requests (judging that answer) look smaller than they will be, so the JEV upper
+bound counts twice in that set's suggestion (`JEV_AFTER_STAND_IN`, the owner's decision of 2026-12-04).
 
 A stand-in answer can still lead a set down another path than a real one would (the code may reject a one-letter value
 before JEV is asked, and a real answer may hold more items than one), so the JEV count after a GPT stand-in is an
@@ -57,6 +59,10 @@ RAW_RUN_MODULES = (*jev_estimate.MODULES_WITH_RUNS_DIR, "jav.evals.evals_facts",
                    "jav.domains.quotes.quote_match", "jav.domains.finance.reconcile_ai")
 KEY_VARS = providers.key_variables()  # every provider's key, from the provider registry
 CENT = Decimal("0.01")
+# 302 (T-estimate-uto-288, the owner's decision of 2026-12-04): where JEV judges what a GPT stand-in answered (the G
+# path), the stand-in is shorter than a real answer, so the JEV requests look smaller than they will be (measured: about
+# 0.016 USD real against 0.008 estimated); such a set's suggested JEV sub-budget takes its upper bound twice
+JEV_AFTER_STAND_IN = 2
 MICRO = Decimal("0.000001")
 _DIGEST = re.compile(r":[0-9a-f]{8,}.*$")
 STORE_COPY = store_copies.ESTIMATE_STORE  # 290: one name, which the imports leave out
@@ -327,10 +333,22 @@ def _gpt_summary(own: list[GptCall], reused: int, history: dict[str, tuple[Decim
             "without_history": sorted({c.family for c in own if c.family not in history})}
 
 
-def _suggested(part: dict[str, Any]) -> Decimal:
+def _suggested(part: dict[str, Any], factor: int = 1) -> Decimal:
     if not part["live"]:
         return Decimal(0)
-    return (part["upper_usd"] + part["max_reserve_usd"]).quantize(CENT, rounding=ROUND_CEILING)
+    return (part["upper_usd"] * factor + part["max_reserve_usd"]).quantize(CENT, rounding=ROUND_CEILING)
+
+
+def jev_after_stand_in(jev: dict[str, Any], gpt: dict[str, Any]) -> bool:
+    """302: whether JEV judged what a GPT stand-in answered in the set (both went live there)."""
+    return bool(jev["live"] and gpt["live"])
+
+
+def suggestions(jev: dict[str, Any], gpt: dict[str, Any]) -> dict[str, Decimal]:
+    """A set's suggested sub-budgets: each service's upper bound plus its largest reservation; 302: the JEV upper bound
+    twice (`JEV_AFTER_STAND_IN`) where a GPT stand-in answered in the set (`jev_after_stand_in`)."""
+    factor = JEV_AFTER_STAND_IN if jev_after_stand_in(jev, gpt) else 1
+    return {"jev_usd": _suggested(jev, factor), "openai_usd": _suggested(gpt)}
 
 
 def estimate_round(selected: list[goldens.Golden], *, engine: str = "jev", store_path: Path | None = None,
@@ -416,7 +434,8 @@ def _run(selected: list[goldens.Golden], engine: str, model: str, cache_dir: Pat
     for s in sets:
         s["jev"] = {k: jev.get(s["key"], empty_jev)[k] for k in empty_jev}
         s["gpt"] = _gpt_summary([c for c in gpt.calls if c.golden == s["key"]], gpt.reused.get(s["key"], 0), history)
-        s["suggested"] = {"jev_usd": _suggested(s["jev"]), "openai_usd": _suggested(s["gpt"])}
+        s["suggested"] = suggestions(s["jev"], s["gpt"])
+        s["jev_after_stand_in"] = jev_after_stand_in(s["jev"], s["gpt"])  # 302: the report says the doubling
         # its figures count only what ran before it stopped; a case without a result failed somewhere, and the calls
         # after that point are not counted either
         # a set of an AI engine that found no case was not estimated at all (the type recognition without the legacy
@@ -428,7 +447,8 @@ def _run(selected: list[goldens.Golden], engine: str, model: str, cache_dir: Pat
 
 
 def incomplete(result: dict[str, Any]) -> bool:
-    """Whether the estimate falls short: a set broke off, was refused or left cases without a result, a GPT request
+    """Whether the estimate falls short: a set broke off, was refused, left cases without a result or (an AI engine's
+    set) found no case at all (302: said here too; `estimate_round` marks it incomplete), a GPT request
     went outside the call log (its cost is in no set), a raw file of stand-in answers landed in runs/ (a report would
     take it for the latest run), or a copy holding personal data stays."""
     return (bool(result.get("not_removed")) or bool(result.get("outside_call_log"))
@@ -449,6 +469,8 @@ def report(result: dict[str, Any]) -> str:
                                                                  "calls after their failure are not counted",
                                      s["refused"] and f"refused: {s['refused']}", s["error"] and f"error: {s['error']}",
                                      g["refused_stand_ins"] and f"{g['refused_stand_ins']} stand-in answers refused",
+                                     s.get("jev_after_stand_in") and f"JEV sub-budget at {JEV_AFTER_STAND_IN}x the upper "
+                                                                       "bound: JEV judges GPT stand-in answers",
                                      g["without_history"] and f"no history: {', '.join(g['without_history'])}") if x)
         lines.append(f"| {s['key']} | {s['cases']} | {j['live']} / {j['requests']} | {j['expected_usd']} | "
                      f"{j['upper_usd']} | {g['live']} / {g['reused']} | {g['expected_usd']} | {g['upper_usd']} | "
