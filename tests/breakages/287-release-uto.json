@@ -98,8 +98,8 @@
   {
    "id": "unchecked-skips-refused",
    "file": "jav/evals/goldens.py",
-   "old": "measured = [r for r in results if not (r.outcome.refused or r.outcome.error)]",
-   "new": "measured = [r for r in results if r.outcome.cases or r.outcome.refused]",
+   "old": "    return [r for r in results if not (r.outcome.refused or r.outcome.error)]\n",
+   "new": "    return list(results)\n",
    "tests": [
     "tests/test_release_guard_uto_287.py"
    ],

@@ -29,12 +29,32 @@
   {
    "id": "added-nested-repository",
    "file": "jav/devtools/lang_guard.py",
-   "old": "            if (root / rel).is_dir():  # 306 (T-release-uto-303): an added nested repository, listed as its folder (a\n",
-   "new": "            if False:  # 306 (T-release-uto-303): an added nested repository, listed as its folder (a\n",
+   "old": "            if path.is_dir() and not path.is_symlink():  # 306 (T-release-uto-303): an added nested repository, listed\n",
+   "new": "            if False:  # 306 (T-release-uto-303): an added nested repository, listed\n",
    "tests": [
     "tests/test_release_leftovers_306.py::test_the_guard_passes_over_an_added_nested_repository"
    ],
    "why": "an added nested repository is no unreadable file"
+  },
+  {
+   "id": "no-case-not-unanswered",
+   "file": "jav/evals/goldens.py",
+   "old": "    return [r.golden.key for r in _measured(results) if not r.outcome.cases]\n",
+   "new": "    return [r.golden.key for r in _measured(results) if not r.outcome.answered]\n",
+   "tests": [
+    "tests/test_release_leftovers_306.py::test_a_set_that_found_no_case_is_named_on_its_own_line"
+   ],
+   "why": "a set with unanswered cases is not named as one that found no case"
+  },
+  {
+   "id": "no-case-skips-refused",
+   "file": "jav/evals/goldens.py",
+   "old": "    return [r.golden.key for r in _measured(results) if not r.outcome.cases]\n",
+   "new": "    return [r.golden.key for r in results if not r.outcome.cases]\n",
+   "tests": [
+    "tests/test_release_leftovers_306.py::test_a_set_that_found_no_case_is_named_on_its_own_line"
+   ],
+   "why": "a refused or broken set is not named as one that found no case"
   }
  ]
 }

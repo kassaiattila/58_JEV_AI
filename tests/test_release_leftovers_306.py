@@ -36,14 +36,20 @@ def _set(key: str, outcome: goldens.Outcome) -> goldens.Golden:
                           count=lambda: 1, module=__name__, measure=lambda options: outcome)
 
 
+NO_CASE = "Found no case (its cases could not be found; a legacy golden set needs the legacy project, JAV_LEGACY_ROOT): "
+
+
 def test_a_set_that_found_no_case_is_named_on_its_own_line(tmp_path, capsys) -> None:
     r = goldens.measure_round([_set("types", goldens.Outcome(cases=0)),
-                               _set("intents", goldens.Outcome(cases=4, answered=0))], goldens.Options(),
-                              runs_dir=tmp_path)
-    out = capsys.readouterr().out
-    assert "Found no case (out of reach: is the legacy project reachable, JAV_LEGACY_ROOT?): types" in out
+                               _set("intents", goldens.Outcome(cases=4, answered=0)),
+                               _set("rules:refused", goldens.Outcome(refused="an invented refusal")),
+                               _set("rules:broken", goldens.Outcome(error="RuntimeError: invented"))],
+                              goldens.Options(), runs_dir=tmp_path)
+    lines = capsys.readouterr().out.splitlines()
+    # the whole line: neither the unanswered set nor a refused or broken one (no case counted either) is on it
+    assert NO_CASE + "types" in lines
     assert ("Not checked at all (no case has a result; a free round needs earlier answers, a paid round with a "
-            "sub-budget measures it): intents (4 cases)") in out
+            "sub-budget measures it): intents (4 cases)") in lines
     head = json.loads(r.receipt.read_text(encoding="utf-8").splitlines()[0])
     assert head["unchecked"]["none"] == ["types (0 cases)", "intents (4 cases)"]  # the receipt as before
 
@@ -51,7 +57,7 @@ def test_a_set_that_found_no_case_is_named_on_its_own_line(tmp_path, capsys) -> 
 def test_a_round_whose_every_set_found_no_case_suggests_no_paid_round(tmp_path, capsys) -> None:
     goldens.measure_round([_set("types", goldens.Outcome(cases=0))], goldens.Options(), runs_dir=tmp_path)
     out = capsys.readouterr().out
-    assert "Found no case" in out and "Not checked at all" not in out
+    assert NO_CASE + "types" in out.splitlines() and "Not checked at all" not in out
 
 
 def test_the_guard_passes_over_an_added_nested_repository(tmp_path: Path) -> None:

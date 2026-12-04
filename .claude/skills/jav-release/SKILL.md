@@ -17,8 +17,9 @@ the `jav-review-gate` skill (the reviews and the merge into `main`). This skill 
   `python -m jav.cli test-worktree` run of the same code); the before/after comparison where the stage changed the
   processing (DEVELOPMENT §3).
 - A live end-to-end check on a clean working tree (DEVELOPMENT §1). A set the free round names as not checked at all
-  is not "the same as before": the release notes name it, and measuring it needs a sub-budget. If it needs a paid
-  call, that is a stop for the owner under the autopilot.
+  is not "the same as before": the release notes name it, and measuring it needs a sub-budget. Neither is a set it
+  names under "Found no case": the release notes name it too, and its cases have to be found first (for a legacy
+  golden set, `JAV_LEGACY_ROOT`). If it needs a paid call, that is a stop for the owner under the autopilot.
 - A release that changes a rule file's main version first runs
   `python -m jav.cli cases-kept --store <a copy of the live store>` with the code to release: it lists the open
   cases that keep the older main version.

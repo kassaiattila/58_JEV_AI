@@ -105,8 +105,9 @@ def scan(root: Path, guard: Guard) -> dict[str, int]:
         if guard.allowed(rel):
             continue
         try:
-            if (root / rel).is_dir():  # 306 (T-release-uto-303): an added nested repository, listed as its folder (a
-                continue  # gitlink): only a reference to the other repository reaches this one, never its files
+            path = root / rel
+            if path.is_dir() and not path.is_symlink():  # 306 (T-release-uto-303): an added nested repository, listed
+                continue  # as its folder (a gitlink): only a reference to it reaches this one; a link is read as before
             raw = (root / rel).read_bytes()
         except FileNotFoundError:
             continue  # deleted in the working tree

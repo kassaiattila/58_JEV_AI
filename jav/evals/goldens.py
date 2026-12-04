@@ -604,13 +604,24 @@ def _result_text(golden: Golden, outcome: Outcome) -> str:
             f"{share}{missing}{failed}")
 
 
+def _measured(results: list[Result]) -> list[Result]:
+    """The sets a round measured: not refused and not broken off (a refused or broken set counts no case either)."""
+    return [r for r in results if not (r.outcome.refused or r.outcome.error)]
+
+
+def found_no_case(results: list[Result]) -> list[str]:
+    """306 (T-release-uto-303): the measured sets that found no case at all, as the type recognition without the
+    legacy project; a paid round would find none either."""
+    return [r.golden.key for r in _measured(results) if not r.outcome.cases]
+
+
 def unchecked(results: list[Result], *, no_case: bool = True) -> dict[str, list[str]]:
     """287 (the owner's report of 2026-12-02): the sets a round could not check. A free round answers only from earlier
     answers, so a set none of whose cases has one gets no result at all, and comparing it with an earlier round says
     nothing ("the same": nothing then, nothing now). `none`: no case has a result (or the set found no case, as the
     type recognition without the legacy project); `partly`: some have none. 306: without `no_case`, `none` leaves out
     the sets that found no case (the round says them on their own line: a paid round would find none either)."""
-    measured = [r for r in results if not (r.outcome.refused or r.outcome.error)]  # a set that found no case: none
+    measured = _measured(results)  # a set that found no case: none
     return {"none": [f"{r.golden.key} ({r.outcome.cases} cases)" for r in measured
                      if not r.outcome.answered and (no_case or r.outcome.cases)],
             "partly": [f"{r.golden.key} ({r.outcome.without_result} of {r.outcome.cases})" for r in measured
@@ -708,9 +719,9 @@ def measure_round(selected: list[Golden], options: Options, *, runs_dir: Path | 
     head["unchecked"] = left = unchecked(results)
     # 306 (T-release-uto-303): a set that found no case (the legacy golden sets out of reach) is said on its own line,
     # as a paid round would find none either; the receipt's `unchecked` keeps it under `none`, as before
-    no_case = [r.golden.key for r in results if not (r.outcome.refused or r.outcome.error) and not r.outcome.cases]
-    if no_case:
-        print("\nFound no case (out of reach: is the legacy project reachable, JAV_LEGACY_ROOT?): " + ", ".join(no_case))
+    if no_case := found_no_case(results):
+        print("\nFound no case (its cases could not be found; a legacy golden set needs the legacy project, "
+              "JAV_LEGACY_ROOT): " + ", ".join(no_case))
     if not_answered := unchecked(results, no_case=False)["none"]:
         print("\nNot checked at all (no case has a result; a free round needs earlier answers, a paid round with a "
               f"sub-budget measures it): {', '.join(not_answered)}")
