@@ -1,0 +1,81 @@
+{
+ "meta": {
+  "stage": "308",
+  "branch": "budget-uto-308",
+  "note": "The overall budget's status after a save; the backup's names-once test end to end."
+ },
+ "breakages": [
+  {
+   "id": "total-status-after-save",
+   "file": "jav/core/overall_budget.py",
+   "old": "    return _after_save(budget_id, total_usd=amount, version=version)\n",
+   "new": "    return status(budget_id)[0]\n",
+   "tests": [
+    "tests/test_budget_save_308.py::test_a_saved_total_is_said_when_the_status_cannot_be_read",
+    "tests/test_budget_save_308.py::test_the_service_answers_a_saved_change_as_saved"
+   ],
+   "why": "a saved total is said as saved when the status cannot be read"
+  },
+  {
+   "id": "correction-status-after-save",
+   "file": "jav/core/overall_budget.py",
+   "old": "    return _after_save(budget_id)\n",
+   "new": "    return status(budget_id)[0]\n",
+   "tests": [
+    "tests/test_budget_save_308.py::test_a_saved_correction_is_said_once_when_the_status_cannot_be_read",
+    "tests/test_budget_save_308.py::test_the_command_line_says_a_saved_change_and_succeeds"
+   ],
+   "why": "a saved correction is said as saved, once"
+  },
+  {
+   "id": "after-save-what-was-saved",
+   "file": "jav/core/overall_budget.py",
+   "old": "        saved = {} if total_usd is None else {\"total_usd\": total_usd, \"version\": version}\n",
+   "new": "        saved = {\"total_usd\": total_usd, \"version\": version}\n",
+   "tests": [
+    "tests/test_budget_save_308.py::test_a_saved_correction_is_said_once_when_the_status_cannot_be_read"
+   ],
+   "why": "a correction's reply names no total that would read as not set"
+  },
+  {
+   "id": "cli-saved-not-lines",
+   "file": "jav/cli/work_cli.py",
+   "old": "    if row.get(\"status_error\"):  # 308 (T-keret-uto-299): saved; only the status read after it failed\n",
+   "new": "    if False:  # 308 (T-keret-uto-299): saved; only the status read after it failed\n",
+   "tests": [
+    "tests/test_budget_save_308.py::test_the_command_line_says_a_saved_change_and_succeeds"
+   ],
+   "why": "the command line says a saved change and succeeds"
+  },
+  {
+   "id": "backup-remnant-named-once",
+   "file": "jav/runtime/backup.py",
+   "old": "        if stuck is not None and name in stuck:\n",
+   "new": "        if False:\n",
+   "tests": [
+    "tests/test_budget_save_308.py::test_a_backup_names_a_remnant_it_could_not_remove_once"
+   ],
+   "why": "a whole backup names a remnant it could not remove once"
+  },
+  {
+   "id": "after-save-damaged-store",
+   "file": "jav/core/overall_budget.py",
+   "old": "    except (sqlite3.Error, OSError, ArithmeticError, LookupError, TypeError, ValueError) as exc:\n",
+   "new": "    except sqlite3.Error as exc:\n",
+   "tests": [
+    "tests/test_budget_save_308.py::test_a_damaged_store_still_answers_a_saved_correction_as_saved"
+   ],
+   "why": "a damaged store's status read still answers a saved change as saved"
+  },
+  {
+   "id": "after-save-whole-trace",
+   "file": "jav/core/overall_budget.py",
+   "old": "                    exc_info=True)\n",
+   "new": "                    exc_info=False)\n",
+   "tests": [
+    "tests/test_budget_save_308.py::test_a_damaged_store_still_answers_a_saved_correction_as_saved"
+   ],
+   "why": "the warning carries the whole trace"
+  }
+ ]
+}

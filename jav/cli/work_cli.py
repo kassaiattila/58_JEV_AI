@@ -302,6 +302,9 @@ def _budget_change(args, change) -> int:
     except (overall_budget.BudgetValueError, overall_budget.UnknownBudget) as exc:
         print(f"Refused: {exc}.")
         return 2
+    if row.get("status_error"):  # 308 (T-keret-uto-299): saved; only the status read after it failed
+        return _out(args, {"budget": row}, f"Saved: {row['label']} ({row['budget']}). What is left cannot be read now "
+                                           f"({row['status_error']}); see `python -m jav.cli budget`.")
     return _out(args, {"budget": row}, _budget_lines([row]))
 
 
