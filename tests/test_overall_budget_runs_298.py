@@ -221,3 +221,22 @@ def test_a_read_snapshot_begins_only_outside_a_transaction(tmp_path) -> None:
         store.begin_immediate(c)
         store.begin_read(c)  # under a write lock: nothing
         assert c.in_transaction
+
+
+def test_a_hand_damaged_call_in_an_open_run_is_held_at_its_maximum(wp) -> None:
+    """299 (review): a call marked known without an amount (never written by the call log, only by hand) in an open
+    run's scope counts at its reserved maximum in what the run holds, as `held` counts it: the overview and every
+    budget opening go on (the run's own reservation still refuses it, `tests/test_run_scaling_204.py`)."""
+    ob.set_total("jev", "2", note="set", actor="Owner")
+    with store.connect(store.STORE_PATH) as c:
+        _run(c, wp, "run-d", "running", jev="0.70")
+        c.execute("INSERT INTO invocations(run_id, step_id, attempt, provider, status, max_cost_usd, cost_usd, cost_known,"
+                  " created_at, budget_scope) VALUES ('run-d', 'd', 1, 'jev', 'succeeded', '0.30', NULL, 1, ?, 'run-d')",
+                  (WHEN,))
+    row = _row("jev")
+    assert row["reserved_for_runs_usd"] == Decimal("0.40")  # 0.70 - 0.30
+    assert row["held_usd"] == Decimal("0.30") and row["left_usd"] == Decimal("1.30")  # 2 - 0.30 - 0.40
+    calls.within_overall({"jev": Decimal("1.30")})  # a budget opening is checked, not stopped
+    with pytest.raises(TypeError):
+        with store.connect(store.STORE_PATH) as c:
+            ob.committed(c, "run-d", "jev")  # the call log's exact rule (204) still refuses the sum

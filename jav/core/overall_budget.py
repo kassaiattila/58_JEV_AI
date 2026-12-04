@@ -46,7 +46,7 @@ from jav.core.user_messages import explained
 
 log = logging.getLogger(__name__)
 
-__all__ = ["BudgetValueError", "UnknownBudget", "budget_ids", "correct", "import_stores", "left", "not_counted",
+__all__ = ["BudgetValueError", "UnknownBudget", "budget_ids", "committed", "correct", "import_stores", "left", "not_counted",
            "record_call", "set_total", "status"]
 
 store.register_schema("runtime.overall_budget", """
@@ -294,19 +294,24 @@ def import_stores(paths: Iterable[Path]) -> dict[str, Any]:
 OPEN_RUNS = ("queued", "running")  # 298: the runs whose unspent budgets are held from what is left
 
 
-def committed(c: sqlite3.Connection, scope: str, provider: str | None = None) -> Decimal:
+def committed(c: sqlite3.Connection, scope: str, provider: str | None = None, *, exact: bool = True) -> Decimal:
     """What is committed in a budget scope, each call at its known cost or, unknown, its reserved maximum: of the
     budget `provider` spends from (every provider sharing it, so OpenAI Decisions' calls count in OpenAI's), or of
-    all. 299: the one rule the call log's budget check (`calls`) and the runs' reservations read; it was written
-    twice. The call log's rule, exactly (204): a known cost without an amount, never written by the call log (only by
-    hand), fails the sum rather than being counted as something it is not."""
+    all. 299: the one sum the call log's budget check (`calls`) and the runs' reservations read; it was written twice.
+    A call marked known without an amount is never written by the call log, only by hand. `exact` (the call log's rule,
+    204): it fails the sum, so the run's own reservation refuses rather than counting it as something it is not. Not
+    `exact` (the overview: what the runs hold, beside what is held): it is counted at its reserved maximum, as `held`
+    counts it (`_cost`), so one damaged row does not stop every budget opening and the Cost budget page."""
     members = providers.sharing(providers.budget_of(provider)) if provider else []
     rows = c.execute("SELECT cost_usd, cost_known, max_cost_usd FROM invocations WHERE budget_scope=?"
                      + (f" AND provider IN ({','.join('?' * len(members))})" if members else ""),
                      (scope, *members)).fetchall()
     total = Decimal(0)
     for r in rows:
-        total += Decimal(r["cost_usd"]) if r["cost_known"] else Decimal(r["max_cost_usd"])
+        if exact:
+            total += Decimal(r["cost_usd"]) if r["cost_known"] else Decimal(r["max_cost_usd"])
+        else:
+            total += _cost(r)[0]
     return total
 
 
@@ -315,7 +320,8 @@ def _run_reservations(c: sqlite3.Connection) -> dict[str, Decimal]:
     budgets yet (a run's budget less what its calls have committed, each call at its known cost or, unknown, its
     reserved maximum; never below 0), so runs side by side never go past the overall budget together. A run's own
     calls are checked against its own budget only (the overall budget is checked when a budget opens or rises), so a
-    running run is never refused what its budget holds. A store without runs holds nothing."""
+    running run is never refused what its budget holds. A store without runs holds nothing. 299: a call marked known
+    without an amount (only ever written by hand) counts at its maximum here, as in `held` (`committed(exact=False)`)."""
     if not store.has_table(c, "runs"):
         return {}
     marks = ",".join("?" * len(OPEN_RUNS))
@@ -324,7 +330,7 @@ def _run_reservations(c: sqlite3.Connection) -> dict[str, Decimal]:
     out: dict[str, Decimal] = {}
     for row in rows:
         budget = providers.budget_of(row["provider"])
-        unspent = Decimal(row["limit_usd"]) - committed(c, row["scope"], row["provider"])
+        unspent = Decimal(row["limit_usd"]) - committed(c, row["scope"], row["provider"], exact=False)
         if unspent > 0:
             out[budget] = out.get(budget, Decimal(0)) + unspent
     return out

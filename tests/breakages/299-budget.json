@@ -48,8 +48,8 @@
   {
    "id": "one-committed-rule",
    "file": "jav/core/overall_budget.py",
-   "old": "        total += Decimal(r[\"cost_usd\"]) if r[\"cost_known\"] else Decimal(r[\"max_cost_usd\"])\n",
-   "new": "        total += Decimal(r[\"cost_usd\"]) if r[\"cost_known\"] else Decimal(0)\n",
+   "old": "            total += Decimal(r[\"cost_usd\"]) if r[\"cost_known\"] else Decimal(r[\"max_cost_usd\"])\n",
+   "new": "            total += Decimal(r[\"cost_usd\"]) if r[\"cost_known\"] else Decimal(0)\n",
    "tests": [
     "tests/test_overall_budget_runs_298.py",
     "tests/test_known_failed_cost_202.py"
@@ -59,10 +59,11 @@
   {
    "id": "known-without-amount-fails",
    "file": "jav/core/overall_budget.py",
-   "old": "        total += Decimal(r[\"cost_usd\"]) if r[\"cost_known\"] else Decimal(r[\"max_cost_usd\"])\n",
-   "new": "        total += Decimal(r[\"cost_usd\"] or r[\"max_cost_usd\"]) if r[\"cost_known\"] else Decimal(r[\"max_cost_usd\"])\n",
+   "old": "            total += Decimal(r[\"cost_usd\"]) if r[\"cost_known\"] else Decimal(r[\"max_cost_usd\"])\n",
+   "new": "            total += Decimal(r[\"cost_usd\"] or r[\"max_cost_usd\"]) if r[\"cost_known\"] else Decimal(r[\"max_cost_usd\"])\n",
    "tests": [
-    "tests/test_run_scaling_204.py::test_an_amount_that_is_no_number_fails_the_reservation_as_before"
+    "tests/test_run_scaling_204.py::test_an_amount_that_is_no_number_fails_the_reservation_as_before",
+    "tests/test_overall_budget_runs_298.py::test_a_hand_damaged_call_in_an_open_run_is_held_at_its_maximum"
    ],
    "why": "a known cost without an amount fails the sum, as before (204)"
   },
@@ -85,6 +86,16 @@
     "tests/test_budget_leftovers_297.py::test_the_probe_s_command_adds_up_one_provider_s_limits"
    ],
    "why": "the probe's command adds up one provider's limits"
+  },
+  {
+   "id": "overview-holds-damaged-at-max",
+   "file": "jav/core/overall_budget.py",
+   "old": "        unspent = Decimal(row[\"limit_usd\"]) - committed(c, row[\"scope\"], row[\"provider\"], exact=False)\n",
+   "new": "        unspent = Decimal(row[\"limit_usd\"]) - committed(c, row[\"scope\"], row[\"provider\"])\n",
+   "tests": [
+    "tests/test_overall_budget_runs_298.py::test_a_hand_damaged_call_in_an_open_run_is_held_at_its_maximum"
+   ],
+   "why": "a hand-damaged call in an open run is held at its maximum by the overview"
   }
  ]
 }

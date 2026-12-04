@@ -28,7 +28,7 @@
   {
    "id": "committed-subtracted",
    "file": "jav/core/overall_budget.py",
-   "old": "        unspent = Decimal(row[\"limit_usd\"]) - committed(c, row[\"scope\"], row[\"provider\"])\n",
+   "old": "        unspent = Decimal(row[\"limit_usd\"]) - committed(c, row[\"scope\"], row[\"provider\"], exact=False)\n",
    "new": "        unspent = Decimal(row[\"limit_usd\"])\n",
    "tests": [
     "tests/test_overall_budget_runs_298.py"
