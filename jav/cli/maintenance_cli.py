@@ -501,8 +501,11 @@ def cmd_backup(args: argparse.Namespace) -> int:
         print(backup.EXTRA_DOCS_FIX)
     for place, where in ((m, "here"), (copy or {}, "at the second place")):  # 292: a kind of saved answer gone
         for answer_kind, holder in (place.get("answers_lost") or {}).items():
+            # 305: the native reading's answers (`native/<kind>`) have their own archive and folder
+            into = ("store/native/provider_cache/" if answer_kind.startswith(backup.NATIVE_KIND_PREFIX)
+                    else "runs/cache/")
             print(f"warning: the saved answers of kind {answer_kind} are gone; the backup {holder} {where} still holds"
-                  f" them ({backup.ANSWERS_ARCHIVE}) and is kept from pruning: unpack it into runs/cache/")
+                  f" them ({backup.archive_of_kind(answer_kind)}) and is kept from pruning: unpack it into {into}")
         for name in place.get("answers_unsure") or []:
             print(f"warning: the saved answers of the backup {name} {where} could not be read now; it is kept from"
                   " pruning while it cannot be read")

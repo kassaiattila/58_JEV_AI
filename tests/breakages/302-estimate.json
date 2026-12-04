@@ -69,8 +69,8 @@
   {
    "id": "round-counts-its-own-store",
    "file": "jav/evals/goldens.py",
-   "old": "            \"own_defaults\": defaults, \"native_answers\": native_answers(store_path)}\n",
-   "new": "            \"own_defaults\": defaults, \"native_answers\": native_answers(None)}\n",
+   "old": "            \"own_defaults\": defaults, **dict(zip((\"native_answers\", \"native_answers_error\"), native_answers(store_path)))}\n",
+   "new": "            \"own_defaults\": defaults, **dict(zip((\"native_answers\", \"native_answers_error\"), native_answers(None)))}\n",
    "tests": [
     "tests/test_estimate_leftovers_302.py::test_the_round_says_and_keeps_the_native_answers_beside_its_store"
    ],
@@ -79,8 +79,8 @@
   {
    "id": "uncountable-is-not-empty",
    "file": "jav/evals/goldens.py",
-   "old": "        return None\n",
-   "new": "        return 0\n",
+   "old": "        return None, why\n",
+   "new": "        return 0, None\n",
    "tests": [
     "tests/test_estimate_leftovers_302.py::test_a_folder_that_cannot_be_walked_is_not_counted_as_empty"
    ],

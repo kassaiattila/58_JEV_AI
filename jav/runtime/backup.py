@@ -113,6 +113,15 @@ NATIVE_ARCHIVE = "native-artifacts.zip"
 NATIVE_ANSWERS_ARCHIVE = "native-answers.zip"
 ANSWERS_ARCHIVE = "answer-cache.zip"  # 288: the judgement service's saved answers (`runs/cache/`); 290: with the kept
 # GPT answers (`runs/cache/answers/`, `jav/core/answer_store.py`)
+# 305 (T-estimate-uto-302): the native answers' kinds are counted as `native/<kind>`, so a kind gone from either folder
+# is told and its newest holder kept from pruning (292), and the two folders' kinds of the same name stay apart
+NATIVE_KIND_PREFIX = "native/"
+ANSWER_ARCHIVES = ((ANSWERS_ARCHIVE, ""), (NATIVE_ANSWERS_ARCHIVE, NATIVE_KIND_PREFIX))
+
+
+def archive_of_kind(kind: str) -> str:
+    """305: the backup archive that holds a kind of saved answer (as `answers_lost` names it)."""
+    return NATIVE_ANSWERS_ARCHIVE if kind.startswith(NATIVE_KIND_PREFIX) else ANSWERS_ARCHIVE
 _STAMP = re.compile(r"^\d{8}-\d{6}(-\d+)?$")
 PART_STALE_S = 3600  # 272 (K5): a `.part` copy older than this was left by a stopped run
 REMOVING = ".removing"  # 287: an old backup is renamed to `<stamp>.removing` before it is removed
@@ -343,14 +352,18 @@ def _local(root: Path, *, with_burr: bool, keep: int, docs_root: Path | None = N
         native_answers = _archive_answers(native_results.provider_cache_dir(src), dest / NATIVE_ANSWERS_ARCHIVE)
         if native_answers is not None:
             files.append(native_answers)
-        # 292: the kinds of answer held now (none when the folder is missing or empty); unknown when the archive failed
-        held_now = None if answers_dir is None or (answers is not None and answers["integrity"] != "ok") else (
-            answers.get("answers", {}) if answers is not None else {})
+        # 292: the kinds of answer held now (none when the folder is missing or empty); unknown when an archive
+        # failed; 305: the native answers' kinds too, as `native/<kind>`
+        held_now = None if answers_dir is None or any(x is not None and x["integrity"] != "ok"
+                                                      for x in (answers, native_answers)) else {
+            **(answers.get("answers", {}) if answers is not None else {}),
+            **{NATIVE_KIND_PREFIX + k: n for k, n in (native_answers or {}).get("answers", {}).items()}}
         lost, unsure = _answers_lost(root, exclude=dest.name, now=held_now) if held_now is not None else ({}, [])
         for answer_kind_, holder in lost.items():
+            folder = native_results.provider_cache_dir(src) if answer_kind_.startswith(NATIVE_KIND_PREFIX) else answers_dir
             log.warning("backup: the saved answers of kind %s are gone from %s, while the backup %s still holds them "
                         "(%s): unpack it into that folder; it is kept from pruning until then", answer_kind_,
-                        answers_dir, holder, ANSWERS_ARCHIVE)
+                        folder, holder, archive_of_kind(answer_kind_))
         # 286: a further folder's problem is a warning; the backup's success is that of its other parts
         warnings = [{"file": x["file"], "folder": x["folder"], "code": x.get("code", "unreadable"), "detail": x["integrity"]}
                     for x in files if x.get("part") == FURTHER and x["integrity"] != "ok"]
@@ -442,12 +455,12 @@ def _archive_answers(folder: Path, target: Path) -> dict[str, Any] | None:
     when there is none yet. A temporary file of a write under way (`*.tmp`) is left out, and so is a file replaced or
     removed while the archive is written; a folder or a file that cannot be read fails this part, and with it the
     backup, as the internal documents' archive does (the answers cost money to bring back)."""
-    if not folder.is_dir():
-        return None
     try:
+        if not folder.is_dir():  # 305: inside, so a refused look fails this part, never the whole backup
+            return None
         if next(folder.iterdir(), None) is None:  # nothing saved yet: the folder is not walked
             return None
-        found = [p for p in _walk(folder) if not p.name.endswith(".tmp")]
+        found = _answer_files(folder)
         if not found:
             return None
         entry = _zip([(p, p.relative_to(folder).as_posix()) for p in found], target,
@@ -477,6 +490,12 @@ def answer_kind(name: str) -> str | None:
     return parts[0]
 
 
+def _answer_files(folder: Path) -> list[Path]:
+    """305: the files of a saved answers' folder, walked as the backup walks (`_walk`), without a write under way
+    (`*.tmp`); the archive and the count read the same list."""
+    return [p for p in _walk(folder) if not p.name.endswith(".tmp")]
+
+
 def answers_held(folder: Path) -> dict[str, int]:
     """302: the saved answers a folder holds, counted by kind (`answer_kind`: the model versions record and the
     too-large marks are none; a write under way, `*.tmp`, neither). Walked as the backup walks it (`_walk`): a
@@ -484,7 +503,7 @@ def answers_held(folder: Path) -> dict[str, int]:
     none."""
     if not folder.is_dir():
         return {}
-    names = (p.relative_to(folder).as_posix() for p in _walk(folder) if not p.name.endswith(".tmp"))
+    names = (p.relative_to(folder).as_posix() for p in _answer_files(folder))
     return dict(Counter(k for k in map(answer_kind, names) if k is not None))
 
 
@@ -509,15 +528,14 @@ def _answers_lost(root: Path, *, exclude: str, now: Mapping[str, int]) -> tuple[
     if not root.is_dir():
         return lost, unsure
     for candidate in _stamped(root, exclude=exclude, unsure=unsure):
-        archive = candidate / ANSWERS_ARCHIVE
         try:  # a refused look (a stat the share or the permissions refuse) is "cannot be read now", never the run's end
-            present = archive.is_file()
+            present = [(candidate / name, prefix) for name, prefix in ANSWER_ARCHIVES if (candidate / name).is_file()]
         except OSError as exc:
             log.warning("backup: whether %s holds a saved answers' archive cannot be told now (%s: %s); kept from this "
                         "run's pruning", candidate.name, type(exc).__name__, exc)
             unsure.append(candidate.name)
             continue
-        if not present:
+        if not present:  # 305: either archive (`ANSWER_ARCHIVES`), its kinds under their prefix
             continue
         manifest = _manifest(candidate)
         if manifest is None:  # cannot be read (its reader logged it): it may be the only holder
@@ -527,20 +545,22 @@ def _answers_lost(root: Path, *, exclude: str, now: Mapping[str, int]) -> tuple[
             continue
         if manifest.get("ok") is False:
             continue  # a failed backup is no holder
-        try:
-            kinds = _answer_kinds(archive)
-        except (ValueError, zipfile.BadZipFile) as exc:
-            log.warning("backup: the saved answers' archive %s is damaged (%s: %s); passed over", archive,
-                        type(exc).__name__, exc)
-            continue
-        except OSError as exc:
-            log.warning("backup: the saved answers' archive %s cannot be read now (%s: %s); kept from this run's "
-                        "pruning", archive, type(exc).__name__, exc)
-            unsure.append(candidate.name)
-            continue
-        for k, n in kinds.items():
-            if n > 0 and not now.get(k) and k not in lost:
-                lost[k] = candidate.name
+        for archive, prefix in present:
+            try:
+                kinds = _answer_kinds(archive)
+            except (ValueError, zipfile.BadZipFile) as exc:
+                log.warning("backup: the saved answers' archive %s is damaged (%s: %s); passed over", archive,
+                            type(exc).__name__, exc)
+                continue
+            except OSError as exc:
+                log.warning("backup: the saved answers' archive %s cannot be read now (%s: %s); kept from this run's "
+                            "pruning", archive, type(exc).__name__, exc)
+                if candidate.name not in unsure:
+                    unsure.append(candidate.name)
+                continue
+            for k, n in kinds.items():
+                if n > 0 and not now.get(prefix + k) and prefix + k not in lost:
+                    lost[prefix + k] = candidate.name
     return lost, unsure
 
 
@@ -758,7 +778,7 @@ def _copy(src_dir: Path, target_root: Path, keep: int, *, prune: bool = True, ki
         for answer_kind_, holder in lost.items():
             log.warning("backup: the saved answers of kind %s are gone, while the backup %s at the second place %s still "
                         "holds them (%s); it is kept from pruning there until they are back", answer_kind_, holder,
-                        target_root, ANSWERS_ARCHIVE)
+                        target_root, archive_of_kind(answer_kind_))
         if prune:
             protect = {d for d in (_last_good(target_root, f, exclude=target.name, kind=kind) for f in left_out) if d}
             removed = _prune(target_root, keep, kind, protect=protect | set(lost.values()) | set(unsure), stuck=stuck)
@@ -1054,6 +1074,7 @@ def _failed(backup_dir: Path) -> bool:
     return manifest is None or manifest.get("ok") is False
 
 
-__all__ = ["DOCS_ARCHIVE", "ENV_ARCHIVE", "KEEP", "KINDS", "NATIVE_ANSWERS_ARCHIVE", "answers_held", "backup",
+__all__ = ["ANSWER_ARCHIVES", "DOCS_ARCHIVE", "ENV_ARCHIVE", "KEEP", "KINDS", "NATIVE_ANSWERS_ARCHIVE",
+           "NATIVE_KIND_PREFIX", "answers_held", "archive_of_kind", "backup",
            "configured_keep", "default_root", "env_files",
            "scheduled", "status"]

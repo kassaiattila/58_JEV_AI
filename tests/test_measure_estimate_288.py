@@ -612,9 +612,11 @@ def test_every_module_writing_raw_runs_is_redirected() -> None:
     assert bound == ["jav.evals.evals.load_synthetic_cases(out_dir)"]
 
 
-def test_a_set_where_only_jev_goes_live_gets_its_upper_bound_once(work) -> None:
-    """302: no GPT stand-in answered, so nothing JEV judged is shorter than a real answer: no doubling, no note."""
+def test_a_set_where_only_jev_goes_live_gets_its_upper_bound_once(work, monkeypatch) -> None:
+    """302: no GPT stand-in answered, so nothing JEV judged is shorter than a real answer: no doubling, no note. 305: a
+    large factor, so a run that applied it here too is not hidden by the rounding up to a cent."""
     source, cache, out = work
+    monkeypatch.setattr(measure_estimate, "JEV_AFTER_STAND_IN", 1_000_000)
     result = estimate_round([_set("rules:jev-only", jev_states=[{"text": "new"}], gpt_prompts=[])], store_path=source,
                             cache_dir=cache, out=out)
     (row,) = result["sets"]
