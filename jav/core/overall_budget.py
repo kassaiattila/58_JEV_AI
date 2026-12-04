@@ -201,7 +201,7 @@ def set_total(budget_id: str, usd: Decimal | str, *, note: str, actor: identity.
         VERSIONS.activate(c, budget_id, version, actor=actor)
     log.info("overall budget %s set to %s USD (version %s) by %s: %s", budget_id, amount, version,
              identity.name_of(actor), why)
-    return status(budget_id)[0]
+    return _after_save(budget_id, total_usd=amount, version=version)
 
 
 def correct(budget_id: str, usd: Decimal | str, *, note: str, actor: identity.Who) -> dict[str, Any]:
@@ -215,7 +215,20 @@ def correct(budget_id: str, usd: Decimal | str, *, note: str, actor: identity.Wh
                   " VALUES (?,?,?,?,?,?)", (budget_id, str(amount), why, identity.name_of(actor),
                                             identity.id_of(actor), _now()))
     log.info("overall budget %s corrected by %s USD by %s: %s", budget_id, amount, identity.name_of(actor), why)
-    return status(budget_id)[0]
+    return _after_save(budget_id)
+
+
+def _after_save(budget_id: str, *, total_usd: Decimal | None = None, version: int | None = None) -> dict[str, Any]:
+    """The status after a change that is already saved. 308 (T-keret-uto-299): when it cannot be read, the saved
+    change is still no failure (a correction repeated after an error would count twice): the reply says what was
+    saved, that what is left is not known now (`left_usd` None) and why (`status_error`)."""
+    try:
+        return status(budget_id)[0]
+    except (sqlite3.Error, OSError, ArithmeticError, LookupError, TypeError, ValueError) as exc:
+        reason = f"{type(exc).__name__}: {exc}"
+        log.warning("overall budget %s: the change is saved, but its status cannot be read now: %s", budget_id, reason)
+        return {"budget": budget_id, "label": providers.label(budget_id), "total_usd": total_usd, "version": version,
+                "left_usd": None, "status_error": reason}
 
 
 def _key(row: Any) -> str:
