@@ -76,7 +76,8 @@ def test_a_damaged_store_still_answers_a_saved_correction_as_saved(caplog) -> No
     with caplog.at_level(logging.WARNING, logger="jav.core.overall_budget"):
         row = overall_budget.correct("openai", "0.5", note="a deleted copy", actor="Owner")
     assert row["status_error"].startswith("InvalidOperation: ") and row["left_usd"] is None and _corrections() == 2
-    assert caplog.records[-1].exc_info is not None  # the whole trace, for a fault in the reading itself
+    trace = caplog.records[-1].exc_info  # the whole trace, for a fault in the reading itself (False without it)
+    assert trace and trace[0].__name__ == "InvalidOperation"
 
 
 def test_the_service_answers_a_saved_change_as_saved(tmp_path, monkeypatch) -> None:
