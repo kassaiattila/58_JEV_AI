@@ -74,7 +74,7 @@ def test_the_command_says_the_refusal(repo, capsys) -> None:
     kit = _kit(repo)
     with preflight.full_run_lock():
         assert breakages.main(["run", str(kit)], root=repo, runner=lambda tests: pytest.fail("tests ran")) == 2
-    assert capsys.readouterr().out.startswith(f"refused: {breakages.HEAVY_RUN}")
+    assert capsys.readouterr().out.startswith(f"refused: {breakages.heavy_run()}")
 
 
 def test_the_start_up_check_passes_kits_whose_lines_are_in_place(repo) -> None:
@@ -129,10 +129,12 @@ def test_the_start_up_check_waits_for_a_breakage_run_going_in_its_folder(repo) -
     assert preflight.breakage_kits_status(repo)[0]  # once it ends
 
 
-def test_a_kit_naming_no_file_is_named_not_a_traceback(repo) -> None:
+@pytest.mark.parametrize("named", [3, ""])
+def test_a_kit_naming_no_file_is_named_not_a_traceback(repo, named) -> None:
+    """A number, or (301) an empty name: no file either way."""
     (repo / "tests" / "breakages").mkdir(parents=True)
     (repo / "tests" / "breakages" / "903-nofile.json").write_text(json.dumps({"breakages": [
-        {"id": "x", "file": 3, "old": "a", "new": "b", "tests": ["tests/test_code.py"]}]}), encoding="utf-8")
+        {"id": "x", "file": named, "old": "a", "new": "b", "tests": ["tests/test_code.py"]}]}), encoding="utf-8")
     ok, said = preflight.breakage_kits_status(repo)
     assert not ok and said.startswith("1 stale line(s)") and "903-nofile.json: breakage x names no file" in said
 
@@ -151,3 +153,37 @@ def test_the_start_up_check_names_a_kit_that_cannot_be_read(repo) -> None:
     ok, said = preflight.breakage_kits_status(repo)
     assert not ok and "902-broken.json: not a readable kit" in said
 
+
+def test_the_start_up_check_holds_the_machine_while_its_tests_run(tmp_path, monkeypatch) -> None:
+    """301 (T-eszkoz-or-uto-295): the full start-up check holds the machine's lock while its tests run, so a breakage
+    run or another full run started meanwhile is refused (since 265 only the refusal of a second one was tested)."""
+    seen: list[bool] = []
+
+    class Stop(Exception):
+        pass
+
+    def run_tests(folder):
+        seen.append(lock.is_held(preflight.FULL_RUN_LOCK))
+        raise Stop
+
+    monkeypatch.setattr(preflight, "log_folder", lambda: tmp_path)
+    monkeypatch.setattr(preflight, "run_tests", run_tests)
+    with pytest.raises(Stop):
+        preflight.preflight()
+    assert seen == [True] and not lock.is_held(preflight.FULL_RUN_LOCK)  # held while they ran, free after
+
+
+def test_the_tests_own_lock_outlives_a_test_s_monkeypatch_undo(monkeypatch, tmp_path_factory) -> None:
+    """301 (T-eszkoz-or-uto-295): the tests' own lock is its own patch (tests/conftest.py), so a test that undoes its
+    `monkeypatch` midway still never takes the machine's real lock, as the JEV cache's (288)."""
+    monkeypatch.setattr(preflight, "STALE_SHOWN", preflight.STALE_SHOWN + 1)  # anything the test patches itself
+    monkeypatch.undo()
+    assert preflight.FULL_RUN_LOCK.is_relative_to(tmp_path_factory.getbasetemp())
+
+
+def test_the_start_up_check_names_a_file_a_kit_names_that_cannot_be_read(repo) -> None:
+    """301 (T-eszkoz-or-uto-295): a named file that is not UTF-8 is a stale line with its reason, not a traceback."""
+    (repo / "code.py").write_bytes(b"def limit(n):\n    return n \xff 3\n")
+    _kit(repo)
+    ok, said = preflight.breakage_kits_status(repo)
+    assert not ok and "900-x.json limit-edge: code.py cannot be read (UnicodeDecodeError)" in said

@@ -17,8 +17,8 @@
   {
    "id": "machine-refusal-named",
    "file": "jav/devtools/breakages.py",
-   "old": "    except lock.AlreadyRunning:\n        raise BreakageError(HEAVY_RUN) from None",
-   "new": "    except ZeroDivisionError:\n        raise BreakageError(HEAVY_RUN) from None",
+   "old": "    except lock.AlreadyRunning:\n        raise BreakageError(heavy_run()) from None",
+   "new": "    except ZeroDivisionError:\n        raise BreakageError(heavy_run()) from None",
    "tests": [
     "tests/test_breakages_machine_295.py"
    ],
@@ -27,8 +27,8 @@
   {
    "id": "full-run-names-the-breakage-run",
    "file": "jav/devtools/test_worktree.py",
-   "old": "\"another full test run, a before/after comparison or a breakage run is going on this \"",
-   "new": "\"another full test run is going on this \"",
+   "old": "raise WorktreeError(f\"{preflight.FULL_RUN_HOLDERS} is going on this machine; run one at a time\"",
+   "new": "raise WorktreeError(f\"another full test run is going on this machine; run one at a time\"",
    "tests": [
     "tests/test_breakages_machine_295.py"
    ],

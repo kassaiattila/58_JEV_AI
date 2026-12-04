@@ -504,8 +504,10 @@ def full_run_lock():
     return lock.single_instance(FULL_RUN_LOCK)
 
 
-HEAVY_RUN = ("another full test run, a before/after comparison or a breakage run is going on this machine; run the "
-             "start-up check after it (`--skip-pytest` runs the other checks now)")
+# 301 (T-eszkoz-or-uto-295): every run that holds `FULL_RUN_LOCK`, named once; each refusal's message builds on it
+FULL_RUN_HOLDERS = "a full test run, a before/after comparison or a breakage run"
+HEAVY_RUN = (f"{FULL_RUN_HOLDERS} is going on this machine; run the start-up check after it (`--skip-pytest` runs the "
+             "other checks now)")
 
 
 def preflight(*, skip_pytest: bool = False) -> int:

@@ -1,0 +1,49 @@
+{
+ "meta": {
+  "stage": "301",
+  "branch": "devtools-uto-301",
+  "note": "The developer tools' machine lock leftovers."
+ },
+ "breakages": [
+  {
+   "id": "start-up-check-holds-lock",
+   "file": "jav/devtools/preflight.py",
+   "old": "            held.enter_context(full_run_lock())\n",
+   "new": "            pass\n",
+   "tests": [
+    "tests/test_breakages_machine_295.py::test_the_start_up_check_holds_the_machine_while_its_tests_run"
+   ],
+   "why": "the full start-up check holds the machine's lock while its tests run"
+  },
+  {
+   "id": "own-lock-own-patch",
+   "file": "tests/conftest.py",
+   "old": "def _own_full_run_lock(tmp_path_factory):\n    \"\"\"295: the machine's full test run lock (`preflight.FULL_RUN_LOCK`) is the tests' own: the suite itself runs under\n    the real one (`test-worktree`, `preflight`), and a breakage run now takes it too, so a test that runs one would be\n    refused. Its own patch, as the JEV cache's (288), so a test's `monkeypatch.undo()` keeps it.\"\"\"\n    from jav.devtools import preflight\n\n    with pytest.MonkeyPatch.context() as own:\n        own.setattr(preflight, \"FULL_RUN_LOCK\"",
+   "new": "def _own_full_run_lock(tmp_path_factory, monkeypatch):\n    \"\"\"295: the machine's full test run lock (`preflight.FULL_RUN_LOCK`) is the tests' own: the suite itself runs under\n    the real one (`test-worktree`, `preflight`), and a breakage run now takes it too, so a test that runs one would be\n    refused. Its own patch, as the JEV cache's (288), so a test's `monkeypatch.undo()` keeps it.\"\"\"\n    from jav.devtools import preflight\n\n    with pytest.MonkeyPatch.context() as own:\n        monkeypatch.setattr(preflight, \"FULL_RUN_LOCK\"",
+   "tests": [
+    "tests/test_breakages_machine_295.py::test_the_tests_own_lock_outlives_a_test_s_monkeypatch_undo"
+   ],
+   "why": "a test's monkeypatch.undo() never brings the machine's real lock back"
+  },
+  {
+   "id": "empty-file-name",
+   "file": "jav/devtools/breakages.py",
+   "old": "            if not (isinstance(entry[\"file\"], str) and entry[\"file\"]):  # 295 (review): never a TypeError below\n",
+   "new": "            if not isinstance(entry[\"file\"], str):  # 295 (review): never a TypeError below\n",
+   "tests": [
+    "tests/test_breakages_machine_295.py::test_a_kit_naming_no_file_is_named_not_a_traceback"
+   ],
+   "why": "a kit naming an empty file is named"
+  },
+  {
+   "id": "unreadable-file-named",
+   "file": "jav/devtools/breakages.py",
+   "old": "        except (OSError, UnicodeDecodeError) as exc:  # 301 (T-eszkoz-or-uto-295): named, never a traceback\n",
+   "new": "        except OSError as exc:  # 301 (T-eszkoz-or-uto-295): named, never a traceback\n",
+   "tests": [
+    "tests/test_breakages_machine_295.py::test_the_start_up_check_names_a_file_a_kit_names_that_cannot_be_read"
+   ],
+   "why": "a file a kit names that is not UTF-8 is named"
+  }
+ ]
+}
