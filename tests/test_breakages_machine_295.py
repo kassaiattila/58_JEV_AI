@@ -181,6 +181,21 @@ def test_the_tests_own_lock_outlives_a_test_s_monkeypatch_undo(monkeypatch, tmp_
     assert preflight.FULL_RUN_LOCK.is_relative_to(tmp_path_factory.getbasetemp())
 
 
+def test_the_start_up_check_names_a_kit_s_file_it_may_not_open(repo, monkeypatch) -> None:
+    """307 (T-eszkoz-or-uto-301), 309: here beside its sibling; the `OSError` half of the stale check's catch."""
+    _kit(repo)
+    read = breakages._read
+
+    def refused(path):
+        if path.name == "code.py":
+            raise PermissionError(13, "Access is denied", str(path))
+        return read(path)
+
+    monkeypatch.setattr(breakages, "_read", refused)
+    ok, said = preflight.breakage_kits_status(repo)
+    assert not ok and "900-x.json limit-edge: code.py cannot be read (PermissionError)" in said
+
+
 def test_the_start_up_check_names_a_file_a_kit_names_that_cannot_be_read(repo) -> None:
     """301 (T-eszkoz-or-uto-295): a named file that is not UTF-8 is a stale line with its reason, not a traceback."""
     (repo / "code.py").write_bytes(b"def limit(n):\n    return n \xff 3\n")

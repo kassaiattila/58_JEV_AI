@@ -621,6 +621,7 @@ def test_a_set_where_only_jev_goes_live_gets_its_upper_bound_once(work, monkeypa
                             cache_dir=cache, out=out)
     (row,) = result["sets"]
     j = row["jev"]
+    assert j["upper_usd"] > 0  # 309 (T-estimate-uto-305): else a doubled bound would be the same as a single one
     assert j["live"] == 1 and row["gpt"]["live"] == 0 and row["jev_after_stand_in"] is False
     assert row["suggested"]["jev_usd"] == (j["upper_usd"] + j["max_reserve_usd"]).quantize(Decimal("0.01"), "ROUND_CEILING")
     assert "JEV sub-budget at" not in (out / "estimate.md").read_text(encoding="utf-8")

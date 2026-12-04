@@ -285,14 +285,29 @@ def restore_left(root: Path = PROJECT_ROOT) -> str | None:
                             f"({type(exc).__name__}): nothing put back; its original is the 'original' of {note}; "
                             "undo the breakage by hand, then delete the note") from exc
     if now == original:
-        note.unlink()
+        _drop_note(note)
         return f"{file} was already back after a stopped run; its note is removed"
     if now is not None and text_sha256(now) == broken_sha256:
-        _write(path, original)
-        note.unlink()
+        try:
+            _write(path, original)
+        except OSError as exc:  # 309 (T-eszkoz-or-uto-307): named, as the read is
+            raise BreakageError(f"{file} cannot be written to put back the breakage {left.get('id')} a stopped run left "
+                                f"in it ({type(exc).__name__}): its original is the 'original' of {note}; undo the "
+                                "breakage by hand, then delete the note") from exc
+        _drop_note(note)
         return f"{file} put back: a stopped run had left the breakage {left.get('id')} in it"
     raise BreakageError(f"{file} changed after a stopped run left the breakage {left.get('id')} in it: nothing put back; "
                         f"its original is the 'original' of {note}; undo the breakage by hand, then delete the note")
+
+
+def _drop_note(note: Path) -> None:
+    """309 (T-eszkoz-or-uto-307): a stopped run's note removed once its file is back; one that cannot be removed is a
+    named refusal (the file is back; the next run finds it so and tries again), never a traceback."""
+    try:
+        note.unlink()
+    except OSError as exc:
+        raise BreakageError(f"the note of a stopped breakage run cannot be removed ({note}, {type(exc).__name__}): its "
+                            "file is back; delete the note by hand") from exc
 
 
 def _tail(output: str, lines: int = 12) -> str:

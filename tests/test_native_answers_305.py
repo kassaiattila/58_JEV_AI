@@ -97,7 +97,7 @@ def test_the_backup_command_names_the_native_archive_and_folder(db, capsys) -> N
     assert main(["backup", "--out", str(root), "--keep", "1"]) == 3
     out = capsys.readouterr().out
     assert ("the saved answers of kind native/jev are gone" in out and f"({backup.NATIVE_ANSWERS_ARCHIVE})" in out
-            and "unpack it into store/native/provider_cache/" in out)
+            and f"unpack it into {cache}" in out)  # 309: the folder the backup read
 
 
 @pytest.mark.parametrize(("kind", "archive"), [("jev", "answer-cache.zip"), ("answers/openai", "answer-cache.zip"),
@@ -192,6 +192,17 @@ def test_a_damaged_answers_archive_does_not_hide_the_same_backup_s_native_kinds(
     (db / "native" / "provider_cache" / "n1.json").unlink()
     m = backup.backup(out_root=root, keep=1)
     assert m["answers_lost"] == {"native/jev": first} and first in _names(root)
+
+
+def test_a_backup_holding_only_native_answers_with_an_unreadable_manifest_is_unsure(db) -> None:
+    """309 (T-estimate-uto-305): before 305 a backup holding only the native archive was passed over; now it may be the
+    only holder of a native kind, so an unreadable manifest names it as unsure, as with the other archive."""
+    root, old = db / "local", "20200101-000000"
+    (root / old).mkdir(parents=True)
+    (root / old / backup.NATIVE_ANSWERS_ARCHIVE).write_bytes(b"invented")
+    (root / old / "manifest.json").write_text("{ damaged", encoding="utf-8")
+    m = backup.backup(out_root=root, keep=5)
+    assert m["answers_unsure"] == [old] and old in _names(root)
 
 
 def test_a_backup_whose_two_archives_cannot_be_read_is_named_once(db, monkeypatch) -> None:

@@ -101,8 +101,8 @@
   {
    "id": "local-line-names-the-folder",
    "file": "jav/runtime/backup.py",
-   "old": "            folder = native_results.provider_cache_dir(src) if answer_kind_.startswith(NATIVE_KIND_PREFIX) else answers_dir\n",
-   "new": "            folder = native_results.provider_cache_dir(src)\n",
+   "old": "    return native_results.provider_cache_dir(store_path) if kind.startswith(NATIVE_KIND_PREFIX) else answers_dir\n",
+   "new": "    return native_results.provider_cache_dir(store_path)\n",
    "tests": [
     "tests/test_native_answers_305.py::test_a_jev_kind_gone_names_the_answers_folder_and_its_archive"
    ],

@@ -241,6 +241,66 @@ def test_a_file_deleted_after_the_stop_is_not_made_again(repo) -> None:
     assert not (repo / "code.py").exists() and (repo / NOTE).exists()
 
 
+ORIGINAL_IS = r"its original is the 'original' of .+in-progress\.json; undo the breakage by hand, then delete the note"
+
+
+def test_a_stopped_run_s_file_that_is_not_text_is_refused_by_name(repo) -> None:
+    """307 (T-eszkoz-or-uto-301), 309: here beside the other refusals; the whole message, where the original is."""
+    _left_by_a_stopped_run(repo)
+    (repo / "code.py").write_bytes(b"def limit(n):\n    return n \xff 3\n")
+    with pytest.raises(BreakageError, match=r"code\.py cannot be read after a stopped run left the breakage limit-edge "
+                                            r"in it \(UnicodeDecodeError\): nothing put back; " + ORIGINAL_IS):
+        breakages.restore_left(repo)
+    assert (repo / NOTE).exists()  # the note keeps the original
+
+
+def test_a_stopped_run_s_file_that_cannot_be_opened_is_refused_by_name(repo, monkeypatch) -> None:
+    _left_by_a_stopped_run(repo)
+
+    def refused(path):
+        raise PermissionError(13, "Access is denied", str(path))
+
+    monkeypatch.setattr(breakages, "_read", refused)
+    with pytest.raises(BreakageError, match=r"cannot be read after a stopped run .* \(PermissionError\): nothing put "
+                                            r"back; " + ORIGINAL_IS):
+        breakages.restore_left(repo)
+    assert (repo / NOTE).exists()
+
+
+def test_a_stopped_run_s_file_that_cannot_be_written_is_refused_by_name(repo, monkeypatch) -> None:
+    """309 (T-eszkoz-or-uto-307): putting the file back is refused by name too; the note keeps the original."""
+    _left_by_a_stopped_run(repo)
+
+    def refused(path, text):
+        raise PermissionError(13, "Access is denied", str(path))
+
+    monkeypatch.setattr(breakages, "_write", refused)
+    with pytest.raises(BreakageError, match=r"code\.py cannot be written to put back the breakage limit-edge a stopped "
+                                            r"run left in it \(PermissionError\): " + ORIGINAL_IS):
+        breakages.restore_left(repo)
+    assert _code(repo) == BROKEN and (repo / NOTE).exists()
+
+
+@pytest.mark.parametrize("already_back", [False, True], ids=["put-back", "already-back"])
+def test_a_note_that_cannot_be_removed_is_refused_by_name(repo, monkeypatch, already_back) -> None:
+    """309 (T-eszkoz-or-uto-307): the file is back; a note that cannot be removed is said, never a traceback."""
+    _left_by_a_stopped_run(repo)
+    if already_back:
+        (repo / "code.py").write_bytes(CODE.encode("utf-8"))
+    real = Path.unlink
+
+    def unlink(self, *args, **kwargs):
+        if self.name == NOTE.name:
+            raise PermissionError(13, "Access is denied", str(self))
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", unlink)
+    with pytest.raises(BreakageError, match=r"the note of a stopped breakage run cannot be removed \(.+in-progress\.json, "
+                                            r"PermissionError\): its file is back; delete the note by hand"):
+        breakages.restore_left(repo)
+    assert _code(repo) == CODE and (repo / NOTE).exists()
+
+
 def test_a_file_already_back_only_loses_its_note(repo) -> None:
     _left_by_a_stopped_run(repo)
     (repo / "code.py").write_bytes(CODE.encode("utf-8"))
