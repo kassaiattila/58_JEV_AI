@@ -55,7 +55,8 @@ def test_a_restarted_step_goes_on_with_the_package_it_made(db, monkeypatch, stop
     monkeypatch.setattr(work_runs, "start_run", stopped)
     with pytest.raises(KeyboardInterrupt):
         wf.advance(wf_id, actor="t")
-    monkeypatch.undo()
+    monkeypatch.setattr(work_runs, "start_run", original)  # 302: only its own stand-in taken back; undo() also
+    # took the shared guards (the OCR cache, the keys, OpenAI Decisions, the mailbox) away mid-test
     assert _steps(wf.view(wf_id))["invoices"]["state"] == "failed"
     step = _steps(wf.start_step(wf_id, "invoices", actor="t"))["invoices"]  # a person starts it again
     assert step["state"] == "started" and step["run_id"]

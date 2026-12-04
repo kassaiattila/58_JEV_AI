@@ -249,8 +249,8 @@
   {
    "id": "suggested-has-reservation",
    "file": "jav/evals/measure_estimate.py",
-   "old": "    return (part[\"upper_usd\"] + part[\"max_reserve_usd\"]).quantize(CENT, rounding=ROUND_CEILING)",
-   "new": "    return part[\"upper_usd\"].quantize(CENT, rounding=ROUND_CEILING)",
+   "old": "    return (part[\"upper_usd\"] * factor + part[\"max_reserve_usd\"]).quantize(CENT, rounding=ROUND_CEILING)",
+   "new": "    return (part[\"upper_usd\"] * factor).quantize(CENT, rounding=ROUND_CEILING)",
    "tests": [
     "tests/test_measure_estimate_288.py"
    ],

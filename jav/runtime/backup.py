@@ -52,8 +52,8 @@ backup by hand when the answers were removed on purpose). Only a kind gone whole
 answers (a few asked again after the folder emptied) is not.
 
 Restore (manual, after stopping the service and the worker): copy the saved `jav.sqlite` back under `store/`, the
-`sources/` folder back to `store/sources/`, unpack `native-artifacts.zip` into `store/`, `answer-cache.zip` into
-`runs/cache/`, and `internal-docs.zip` and `local-env.zip` into the project root; details: `docs/guides/SETUP.md`,
+`sources/` folder back to `store/sources/`, unpack `native-artifacts.zip` into `store/`, `native-answers.zip` into
+`store/native/provider_cache/`, `answer-cache.zip` into `runs/cache/`, and `internal-docs.zip` and `local-env.zip` into the project root; details: `docs/guides/SETUP.md`,
 "Backup, restore and logs".
 285 (the owner's decision of 2026-12-01): with `with_docs`, further internal document folders kept outside this
 project (a development method plugin's, say) go into the backup folder too, one archive each (`extra-docs-<n>.zip`,
@@ -109,6 +109,8 @@ EXTRA_DOCS_ENV = "JAV_BACKUP_EXTRA_DOCS"
 EXTRA_DOCS_ARCHIVE = "extra-docs-{n}.zip"
 SOURCES_DIR = "sources"
 NATIVE_ARCHIVE = "native-artifacts.zip"
+# 302 (the owner's decision of 2026-12-04): the native path's judgement answers (`store/native/provider_cache/`)
+NATIVE_ANSWERS_ARCHIVE = "native-answers.zip"
 ANSWERS_ARCHIVE = "answer-cache.zip"  # 288: the judgement service's saved answers (`runs/cache/`); 290: with the kept
 # GPT answers (`runs/cache/answers/`, `jav/core/answer_store.py`)
 _STAMP = re.compile(r"^\d{8}-\d{6}(-\d+)?$")
@@ -335,6 +337,12 @@ def _local(root: Path, *, with_burr: bool, keep: int, docs_root: Path | None = N
         answers = _archive_answers(answers_dir, dest / ANSWERS_ARCHIVE) if answers_dir is not None else None
         if answers is not None:
             files.append(answers)
+        from jav.documents import native_results
+
+        # 302: the native path's judgement answers, as the others (bought with money; a failure fails the backup)
+        native_answers = _archive_answers(native_results.provider_cache_dir(src), dest / NATIVE_ANSWERS_ARCHIVE)
+        if native_answers is not None:
+            files.append(native_answers)
         # 292: the kinds of answer held now (none when the folder is missing or empty); unknown when the archive failed
         held_now = None if answers_dir is None or (answers is not None and answers["integrity"] != "ok") else (
             answers.get("answers", {}) if answers is not None else {})
@@ -467,6 +475,17 @@ def answer_kind(name: str) -> str | None:
     if parts[0] == answer_store.FOLDER and len(parts) == 3:
         return f"{parts[0]}/{parts[1]}"
     return parts[0]
+
+
+def answers_held(folder: Path) -> dict[str, int]:
+    """302: the saved answers a folder holds, counted by kind (`answer_kind`: the model versions record and the
+    too-large marks are none; a write under way, `*.tmp`, neither). Walked as the backup walks it (`_walk`): a
+    sub-folder that cannot be listed or is linked raises (`OSError`), never a silent undercount. A missing folder holds
+    none."""
+    if not folder.is_dir():
+        return {}
+    names = (p.relative_to(folder).as_posix() for p in _walk(folder) if not p.name.endswith(".tmp"))
+    return dict(Counter(k for k in map(answer_kind, names) if k is not None))
 
 
 def _answer_kinds(archive: Path) -> dict[str, int]:
@@ -1035,5 +1054,6 @@ def _failed(backup_dir: Path) -> bool:
     return manifest is None or manifest.get("ok") is False
 
 
-__all__ = ["DOCS_ARCHIVE", "ENV_ARCHIVE", "KEEP", "KINDS", "backup", "configured_keep", "default_root", "env_files",
+__all__ = ["DOCS_ARCHIVE", "ENV_ARCHIVE", "KEEP", "KINDS", "NATIVE_ANSWERS_ARCHIVE", "answers_held", "backup",
+           "configured_keep", "default_root", "env_files",
            "scheduled", "status"]

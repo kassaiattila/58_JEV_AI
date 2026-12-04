@@ -104,6 +104,10 @@ def test_a_round_counts_what_a_paid_round_would_send_and_sends_nothing(work) -> 
     # no answered GPT call to price an output from: each call's reservation is its upper bound
     assert g["max_reserve_usd"] < g["upper_usd"] <= 2 * g["max_reserve_usd"]
     assert row["suggested"]["openai_usd"] == (g["upper_usd"] + g["max_reserve_usd"]).quantize(Decimal("0.01"), "ROUND_CEILING")
+    j = row["jev"]  # 302: JEV judged what a GPT stand-in answered, so its upper bound counts twice, and the report says so
+    assert row["jev_after_stand_in"] is True
+    assert row["suggested"]["jev_usd"] == (2 * j["upper_usd"] + j["max_reserve_usd"]).quantize(Decimal("0.01"), "ROUND_CEILING")
+    assert "JEV sub-budget at 2x the upper bound" in (out / "estimate.md").read_text(encoding="utf-8")
     assert SEEN["keys"] == []  # withheld while the round ran
     assert SEEN["raw_runs"] == out  # a set's raw files go into the estimate's folder
     assert all(os.environ[k] == "invented" for k in KEY_NAMES)  # and back after it
@@ -606,3 +610,32 @@ def test_every_module_writing_raw_runs_is_redirected() -> None:
     # a parameter's default bound when the module loaded would not follow the redirect; the synthetic cases' input
     # PDFs are no measurement's output: they are written where the free round writes them (`evals.SYNTHETIC_DIR`)
     assert bound == ["jav.evals.evals.load_synthetic_cases(out_dir)"]
+
+
+def test_a_set_where_only_jev_goes_live_gets_its_upper_bound_once(work) -> None:
+    """302: no GPT stand-in answered, so nothing JEV judged is shorter than a real answer: no doubling, no note."""
+    source, cache, out = work
+    result = estimate_round([_set("rules:jev-only", jev_states=[{"text": "new"}], gpt_prompts=[])], store_path=source,
+                            cache_dir=cache, out=out)
+    (row,) = result["sets"]
+    j = row["jev"]
+    assert j["live"] == 1 and row["gpt"]["live"] == 0 and row["jev_after_stand_in"] is False
+    assert row["suggested"]["jev_usd"] == (j["upper_usd"] + j["max_reserve_usd"]).quantize(Decimal("0.01"), "ROUND_CEILING")
+    assert "JEV sub-budget at" not in (out / "estimate.md").read_text(encoding="utf-8")
+
+
+def test_the_estimate_run_puts_the_jev_factor_into_its_suggestion(work, monkeypatch) -> None:
+    """302: the run's own suggestion takes the factor where JEV judges GPT stand-ins; a large factor, so rounding up to
+    a cent cannot hide a run that leaves it out (an invented request's upper bound is a few millionths of a dollar)."""
+    source, cache, out = work
+    monkeypatch.setattr(measure_estimate, "JEV_AFTER_STAND_IN", 1_000_000)
+    result = estimate_round([_set("rules:both", jev_states=[{"text": "new"}], gpt_prompts=["two"])], store_path=source,
+                            cache_dir=cache, out=out)
+    (row,) = result["sets"]
+    j = row["jev"]
+    once = (j["upper_usd"] + j["max_reserve_usd"]).quantize(Decimal("0.01"), "ROUND_CEILING")
+    assert j["upper_usd"] > 0
+    assert row["suggested"]["jev_usd"] == (1_000_000 * j["upper_usd"] + j["max_reserve_usd"]).quantize(Decimal("0.01"), "ROUND_CEILING")
+    assert row["suggested"]["jev_usd"] > once
+    saved = json.loads((out / "estimate.json").read_text(encoding="utf-8"))
+    assert Decimal(str(saved["sets"][0]["suggested"]["jev_usd"])) == row["suggested"]["jev_usd"]
