@@ -617,12 +617,13 @@ def unchecked(results: list[Result]) -> dict[str, list[str]]:
 
 def _exit_code(results: list[Result]) -> int:
     """1: a set broke off, or a code-only set got a case wrong (a model's wrong answer is not a failure); 3: a case
-    without a result, so the figures are not comparable; 2: nothing was measured; 0 otherwise."""
+    without a result, so the figures are not comparable; 2: nothing was measured (every set refused or, 303, found no
+    case at all, as the type recognition without the legacy project); 0 otherwise."""
     if any(r.outcome.error or (not r.golden.engines and r.outcome.right < r.outcome.scored) for r in results):
         return 1
     if any(r.outcome.without_result for r in results):
         return 3
-    if all(r.outcome.refused for r in results):
+    if all(r.outcome.refused or not r.outcome.cases for r in results):  # 303 (T-release-uto-287): no case, nothing
         return 2
     return 0
 

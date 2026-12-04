@@ -266,7 +266,8 @@ def cmd_measure(args: argparse.Namespace) -> int:
     """188 (plan 185 T3a): every golden set with one command (`jav/evals/goldens.py`): the type packs' data points, the type
     recognition, the email intent and the logic packs' golden sets, each as its own command measures it. Without a
     budget only earlier answers count (free); a paid measurement names exactly one golden set. Exit code: 1 a set broke
-    off or a code-only set failed a case, 3 a case without a result, 2 nothing measured or refused."""
+    off or a code-only set failed a case, 3 a case without a result, 2 nothing measured (refused, or no set found a
+    case)."""
     from decimal import Decimal
 
     from jav.evals import goldens

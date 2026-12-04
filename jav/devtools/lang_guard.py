@@ -77,7 +77,10 @@ def files_to_scan(root: Path) -> list[str]:
                              capture_output=True, check=True).stdout
     except (OSError, subprocess.CalledProcessError) as e:
         raise LangGuardError(f"git ls-files: {e}") from e
-    return [p for p in out.decode("utf-8").split("\0") if p]  # a file is either tracked or new, never both
+    # a file is either tracked or new, never both; 303 (T-release-uto-287): an untracked nested repository is listed
+    # as its folder (`sub/`), whose files git never carries into this repository (added, it is only a reference to the
+    # other one), so it is no file to scan and not an unreadable one
+    return [p for p in out.decode("utf-8").split("\0") if p and not p.endswith("/")]
 
 
 def _utf16(raw: bytes) -> str | None:

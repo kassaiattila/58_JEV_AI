@@ -1,0 +1,29 @@
+{
+ "meta": {
+  "stage": "303",
+  "branch": "release-uto-303",
+  "note": "The release gate's small leftovers."
+ },
+ "breakages": [
+  {
+   "id": "no-case-measured-nothing",
+   "file": "jav/evals/goldens.py",
+   "old": "    if all(r.outcome.refused or not r.outcome.cases for r in results):  # 303 (T-release-uto-287): no case, nothing\n",
+   "new": "    if all(r.outcome.refused for r in results):  # 303 (T-release-uto-287): no case, nothing\n",
+   "tests": [
+    "tests/test_release_leftovers_303.py::test_a_round_in_which_no_set_found_a_case_measured_nothing"
+   ],
+   "why": "a round in which no set found a case ends with the nothing-measured code"
+  },
+  {
+   "id": "nested-repository-passed-over",
+   "file": "jav/devtools/lang_guard.py",
+   "old": "    return [p for p in out.decode(\"utf-8\").split(\"\\0\") if p and not p.endswith(\"/\")]\n",
+   "new": "    return [p for p in out.decode(\"utf-8\").split(\"\\0\") if p]\n",
+   "tests": [
+    "tests/test_release_leftovers_303.py::test_the_guard_passes_over_an_untracked_nested_repository"
+   ],
+   "why": "an untracked nested repository's folder is no file to scan"
+  }
+ ]
+}
