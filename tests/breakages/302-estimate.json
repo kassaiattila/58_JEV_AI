@@ -28,13 +28,13 @@
   },
   {
    "id": "native-answers-counted",
-   "file": "jav/evals/goldens.py",
-   "old": "        return sum(1 for p in folder.rglob(\"*.json\")) if folder.is_dir() else 0\n",
-   "new": "        return sum(1 for p in folder.glob(\"*.json\")) if folder.is_dir() else 0\n",
+   "file": "jav/runtime/backup.py",
+   "old": "    return dict(Counter(k for k in map(answer_kind, names) if k is not None))\n",
+   "new": "    return dict(Counter(\"jev\" for _ in names))\n",
    "tests": [
     "tests/test_estimate_leftovers_302.py::test_a_measurement_counts_the_native_answers_beside_its_store"
    ],
-   "why": "a measurement counts the native answers beside its store, in their subfolders too"
+   "why": "a measurement counts the native answers beside its store, not the records beside them"
   },
   {
    "id": "audit-registry-keys",
@@ -55,6 +55,36 @@
     "tests/test_estimate_leftovers_302.py::test_the_replay_withholds_every_key_of_the_registry"
    ],
    "why": "the replay withholds every key of the registry"
+  },
+  {
+   "id": "estimate-wires-the-doubling",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "        s[\"suggested\"] = suggestions(s[\"jev\"], s[\"gpt\"])\n",
+   "new": "        s[\"suggested\"] = {\"jev_usd\": _suggested(s[\"jev\"]), \"openai_usd\": _suggested(s[\"gpt\"])}\n",
+   "tests": [
+    "tests/test_measure_estimate_288.py::test_a_round_counts_what_a_paid_round_would_send_and_sends_nothing"
+   ],
+   "why": "the estimate run puts the doubled JEV suggestion into its result"
+  },
+  {
+   "id": "round-counts-its-own-store",
+   "file": "jav/evals/goldens.py",
+   "old": "            \"own_defaults\": defaults, \"native_answers\": native_answers(store_path)}\n",
+   "new": "            \"own_defaults\": defaults, \"native_answers\": native_answers(None)}\n",
+   "tests": [
+    "tests/test_estimate_leftovers_302.py::test_the_round_says_and_keeps_the_native_answers_beside_its_store"
+   ],
+   "why": "the round counts the native answers beside the store it measures"
+  },
+  {
+   "id": "uncountable-is-not-empty",
+   "file": "jav/evals/goldens.py",
+   "old": "        return None\n",
+   "new": "        return 0\n",
+   "tests": [
+    "tests/test_estimate_leftovers_302.py::test_a_folder_that_cannot_be_walked_is_not_counted_as_empty"
+   ],
+   "why": "a folder that cannot be walked is not counted as empty"
   }
  ]
 }

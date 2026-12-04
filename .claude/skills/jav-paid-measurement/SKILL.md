@@ -19,7 +19,7 @@ rules live there.
 2. **Free first.** Measure from earlier answers where that is enough: `measure` (every golden set), the rule preview,
    the replay (DEVELOPMENT §3); the free estimate of a paid round, JEV and GPT, per golden set:
    `measure --estimate <sets> --store <copy>` (its suggested sub-budget is the upper cost plus the largest
-   reservation); of another JEV measurement, `jav/evals/jev_estimate.py`.
+   reservation, with the JEV upper cost twice where JEV judges what a GPT stand-in answered); of another JEV measurement, `jav/evals/jev_estimate.py`.
 3. **A clean working tree**, with the commit hash recorded: a live, paid measurement never starts on a dirty tree.
 4. **The keys** live in the main folder's `.env`; a worktree has none. Load the main folder's `.env` into the
    measuring process through a start-up description that names it as its `env` (`JAV_START`; SETUP §5.1); never

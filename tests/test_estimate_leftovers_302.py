@@ -10,6 +10,7 @@ Invented files and keys only; nothing is sent.
 
 from __future__ import annotations
 
+import json
 import os
 import zipfile
 from decimal import Decimal
@@ -72,14 +73,66 @@ def test_a_backup_without_native_answers_has_no_such_archive(db) -> None:
     assert m["ok"] and backup.NATIVE_ANSWERS_ARCHIVE not in [f["file"] for f in m["files"]]
 
 
+def _native_cache(store_file: Path) -> Path:
+    """JEV's answers lie in the folder itself, another judgement service's in its own folder; the model versions record
+    and a too-large mark are no answers (the names the JEV adapter gives them)."""
+    from jav.core import config
+
+    cache = store_file.parent / "native" / "provider_cache"
+    (cache / "decisions").mkdir(parents=True)
+    (cache / config.CACHE_TOO_LARGE_DIR).mkdir()
+    (cache / "a1.json").write_text("{}", encoding="utf-8")
+    (cache / "decisions" / "a2.json").write_text("{}", encoding="utf-8")
+    (cache / config.CACHE_VERSIONS_FILE).write_text("{}", encoding="utf-8")
+    (cache / config.CACHE_TOO_LARGE_DIR / "a3.json").write_text("{}", encoding="utf-8")
+    (cache / "a4.json.123.tmp").write_text("{}", encoding="utf-8")  # a write under way
+    return cache
+
+
 def test_a_measurement_counts_the_native_answers_beside_its_store(tmp_path) -> None:
     copy = tmp_path / "measure" / "jav-copy.sqlite"
     assert goldens.native_answers(copy) == 0  # a store copy: none unless unpacked next to it
-    cache = tmp_path / "measure" / "native" / "provider_cache"
-    (cache / "jev").mkdir(parents=True)
-    (cache / "a1.json").write_text("{}", encoding="utf-8")
-    (cache / "jev" / "a2.json").write_text("{}", encoding="utf-8")
-    assert goldens.native_answers(copy) == 2
+    _native_cache(copy)
+    assert goldens.native_answers(copy) == 2  # the answers, not the records beside them
+
+
+def test_a_folder_that_cannot_be_walked_is_not_counted_as_empty(tmp_path, monkeypatch, caplog) -> None:
+    copy = tmp_path / "measure" / "jav-copy.sqlite"
+    _native_cache(copy)
+
+    def refused(folder):
+        raise PermissionError("refused")
+
+    monkeypatch.setattr(backup, "_walk", refused)
+    assert goldens.native_answers(copy) is None
+    assert "cannot be counted (PermissionError: refused)" in caplog.text
+
+
+def test_the_round_says_and_keeps_the_native_answers_beside_its_store(tmp_path, capsys) -> None:
+    copy = tmp_path / "measure" / "jav-copy.sqlite"
+    _native_cache(copy)
+    invented = goldens.Golden(key="rules:invented-302", layer="rules", owner="rule_proposal", what="an invented set",
+                              engines=(), count=lambda: 1, module=__name__,
+                              measure=lambda options: goldens.Outcome(cases=1, answered=1, right=1, scored=1))
+    r = goldens.measure_round([invented], goldens.Options(), runs_dir=tmp_path / "runs", store_path=copy)
+    head = json.loads(r.receipt.read_text(encoding="utf-8").splitlines()[0])
+    assert head["native_answers"] == 2 and head["store"] == str(copy)
+    assert "The native reading's judgement answers beside the store: 2" in capsys.readouterr().out
+
+
+def test_a_backup_whose_native_answers_cannot_be_read_fails(db, monkeypatch) -> None:
+    _native_cache(db / "s.sqlite")
+    walk = backup._walk
+
+    def refused(folder):
+        if folder.name == "provider_cache":
+            raise PermissionError("refused")
+        return walk(folder)
+
+    monkeypatch.setattr(backup, "_walk", refused)
+    m = backup.backup(out_root=db / "local", keep=2)
+    entry = next(f for f in m["files"] if f["file"] == backup.NATIVE_ANSWERS_ARCHIVE)
+    assert m["ok"] is False and entry["integrity"] == "PermissionError: refused"
 
 
 def test_the_dependency_audit_drops_every_key_of_the_registry(monkeypatch) -> None:

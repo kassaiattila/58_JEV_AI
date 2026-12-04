@@ -477,6 +477,17 @@ def answer_kind(name: str) -> str | None:
     return parts[0]
 
 
+def answers_held(folder: Path) -> dict[str, int]:
+    """302: the saved answers a folder holds, counted by kind (`answer_kind`: the model versions record and the
+    too-large marks are none; a write under way, `*.tmp`, neither). Walked as the backup walks it (`_walk`): a
+    sub-folder that cannot be listed or is linked raises (`OSError`), never a silent undercount. A missing folder holds
+    none."""
+    if not folder.is_dir():
+        return {}
+    names = (p.relative_to(folder).as_posix() for p in _walk(folder) if not p.name.endswith(".tmp"))
+    return dict(Counter(k for k in map(answer_kind, names) if k is not None))
+
+
 def _answer_kinds(archive: Path) -> dict[str, int]:
     """292: the saved answers an archive holds, counted by kind (`answer_kind`)."""
     with zipfile.ZipFile(archive) as z:
@@ -1043,5 +1054,6 @@ def _failed(backup_dir: Path) -> bool:
     return manifest is None or manifest.get("ok") is False
 
 
-__all__ = ["DOCS_ARCHIVE", "ENV_ARCHIVE", "KEEP", "KINDS", "backup", "configured_keep", "default_root", "env_files",
+__all__ = ["DOCS_ARCHIVE", "ENV_ARCHIVE", "KEEP", "KINDS", "NATIVE_ANSWERS_ARCHIVE", "answers_held", "backup",
+           "configured_keep", "default_root", "env_files",
            "scheduled", "status"]
