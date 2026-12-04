@@ -48,13 +48,43 @@
   {
    "id": "one-committed-rule",
    "file": "jav/core/overall_budget.py",
-   "old": "    return sum((_cost(r)[0] for r in rows), Decimal(0))\n",
-   "new": "    return sum((Decimal(str(r[\"cost_usd\"] or 0)) for r in rows), Decimal(0))\n",
+   "old": "        total += Decimal(r[\"cost_usd\"]) if r[\"cost_known\"] else Decimal(r[\"max_cost_usd\"])\n",
+   "new": "        total += Decimal(r[\"cost_usd\"]) if r[\"cost_known\"] else Decimal(0)\n",
    "tests": [
     "tests/test_overall_budget_runs_298.py",
     "tests/test_known_failed_cost_202.py"
    ],
    "why": "a call of unknown cost is committed at its reserved maximum, in the call log's check and the runs' reservations"
+  },
+  {
+   "id": "known-without-amount-fails",
+   "file": "jav/core/overall_budget.py",
+   "old": "        total += Decimal(r[\"cost_usd\"]) if r[\"cost_known\"] else Decimal(r[\"max_cost_usd\"])\n",
+   "new": "        total += Decimal(r[\"cost_usd\"] or r[\"max_cost_usd\"]) if r[\"cost_known\"] else Decimal(r[\"max_cost_usd\"])\n",
+   "tests": [
+    "tests/test_run_scaling_204.py::test_an_amount_that_is_no_number_fails_the_reservation_as_before"
+   ],
+   "why": "a known cost without an amount fails the sum, as before (204)"
+  },
+  {
+   "id": "probe-missing-registry",
+   "file": "jav/evals/document_injection_probe.py",
+   "old": "    except (ValueError, OSError) as exc:  # an unknown name, or the provider registry missing or unreadable\n",
+   "new": "    except ValueError as exc:  # an unknown name, or the provider registry missing or unreadable\n",
+   "tests": [
+    "tests/test_budget_leftovers_297.py::test_the_probe_says_why_the_provider_registry_cannot_be_read"
+   ],
+   "why": "a missing provider registry is said with its reason"
+  },
+  {
+   "id": "probe-command-adds-up",
+   "file": "jav/evals/document_injection_probe.py",
+   "old": "    hard = _hard_limits(args.budget_usd)\n",
+   "new": "    hard = {p: Decimal(v) for p, v in (item.split(\"=\", 1) for item in args.budget_usd)} or None\n",
+   "tests": [
+    "tests/test_budget_leftovers_297.py::test_the_probe_s_command_adds_up_one_provider_s_limits"
+   ],
+   "why": "the probe's command adds up one provider's limits"
   }
  ]
 }

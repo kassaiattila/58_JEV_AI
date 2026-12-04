@@ -298,12 +298,16 @@ def committed(c: sqlite3.Connection, scope: str, provider: str | None = None) ->
     """What is committed in a budget scope, each call at its known cost or, unknown, its reserved maximum: of the
     budget `provider` spends from (every provider sharing it, so OpenAI Decisions' calls count in OpenAI's), or of
     all. 299: the one rule the call log's budget check (`calls`) and the runs' reservations read; it was written
-    twice."""
+    twice. The call log's rule, exactly (204): a known cost without an amount, never written by the call log (only by
+    hand), fails the sum rather than being counted as something it is not."""
     members = providers.sharing(providers.budget_of(provider)) if provider else []
     rows = c.execute("SELECT cost_usd, cost_known, max_cost_usd FROM invocations WHERE budget_scope=?"
                      + (f" AND provider IN ({','.join('?' * len(members))})" if members else ""),
                      (scope, *members)).fetchall()
-    return sum((_cost(r)[0] for r in rows), Decimal(0))
+    total = Decimal(0)
+    for r in rows:
+        total += Decimal(r["cost_usd"]) if r["cost_known"] else Decimal(r["max_cost_usd"])
+    return total
 
 
 def _run_reservations(c: sqlite3.Connection) -> dict[str, Decimal]:

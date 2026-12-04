@@ -93,17 +93,26 @@ def test_a_recheck_s_judgement_budget_is_its_fallback_engine_s(where, monkeypatc
     assert rule_proposal_runs.judge_budget_provider(recheck=False) == rule_proposal_runs.JUDGE_LIMIT
 
 
-def test_the_probe_says_why_the_provider_registry_cannot_be_read(monkeypatch) -> None:
-    """299 (review): a registry that cannot be read is said with its reason, not as a bare invalid option value."""
+@pytest.mark.parametrize("damage", ["missing", "not JSON"])
+def test_the_probe_says_why_the_provider_registry_cannot_be_read(tmp_path, monkeypatch, damage) -> None:
+    """299 (review): the provider registry read from a missing file, or from one that is not JSON, is said with its
+    reason, not as a bare invalid option value or a traceback."""
+    from jav.core import cfg
     from jav.evals import document_injection_probe as probe
 
-    def unreadable(provider_id: str) -> str:
-        raise ValueError("configs/providers.json: invented damage")
-
-    monkeypatch.setattr(providers, "check_id", unreadable)
-    with pytest.raises(argparse.ArgumentTypeError) as refused:
-        probe._provider_budget("openai=0.5")
-    assert str(refused.value) == "a limit's provider: configs/providers.json: invented damage"
+    broken = tmp_path / "providers.json"
+    if damage == "not JSON":
+        broken.write_text("{", encoding="utf-8")
+    real = cfg.path_of
+    with monkeypatch.context() as m:
+        m.setattr(cfg, "path_of", lambda name: broken if name == providers.CONFIG else real(name))
+        cfg._file.cache_clear()
+        with pytest.raises(argparse.ArgumentTypeError) as refused:
+            probe._provider_budget("openai=0.5")
+    cfg._file.cache_clear()
+    said = str(refused.value)
+    assert said.startswith("a limit's provider: ")
+    assert ("a config is missing: providers" in said) if damage == "missing" else ("Expecting property name" in said)
 
 
 def test_the_probe_adds_up_one_provider_s_limits() -> None:
@@ -112,6 +121,14 @@ def test_the_probe_adds_up_one_provider_s_limits() -> None:
 
     assert probe._hard_limits(["jev=0.05", "openai=0.10", "jev=0.02"]) == {"jev": Decimal("0.07"), "openai": Decimal("0.10")}
     assert probe._hard_limits([]) is None
+
+
+def test_the_probe_s_command_adds_up_one_provider_s_limits(capsys) -> None:
+    """299 (review): through the command itself, one provider's limit given twice adds up in the plan it prints."""
+    from jav.evals import document_injection_probe as probe
+
+    assert probe._main(["--budget-usd", "jev=0.05", "--budget-usd", "jev=0.02"]) == 0  # a plan only, nothing sent
+    assert "hard limit: {'jev': Decimal('0.07')}" in capsys.readouterr().out
 
 
 def test_the_recheck_command_checks_its_judgement_budget_as_a_recheck(where, monkeypatch, capsys) -> None:

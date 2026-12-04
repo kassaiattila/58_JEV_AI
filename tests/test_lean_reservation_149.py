@@ -20,7 +20,7 @@ import pytest
 
 from jav.ai import extract_llm, gpt_choice
 from jav.core import store
-from jav.core import calls
+from jav.core import calls, overall_budget
 from jav.ai.typepack import get as get_pack
 from tests.test_gpt_extract_logprobs_091 import _LogprobAgent
 from tests.test_no_jev_085 import GOOD
@@ -87,7 +87,7 @@ def test_a_tight_budget_is_used_up_by_lean_calls(isolated):
     # the full bound fits while 0.001 * n + 0.09 <= 0.10; before 149 the 12th call was refused
     assert sent == ["full"] * 11 + ["lean"] * 29
     with store.connect() as c:
-        assert calls._committed(c, "run-a", "openai") == Decimal("0.040") <= Decimal("0.10")
+        assert overall_budget.committed(c, "run-a", "openai") == Decimal("0.040") <= Decimal("0.10")
 
 
 class _Recording(_LogprobAgent):
