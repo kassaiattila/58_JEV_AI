@@ -17,8 +17,11 @@ Fixes from the reviews of the last stages; no visible change.
   correction is not repeated and counted twice.
 - **Measurement round:** a golden set that found no case keeps its earlier result and is named on a line of its own,
   without suggesting a paid round.
-- **Backup:** the command names the folder the backup read when a kind of saved answer is gone; an old backup that
-  holds only the native answers and whose manifest cannot be read is kept as possibly holding them.
+- **Backup:** the native reading's saved judgement answers have the same protection as the other saved answers: a
+  kind that is gone is reported, the backup ends with a warning, and the newest backup that still holds it is kept
+  from pruning until it is back; a backup that holds only these answers and whose manifest cannot be read is kept as
+  possibly holding them. The command names the folder the backup read, and a measurement round that cannot count
+  these answers says why.
 - **Developer tools:** a breakage run stopped midway refuses by name, never with a stack trace, when the file its note
   names cannot be read or written back or the note cannot be removed; the language guard passes over an added
   nested repository but reads a link to a folder; a timing-dependent test looks at a fixed moment.
