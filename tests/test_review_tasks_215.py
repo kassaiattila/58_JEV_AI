@@ -260,11 +260,13 @@ def test_a_packages_new_owner_takes_its_open_tasks(db):  # noqa: F811
 
 
 def test_the_approval_of_a_workflows_reconciliation_moves_the_chain_on_at_the_workers_next_look(db):  # noqa: F811
+    # every look at this moment, taken before any timer is set: a check timer, 5 s on, never comes due in them, however
+    # slow the machine (306, T-proba-ingadozas-305: under a heavy load the first look by the clock counted 4 turns)
+    looked = time.time()
     wf_id = _monthly(db, invoices=0)
     _process_all()
     work_runs.approve_run(_steps(wf.view(wf_id))["statements"]["run_id"], actor="Example Person")
-    assert engine.turn_due() == 2  # 231 (C3a-2): and the reconciliation case its step started
-    looked = time.time()  # the later looks at this moment: the step's check timer, 5 s on, never comes due in them
+    assert engine.turn_due(looked) == 2  # 231 (C3a-2): and the reconciliation case its step started
     wp_id = _steps(wf.view(wf_id))["reconcile"]["package"]["id"]
     assert _core(wf_id)["reconcile"] == "running:approval"
     assert engine.turn_due(looked) == 0

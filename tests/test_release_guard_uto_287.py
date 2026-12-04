@@ -73,6 +73,7 @@ def test_the_release_step_says_an_unchecked_set_is_not_the_same() -> None:
     root = Path(__file__).resolve().parents[1]
     skill = (root / ".claude" / "skills" / "jav-release" / "SKILL.md").read_text(encoding="utf-8")
     assert 'A set the free round names as not checked at all\n  is not "the same as before"' in skill
+    assert 'Neither is a set it\n  names under "Found no case": the release notes name it too' in skill  # 306
 
 
 def test_a_half_finished_backup_that_cannot_be_renamed_is_marked_failed(db, monkeypatch, caplog) -> None:
