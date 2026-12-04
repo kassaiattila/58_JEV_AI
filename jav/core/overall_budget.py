@@ -294,6 +294,18 @@ def import_stores(paths: Iterable[Path]) -> dict[str, Any]:
 OPEN_RUNS = ("queued", "running")  # 298: the runs whose unspent budgets are held from what is left
 
 
+def committed(c: sqlite3.Connection, scope: str, provider: str | None = None) -> Decimal:
+    """What is committed in a budget scope, each call at its known cost or, unknown, its reserved maximum: of the
+    budget `provider` spends from (every provider sharing it, so OpenAI Decisions' calls count in OpenAI's), or of
+    all. 299: the one rule the call log's budget check (`calls`) and the runs' reservations read; it was written
+    twice."""
+    members = providers.sharing(providers.budget_of(provider)) if provider else []
+    rows = c.execute("SELECT cost_usd, cost_known, max_cost_usd FROM invocations WHERE budget_scope=?"
+                     + (f" AND provider IN ({','.join('?' * len(members))})" if members else ""),
+                     (scope, *members)).fetchall()
+    return sum((_cost(r)[0] for r in rows), Decimal(0))
+
+
 def _run_reservations(c: sqlite3.Connection) -> dict[str, Decimal]:
     """298 (the owner's decision of 2026-12-03): per budget, what the queued and running runs have not spent of their
     budgets yet (a run's budget less what its calls have committed, each call at its known cost or, unknown, its
@@ -308,10 +320,7 @@ def _run_reservations(c: sqlite3.Connection) -> dict[str, Decimal]:
     out: dict[str, Decimal] = {}
     for row in rows:
         budget = providers.budget_of(row["provider"])
-        members = providers.sharing(budget)
-        spent = c.execute(f"SELECT cost_usd, cost_known, max_cost_usd FROM invocations WHERE budget_scope=?"
-                          f" AND provider IN ({','.join('?' * len(members))})", (row["scope"], *members)).fetchall()
-        unspent = Decimal(row["limit_usd"]) - sum((_cost(r)[0] for r in spent), Decimal(0))
+        unspent = Decimal(row["limit_usd"]) - committed(c, row["scope"], row["provider"])
         if unspent > 0:
             out[budget] = out.get(budget, Decimal(0)) + unspent
     return out

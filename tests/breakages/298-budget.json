@@ -28,7 +28,7 @@
   {
    "id": "committed-subtracted",
    "file": "jav/core/overall_budget.py",
-   "old": "        unspent = Decimal(row[\"limit_usd\"]) - sum((_cost(r)[0] for r in spent), Decimal(0))\n",
+   "old": "        unspent = Decimal(row[\"limit_usd\"]) - committed(c, row[\"scope\"], row[\"provider\"])\n",
    "new": "        unspent = Decimal(row[\"limit_usd\"])\n",
    "tests": [
     "tests/test_overall_budget_runs_298.py"
@@ -48,8 +48,8 @@
   {
    "id": "pooled-members",
    "file": "jav/core/overall_budget.py",
-   "old": "        members = providers.sharing(budget)\n",
-   "new": "        members = [budget]\n",
+   "old": "    members = providers.sharing(providers.budget_of(provider)) if provider else []\n",
+   "new": "    members = [provider] if provider else []\n",
    "tests": [
     "tests/test_overall_budget_runs_298.py"
    ],
@@ -88,8 +88,8 @@
   {
    "id": "own-calls-by-budget",
    "file": "jav/core/overall_budget.py",
-   "old": "        spent = c.execute(f\"SELECT cost_usd, cost_known, max_cost_usd FROM invocations WHERE budget_scope=?\"\n",
-   "new": "        spent = c.execute(f\"SELECT cost_usd, cost_known, max_cost_usd FROM invocations WHERE run_id=?\"\n",
+   "old": "    rows = c.execute(\"SELECT cost_usd, cost_known, max_cost_usd FROM invocations WHERE budget_scope=?\"\n",
+   "new": "    rows = c.execute(\"SELECT cost_usd, cost_known, max_cost_usd FROM invocations WHERE run_id=?\"\n",
    "tests": [
     "tests/test_overall_budget_runs_298.py::test_a_run_subtracts_only_its_own_calls"
    ],

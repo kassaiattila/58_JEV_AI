@@ -1,0 +1,60 @@
+{
+ "meta": {
+  "stage": "299",
+  "branch": "budget-uto-299",
+  "note": "The overall budget reviews' smaller leftovers."
+ },
+ "breakages": [
+  {
+   "id": "ensure-budget-under-lock",
+   "file": "jav/core/calls.py",
+   "old": "    with store.connect() as c:\n        store.begin_immediate(c)\n        if c.execute(\"SELECT 1 FROM budgets",
+   "new": "    with store.connect() as c:\n        if c.execute(\"SELECT 1 FROM budgets",
+   "tests": [
+    "tests/test_overall_budget_runs_298.py::test_two_budgets_opened_at_the_same_moment_are_checked_one_after_the_other[ensure_budget]"
+   ],
+   "why": "two budgets ensured at the same moment are checked one after the other"
+  },
+  {
+   "id": "probe-registry-reason",
+   "file": "jav/evals/document_injection_probe.py",
+   "old": "        raise argparse.ArgumentTypeError(f\"a limit's provider: {exc}\") from exc\n",
+   "new": "        raise argparse.ArgumentTypeError(\"invalid limit\") from exc\n",
+   "tests": [
+    "tests/test_budget_leftovers_297.py::test_the_probe_says_why_the_provider_registry_cannot_be_read"
+   ],
+   "why": "the probe says why the provider registry cannot be read"
+  },
+  {
+   "id": "probe-limits-add-up",
+   "file": "jav/evals/document_injection_probe.py",
+   "old": "        out[provider] = out.get(provider, Decimal(0)) + calls.budget_amount(amount)\n",
+   "new": "        out[provider] = calls.budget_amount(amount)\n",
+   "tests": [
+    "tests/test_budget_leftovers_297.py::test_the_probe_adds_up_one_provider_s_limits"
+   ],
+   "why": "one provider's limits given twice add up"
+  },
+  {
+   "id": "recheck-names-recheck",
+   "file": "jav/cli/maintenance_cli.py",
+   "old": "    return rule_proposal_runs.judge_budget_provider(recheck=True)\n",
+   "new": "    return rule_proposal_runs.judge_budget_provider(recheck=False)\n",
+   "tests": [
+    "tests/test_budget_leftovers_297.py::test_the_recheck_command_checks_its_judgement_budget_as_a_recheck"
+   ],
+   "why": "the recheck command checks its judgement budget as a recheck"
+  },
+  {
+   "id": "one-committed-rule",
+   "file": "jav/core/overall_budget.py",
+   "old": "    return sum((_cost(r)[0] for r in rows), Decimal(0))\n",
+   "new": "    return sum((Decimal(str(r[\"cost_usd\"] or 0)) for r in rows), Decimal(0))\n",
+   "tests": [
+    "tests/test_overall_budget_runs_298.py",
+    "tests/test_known_failed_cost_202.py"
+   ],
+   "why": "a call of unknown cost is committed at its reserved maximum, in the call log's check and the runs' reservations"
+  }
+ ]
+}

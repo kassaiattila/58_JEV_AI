@@ -32,7 +32,7 @@ def test_the_probe_refuses_a_limit_for_an_unknown_provider() -> None:
 
     with pytest.raises(argparse.ArgumentTypeError) as refused:
         probe._provider_budget("opneai=0.5")
-    assert str(refused.value) == f"unknown provider of a limit: opneai (one of {', '.join(providers.ids())})"
+    assert str(refused.value) == f"a limit's provider: unknown provider 'opneai'; expected one of {providers.ids()}"
     assert probe._provider_budget("openai=0.5") == "openai=0.5"
     # review: OpenAI Decisions has no budget of its own, but the call log pools its limit into OpenAI's: still taken
     assert probe._provider_budget("openai_decisions=0.5") == "openai_decisions=0.5"
@@ -43,7 +43,7 @@ def test_the_probe_s_command_refuses_it_before_it_starts(capsys) -> None:
 
     with pytest.raises(SystemExit) as stopped:
         probe._main(["--budget-usd", "opneai=0.5"])
-    assert stopped.value.code == 2 and "unknown provider of a limit: opneai" in capsys.readouterr().err
+    assert stopped.value.code == 2 and "a limit's provider: unknown provider 'opneai'" in capsys.readouterr().err
 
 
 def test_the_smoke_test_says_an_overall_budget_s_refusal(where, monkeypatch, capsys) -> None:
@@ -91,3 +91,40 @@ def test_a_recheck_s_judgement_budget_is_its_fallback_engine_s(where, monkeypatc
     monkeypatch.setattr(rule_proposal_runs.engines, "default_id", lambda: "decisions")
     assert rule_proposal_runs.judge_budget_provider(recheck=True) == "openai_decisions"
     assert rule_proposal_runs.judge_budget_provider(recheck=False) == rule_proposal_runs.JUDGE_LIMIT
+
+
+def test_the_probe_says_why_the_provider_registry_cannot_be_read(monkeypatch) -> None:
+    """299 (review): a registry that cannot be read is said with its reason, not as a bare invalid option value."""
+    from jav.evals import document_injection_probe as probe
+
+    def unreadable(provider_id: str) -> str:
+        raise ValueError("configs/providers.json: invented damage")
+
+    monkeypatch.setattr(providers, "check_id", unreadable)
+    with pytest.raises(argparse.ArgumentTypeError) as refused:
+        probe._provider_budget("openai=0.5")
+    assert str(refused.value) == "a limit's provider: configs/providers.json: invented damage"
+
+
+def test_the_probe_adds_up_one_provider_s_limits() -> None:
+    """299 (review): a provider's limit given twice adds up, as a command's budget options do; none gives none."""
+    from jav.evals import document_injection_probe as probe
+
+    assert probe._hard_limits(["jev=0.05", "openai=0.10", "jev=0.02"]) == {"jev": Decimal("0.07"), "openai": Decimal("0.10")}
+    assert probe._hard_limits([]) is None
+
+
+def test_the_recheck_command_checks_its_judgement_budget_as_a_recheck(where, monkeypatch, capsys) -> None:
+    """299 (review): `rule-proposals-recheck` names its budget's provider as a recheck (`recheck=True`): under an engine
+    that does not judge, the default engine judging through OpenAI Decisions, its budget is checked against OpenAI's
+    overall budget (a new run's would be the JEV cap, with no overall budget set here)."""
+    from jav.app import app_settings, rule_proposal_runs
+    from jav.cli import main, maintenance_cli
+
+    app_settings.save_engine_default("gpt", actor="tester")
+    monkeypatch.setattr(rule_proposal_runs.engines, "default_id", lambda: "decisions")
+    monkeypatch.setattr(maintenance_cli, "cmd_rule_proposals_recheck", lambda args: 0)
+    overall_budget.set_total("openai", "0.01", note="invented", actor="Owner")
+    assert main(["rule-proposals-recheck", "rpr-invented", "--jev-budget-usd", "0.05"]) == 2
+    out = capsys.readouterr().out
+    assert "Overall budget: 0.010000 USD left for OpenAI" in out and "is more than the 0.010000 USD left" in out

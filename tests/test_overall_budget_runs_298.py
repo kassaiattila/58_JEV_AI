@@ -136,6 +136,8 @@ def test_a_running_run_keeps_its_own_budget(wp) -> None:
 
 
 def test_a_store_without_runs_holds_nothing() -> None:
+    """Through the helper itself: a store's set-up makes every registered table again (the runs table too), so a
+    store without one is reached only on a bare connection."""
     with closing(sqlite3.connect(":memory:")) as c:
         c.row_factory = sqlite3.Row
         c.execute("CREATE TABLE budgets (scope TEXT, provider TEXT, limit_usd TEXT, created_at TEXT)")
@@ -192,7 +194,7 @@ def test_what_is_left_reads_the_calls_and_the_runs_in_one_snapshot(wp, monkeypat
     ob.set_total("jev", "2", note="set", actor="Owner")
     with store.connect(store.STORE_PATH) as c:
         _run(c, wp, "run-s", "running", jev="0.70")
-    real = ob._run_reservations
+    real = ob._run_reservations  # the seam between the two reads: the last read of `status`'s snapshot
 
     def a_call_meanwhile(c):
         with closing(sqlite3.connect(str(store.STORE_PATH), timeout=5)) as other:

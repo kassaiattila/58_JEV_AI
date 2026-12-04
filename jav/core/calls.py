@@ -446,18 +446,6 @@ def _pool(provider: str) -> tuple[str, list[str]]:
     return budget, providers.sharing(budget)
 
 
-def _committed(c, scope: str, provider: str | None = None) -> Decimal:
-    """What is committed in `scope`: of the budget `provider` spends from (265: every provider sharing it), or of all."""
-    members = _pool(provider)[1] if provider else []
-    rows = c.execute("SELECT status, max_cost_usd, cost_usd, cost_known FROM invocations WHERE budget_scope=?"
-                     + (f" AND provider IN ({','.join('?' * len(members))})" if members else ""),
-                     (scope, *members)).fetchall()
-    total = Decimal(0)
-    for r in rows:
-        total += Decimal(r["cost_usd"]) if r["cost_known"] else Decimal(r["max_cost_usd"])
-    return total
-
-
 def has_budget(scope: str, provider: str) -> bool:
     """075: whether the run has a budget for this provider at all (e.g. no Azure budget = the recipe switch is off);
     265: the budget it spends from."""
@@ -471,7 +459,7 @@ def left(scope: str, provider: str) -> Decimal | None:
     when the scope has no budget for it (265: the budget it spends from)."""
     with store.connect() as c:
         lim = c.execute("SELECT limit_usd FROM budgets WHERE scope=? AND provider=?", (scope, _pool(provider)[0])).fetchone()
-        return None if lim is None else Decimal(lim["limit_usd"]) - _committed(c, scope, provider)
+        return None if lim is None else Decimal(lim["limit_usd"]) - overall_budget.committed(c, scope, provider)
 
 
 def answered(provider: str, request_hash: str) -> bool:
@@ -487,8 +475,8 @@ def answered(provider: str, request_hash: str) -> bool:
 def budget_usage(scope: str) -> dict[str, Any]:
     with store.connect() as c:
         limits = {r["provider"]: Decimal(r["limit_usd"]) for r in c.execute("SELECT provider, limit_usd FROM budgets WHERE scope=?", (scope,))}
-        per = {p: {"limit_usd": lim, "committed_usd": _committed(c, scope, p)} for p, lim in limits.items()}
-        return {"scope": scope, "committed_usd": _committed(c, scope), "providers": per}
+        per = {p: {"limit_usd": lim, "committed_usd": overall_budget.committed(c, scope, p)} for p, lim in limits.items()}
+        return {"scope": scope, "committed_usd": overall_budget.committed(c, scope), "providers": per}
 
 
 REUSED_NOTE = answer_store.REUSED_NOTE  # 090: `reused_answer:<id of the call whose answer was reused>`
@@ -675,7 +663,7 @@ def _reserve(*, run_id: str, step_id: str, provider: str, model: str | None, max
             if c.execute(f"SELECT 1 FROM invocations WHERE budget_scope=? AND provider IN ({','.join('?' * len(members))})"
                          " AND note=?", (budget_scope, *members, OVERRUN_NOTE)).fetchone():
                 raise BudgetExceeded(f"{budget_scope}/{budget}: an earlier call exceeded its reservation; no further calls")
-            committed, limit = _committed(c, budget_scope, provider), Decimal(lim["limit_usd"])
+            committed, limit = overall_budget.committed(c, budget_scope, provider), Decimal(lim["limit_usd"])
             if committed + max_cost_usd > limit:
                 if lean_cost_usd is None or committed + lean_cost_usd > limit:
                     raise BudgetExceeded(f"{budget_scope}/{provider}: committed {committed} + max {max_cost_usd} > limit {limit}")

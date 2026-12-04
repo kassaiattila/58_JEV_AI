@@ -26,6 +26,7 @@ def _row(c: TestClient, budget: str) -> dict:
 
 def test_it_is_read_set_and_corrected(client) -> None:
     assert _row(client, "openai")["total_usd"] is None and _row(client, "openai")["left_usd"] is None
+    assert _row(client, "openai")["reserved_for_runs_usd"] == "0"  # 298: what the open runs hold, as text
     assert client.put(f"{URL}/openai", json={"usd": "20", "note": "an invented amount"}).status_code == 422  # nobody
     saved = client.put(f"{URL}/openai", headers=HUMAN, json={"usd": "20", "note": "an invented amount",
                                                               "expected_version": 0})
