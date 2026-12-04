@@ -1,0 +1,41 @@
+{
+ "meta": {
+  "stage": "311",
+  "branch": "devtools-uto-311",
+  "note": "The developer tools' 309 review leftovers."
+ },
+ "breakages": [
+  {
+   "id": "run-write-back-named",
+   "file": "jav/devtools/breakages.py",
+   "old": "            except OSError as exc:  # 311 (T-eszkoz-or-uto-309): named, as the restore's own write-back is\n",
+   "new": "            except KeyError as exc:  # 311 (T-eszkoz-or-uto-309): named, as the restore's own write-back is\n",
+   "tests": [
+    "tests/test_breakages_ui_286.py::test_a_failed_write_back_keeps_the_note",
+    "tests/test_breakages_ui_286.py::test_the_command_says_a_failed_write_back_and_exits_refused"
+   ],
+   "why": "the run's failed write-back is refused by name"
+  },
+  {
+   "id": "run-note-named",
+   "file": "jav/devtools/breakages.py",
+   "old": "            _drop_note(root / NOTE)  # only once the file is back: a failed write keeps the note\n",
+   "new": "            (root / NOTE).unlink(missing_ok=True)  # only once the file is back: a failed write keeps the note\n",
+   "tests": [
+    "tests/test_breakages_ui_286.py::test_a_run_s_note_that_cannot_be_removed_is_refused_by_name"
+   ],
+   "why": "the run's note that cannot be removed is refused by name"
+  },
+  {
+   "id": "put-back-whole-advice",
+   "file": "jav/devtools/breakages.py",
+   "old": "                   \"put that back whole by hand, then delete the note\")\n",
+   "new": "                   \"undo the breakage by hand, then delete the note\")\n",
+   "tests": [
+    "tests/test_breakages_ui_286.py::test_a_failed_write_back_keeps_the_note",
+    "tests/test_breakages_ui_286.py::test_a_stopped_run_s_file_that_cannot_be_written_is_refused_by_name"
+   ],
+   "why": "a failed write's advice is to put the whole original back"
+  }
+ ]
+}

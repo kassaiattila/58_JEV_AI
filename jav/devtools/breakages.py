@@ -292,12 +292,17 @@ def restore_left(root: Path = PROJECT_ROOT) -> str | None:
             _write(path, original)
         except OSError as exc:  # 309 (T-eszkoz-or-uto-307): named, as the read is
             raise BreakageError(f"{file} cannot be written to put back the breakage {left.get('id')} a stopped run left "
-                                f"in it ({type(exc).__name__}): its original is the 'original' of {note}; undo the "
-                                "breakage by hand, then delete the note") from exc
+                                f"in it ({type(exc).__name__}): {_PUT_BACK_WHOLE.format(note=note)}") from exc
         _drop_note(note)
         return f"{file} put back: a stopped run had left the breakage {left.get('id')} in it"
     raise BreakageError(f"{file} changed after a stopped run left the breakage {left.get('id')} in it: nothing put back; "
                         f"its original is the 'original' of {note}; undo the breakage by hand, then delete the note")
+
+
+# 311 (T-eszkoz-or-uto-309): a write that fails may have emptied the file or written part of it (it is opened for
+# writing first), so the advice is to put the whole original back, not to undo one breakage
+_PUT_BACK_WHOLE = ("it may hold the breakage or only part of its text now; its original is the 'original' of {note}: "
+                   "put that back whole by hand, then delete the note")
 
 
 def _drop_note(note: Path) -> None:
@@ -366,8 +371,12 @@ def _run(breakages: Sequence[Breakage], *, root: Path, run_tests: Runner, check_
             _write(path, broken)
             code, output = run_tests(list(b.tests))
         finally:
-            _write(path, original)
-            (root / NOTE).unlink(missing_ok=True)  # only once the file is back: a failed write keeps the note
+            try:
+                _write(path, original)
+            except OSError as exc:  # 311 (T-eszkoz-or-uto-309): named, as the restore's own write-back is
+                raise BreakageError(f"{b.file} cannot be written back after the breakage {b.id} ({type(exc).__name__}): "
+                                    f"{_PUT_BACK_WHOLE.format(note=root / NOTE)}") from exc
+            _drop_note(root / NOTE)  # only once the file is back: a failed write keeps the note
         status = "caught" if code == FAILED else "missed" if code == 0 else "error"
         outcomes.append(Outcome(b, status, _tail(output) if status == "error" else ""))
     return outcomes
