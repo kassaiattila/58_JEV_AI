@@ -30,12 +30,12 @@
   {
    "id": "after-save-what-was-saved",
    "file": "jav/core/overall_budget.py",
-   "old": "        return {\"budget\": budget_id, \"label\": providers.label(budget_id), \"total_usd\": total_usd, \"version\": version,\n",
-   "new": "        return {\"budget\": budget_id, \"label\": providers.label(budget_id), \"total_usd\": None, \"version\": version,\n",
+   "old": "        saved = {} if total_usd is None else {\"total_usd\": total_usd, \"version\": version}\n",
+   "new": "        saved = {\"total_usd\": total_usd, \"version\": version}\n",
    "tests": [
-    "tests/test_budget_save_308.py::test_a_saved_total_is_said_when_the_status_cannot_be_read"
+    "tests/test_budget_save_308.py::test_a_saved_correction_is_said_once_when_the_status_cannot_be_read"
    ],
-   "why": "the reply says the total that was saved"
+   "why": "a correction's reply names no total that would read as not set"
   },
   {
    "id": "cli-saved-not-lines",
@@ -56,6 +56,26 @@
     "tests/test_budget_save_308.py::test_a_backup_names_a_remnant_it_could_not_remove_once"
    ],
    "why": "a whole backup names a remnant it could not remove once"
+  },
+  {
+   "id": "after-save-damaged-store",
+   "file": "jav/core/overall_budget.py",
+   "old": "    except (sqlite3.Error, OSError, ArithmeticError, LookupError, TypeError, ValueError) as exc:\n",
+   "new": "    except sqlite3.Error as exc:\n",
+   "tests": [
+    "tests/test_budget_save_308.py::test_a_damaged_store_still_answers_a_saved_correction_as_saved"
+   ],
+   "why": "a damaged store's status read still answers a saved change as saved"
+  },
+  {
+   "id": "after-save-whole-trace",
+   "file": "jav/core/overall_budget.py",
+   "old": "                    exc_info=True)\n",
+   "new": "                    exc_info=False)\n",
+   "tests": [
+    "tests/test_budget_save_308.py::test_a_damaged_store_still_answers_a_saved_correction_as_saved"
+   ],
+   "why": "the warning carries the whole trace"
   }
  ]
 }

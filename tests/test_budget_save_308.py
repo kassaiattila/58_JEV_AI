@@ -61,9 +61,22 @@ def test_a_saved_correction_is_said_once_when_the_status_cannot_be_read(monkeypa
     with monkeypatch.context() as scoped:
         _status_cannot_be_read(scoped)
         row = overall_budget.correct("jev", "0.5", note="a deleted copy", actor="Owner")
-    assert (row["total_usd"], row["version"], row["left_usd"]) == (None, None, None)  # not known from the correction
-    assert row["status_error"] == "OperationalError: database is locked" and _corrections() == 1
+    assert row == {"budget": "jev", "label": "JEV", "left_usd": None,  # no total: None would read as "not set"
+                   "status_error": "OperationalError: database is locked"}
+    assert _corrections() == 1
     assert overall_budget.status("jev")[0]["left_usd"] == Decimal("9.5")
+
+
+def test_a_damaged_store_still_answers_a_saved_correction_as_saved(caplog) -> None:
+    """A row damaged by hand (an amount that is no number) breaks the status read with no locked store at all."""
+    overall_budget.set_total("openai", "10", note="an invented amount", actor="Owner")
+    with closing(sqlite3.connect(store.STORE_PATH)) as c, c:
+        c.execute("INSERT INTO overall_budget_corrections(budget_id, usd, note, made_by, made_by_id, made_at)"
+                  " VALUES ('openai', 'x', 'damaged by hand', 'Owner', NULL, '2026-12-04T00:00:00Z')")
+    with caplog.at_level(logging.WARNING, logger="jav.core.overall_budget"):
+        row = overall_budget.correct("openai", "0.5", note="a deleted copy", actor="Owner")
+    assert row["status_error"].startswith("InvalidOperation: ") and row["left_usd"] is None and _corrections() == 2
+    assert caplog.records[-1].exc_info is not None  # the whole trace, for a fault in the reading itself
 
 
 def test_the_service_answers_a_saved_change_as_saved(tmp_path, monkeypatch) -> None:
