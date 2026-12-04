@@ -62,7 +62,7 @@
    "old": "        s[\"suggested\"] = suggestions(s[\"jev\"], s[\"gpt\"])\n",
    "new": "        s[\"suggested\"] = {\"jev_usd\": _suggested(s[\"jev\"]), \"openai_usd\": _suggested(s[\"gpt\"])}\n",
    "tests": [
-    "tests/test_measure_estimate_288.py::test_a_round_counts_what_a_paid_round_would_send_and_sends_nothing"
+    "tests/test_measure_estimate_288.py::test_the_estimate_run_puts_the_jev_factor_into_its_suggestion"
    ],
    "why": "the estimate run puts the doubled JEV suggestion into its result"
   },
