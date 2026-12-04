@@ -794,7 +794,9 @@ def begin_read(c: sqlite3.Connection) -> None:
     """298: one snapshot for the several reads of a block, so a write another connection commits meanwhile is seen by
     all of them or by none (the store is in WAL mode: the readers do not wait for the writer). Inside an enclosing
     transaction (a shared session's block under a write lock, a savepoint) it does nothing: that transaction already
-    reads one state. The snapshot ends with the block (`connect()` commits; a read-only connection closes)."""
+    reads one state. The snapshot ends with the block (`connect()` commits; a read-only connection closes). 299
+    (review): for a block that only reads; a deferred read transaction that writes later fails at once ("database is
+    locked") instead of waiting, so read-decide-write takes `begin_immediate`."""
     if not c.in_transaction:
         c.execute("BEGIN")
 

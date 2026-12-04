@@ -8,8 +8,8 @@
   {
    "id": "probe-unknown-provider",
    "file": "jav/evals/document_injection_probe.py",
-   "old": "    if provider not in providers.ids():\n",
-   "new": "    if False:\n",
+   "old": "        providers.check_id(provider)\n",
+   "new": "        pass\n",
    "tests": [
     "tests/test_budget_leftovers_297.py"
    ],
@@ -68,8 +68,8 @@
   {
    "id": "probe-decisions-taken",
    "file": "jav/evals/document_injection_probe.py",
-   "old": "    if provider not in providers.ids():\n",
-   "new": "    if provider not in providers.budgets():\n",
+   "old": "        providers.check_id(provider)\n",
+   "new": "        providers.check_id(provider) if provider in providers.budgets() else providers.check_id('')\n",
    "tests": [
     "tests/test_budget_leftovers_297.py::test_the_probe_refuses_a_limit_for_an_unknown_provider"
    ],

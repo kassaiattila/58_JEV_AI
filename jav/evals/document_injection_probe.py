@@ -245,16 +245,33 @@ def main(argv: list[str] | None = None) -> int:
 def _provider_budget(item: str) -> str:
     """294: one `PROVIDER=USD` limit, its amount checked as every budget option's is (`calls.usd_option`). 297: a
     provider the registry does not describe (a mistyped name: every call of a live run would be refused) is refused by
-    name; OpenAI Decisions' limit is pooled into OpenAI's budget, as the call log reserves it."""
+    name; OpenAI Decisions' limit is pooled into OpenAI's budget, as the call log reserves it. 299 (review): the name
+    checked by the registry's own check (`providers.check_id`), and a registry that cannot be read (missing, or not
+    valid JSON) says its own reason: argparse would show only "invalid value" for a plain error, and a traceback for a
+    missing file."""
     from jav.core import calls, providers
 
     provider, sep, amount = item.partition("=")
     if not sep or not provider:
         raise argparse.ArgumentTypeError(f"give a limit as PROVIDER=USD: {item}")
-    if provider not in providers.ids():
-        raise argparse.ArgumentTypeError(f"unknown provider of a limit: {provider} (one of {', '.join(providers.ids())})")
+    try:
+        providers.check_id(provider)
+    except (ValueError, OSError) as exc:  # an unknown name, or the provider registry missing or unreadable
+        raise argparse.ArgumentTypeError(f"a limit's provider: {exc}") from exc
     calls.usd_option(amount)
     return item
+
+
+def _hard_limits(items: list[str]) -> dict[str, Decimal] | None:
+    """299 (review): the `--budget-usd` limits by provider; one provider's limits given twice add up, as a command's
+    budget options of one provider do (`cli_options.given_budgets`), instead of the last one silently winning."""
+    from jav.core import calls
+
+    out: dict[str, Decimal] = {}
+    for item in items:
+        provider, _, amount = item.partition("=")
+        out[provider] = out.get(provider, Decimal(0)) + calls.budget_amount(amount)
+    return out or None
 
 
 def _main(argv: list[str] | None = None) -> int:
@@ -268,7 +285,7 @@ def _main(argv: list[str] | None = None) -> int:
     cfg = load_config()
     flows = set(args.flows.split(",")) if args.flows else None
     jev = not args.no_jev
-    hard = {p: Decimal(v) for p, v in (item.split("=", 1) for item in args.budget_usd)} or None
+    hard = _hard_limits(args.budget_usd)
     est = estimate(cfg, flows=flows, jev=jev)
     print(f"plan: {est['runs']} run(s); estimate: {est['openai']} USD OpenAI + {est['jev']} USD JEV; "
           f"ceiling: {cfg['budget_usd']}; hard limit: {hard}")

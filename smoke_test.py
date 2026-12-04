@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import argparse
 import sys
-from decimal import Decimal
 
 from typesafe_sdk import Choice, Noul, Score
 
@@ -54,7 +53,7 @@ def main(argv: list[str] | None = None) -> int:
 
     print("\nA live System One call…")
     try:
-        with calls.measurement("smoke-test", {"jev": Decimal(args.jev_budget_usd)}):
+        with calls.measurement("smoke-test", {"jev": calls.budget_amount(args.jev_budget_usd)}):
             try:
                 result = jev.get_adapter().ask("smoke_test", STATE, QUESTIONS, run_id="smoke-test", use_cache=False)
             except jev.JevUnavailableError as exc:

@@ -27,7 +27,7 @@ from typing import Any
 import pytest
 
 from jav.app import work, work_readiness, work_recipes, work_runs
-from jav.core import store
+from jav.core import overall_budget, store
 from jav.core.clock import utc_stamp
 from jav.core import calls, queue
 from tests.pdfgen import INVOICE_LINES, write_text_pdf
@@ -57,7 +57,7 @@ def _status_before_204(run_id: str) -> str:
 def _fits_before_204(scope: str, provider: str, amount: Decimal, limit: Decimal) -> bool:
     """The budget check before 204: every call of the scope added again, exactly."""
     with store.connect() as c:
-        return not calls._committed(c, scope, provider) + amount > limit
+        return not overall_budget.committed(c, scope, provider) + amount > limit
 
 
 # --- synthetic runs ----------------------------------------------------------------------------------------------
@@ -261,7 +261,7 @@ def _decision(scope: str, *, max_cost: str, lean: str | None, provider: str = "o
 def _expected(scope: str, *, max_cost: str, lean: str | None, provider: str = "openai") -> str:
     with store.connect() as c:
         limit = Decimal(c.execute("SELECT limit_usd FROM budgets WHERE scope=? AND provider=?", (scope, provider)).fetchone()[0])
-        committed = calls._committed(c, scope, provider)
+        committed = overall_budget.committed(c, scope, provider)
     if _fits_before_204(scope, provider, Decimal(max_cost), limit):
         return "full"
     if lean is not None and _fits_before_204(scope, provider, Decimal(lean), limit):
