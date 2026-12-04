@@ -11,8 +11,8 @@
    "old": "    except (OSError, UnicodeDecodeError) as exc:  # 307 (T-eszkoz-or-uto-301): named, as the other refusals are\n",
    "new": "    except KeyError as exc:  # 307 (T-eszkoz-or-uto-301): named, as the other refusals are\n",
    "tests": [
-    "tests/test_devtools_leftovers_307.py::test_a_stopped_run_s_file_that_is_not_text_is_refused_by_name",
-    "tests/test_devtools_leftovers_307.py::test_a_stopped_run_s_file_that_cannot_be_opened_is_refused_by_name"
+    "tests/test_breakages_ui_286.py::test_a_stopped_run_s_file_that_is_not_text_is_refused_by_name",
+    "tests/test_breakages_ui_286.py::test_a_stopped_run_s_file_that_cannot_be_opened_is_refused_by_name"
    ],
    "why": "a stopped run's file that cannot be read is refused by name"
   },
@@ -22,7 +22,7 @@
    "old": "        except (OSError, UnicodeDecodeError) as exc:  # 301 (T-eszkoz-or-uto-295): named, never a traceback\n",
    "new": "        except UnicodeDecodeError as exc:  # 301 (T-eszkoz-or-uto-295): named, never a traceback\n",
    "tests": [
-    "tests/test_devtools_leftovers_307.py::test_the_start_up_check_names_a_kit_s_file_it_may_not_open"
+    "tests/test_breakages_machine_295.py::test_the_start_up_check_names_a_kit_s_file_it_may_not_open"
    ],
    "why": "a kit's file the start-up check may not open is named"
   },

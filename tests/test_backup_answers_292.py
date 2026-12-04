@@ -163,7 +163,7 @@ def test_the_command_says_a_kind_gone_and_ends_with_a_warning(db, capsys) -> Non
     assert main(["backup", "--out", str(root), "--keep", "1"]) == 3
     out = capsys.readouterr().out
     assert (f"warning: the saved answers of kind jev are gone; the backup {first} here still holds them "
-            f"({backup.ANSWERS_ARCHIVE}) and is kept from pruning: unpack it into runs/cache/") in out
+            f"({backup.ANSWERS_ARCHIVE}) and is kept from pruning: unpack it into {config.CACHE_DIR}") in out
 
 
 def test_the_newest_good_holder_is_named_not_an_older_or_a_failed_one(db) -> None:
@@ -199,7 +199,7 @@ def test_the_command_says_a_kind_gone_at_the_second_place_alone(db, capsys) -> N
     assert main(["backup", "--out", str(db / "fresh-local"), "--keep", "1", "--copy-to", str(second)]) == 3
     out = capsys.readouterr().out
     assert (f"warning: the saved answers of kind jev are gone; the backup {first} at the second place still holds "
-            f"them ({backup.ANSWERS_ARCHIVE}) and is kept from pruning: unpack it into runs/cache/") in out
+            f"them ({backup.ANSWERS_ARCHIVE}) and is kept from pruning: unpack it into {config.CACHE_DIR}") in out
     assert " here still holds" not in out  # the fresh local place has no earlier backup
 
 

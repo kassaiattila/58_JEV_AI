@@ -123,6 +123,15 @@ ANSWER_ARCHIVES = ((ANSWERS_ARCHIVE, ""), (NATIVE_ANSWERS_ARCHIVE, NATIVE_KIND_P
 def archive_of_kind(kind: str) -> str:
     """305: the backup archive that holds a kind of saved answer (as `answers_lost` names it)."""
     return NATIVE_ANSWERS_ARCHIVE if kind.startswith(NATIVE_KIND_PREFIX) else ANSWERS_ARCHIVE
+
+
+def folder_of_kind(kind: str, *, store_path: Path, answers_dir: Path) -> Path:
+    """309 (T-estimate-uto-305): the folder a kind of saved answer lives in, beside `archive_of_kind`: a native kind's
+    beside the store (`native_results.provider_cache_dir`), any other in the judgement service's answer folder."""
+    from jav.documents import native_results  # imported where used, as the module's other uses are
+
+    return native_results.provider_cache_dir(store_path) if kind.startswith(NATIVE_KIND_PREFIX) else answers_dir
+
 _STAMP = re.compile(r"^\d{8}-\d{6}(-\d+)?$")
 PART_STALE_S = 3600  # 272 (K5): a `.part` copy older than this was left by a stopped run
 REMOVING = ".removing"  # 287: an old backup is renamed to `<stamp>.removing` before it is removed
@@ -362,7 +371,7 @@ def _local(root: Path, *, with_burr: bool, keep: int, docs_root: Path | None = N
             **{NATIVE_KIND_PREFIX + k: n for k, n in (native_answers or {}).get("answers", {}).items()}}
         lost, unsure = _answers_lost(root, exclude=dest.name, now=held_now) if held_now is not None else ({}, [])
         for answer_kind_, holder in lost.items():
-            folder = native_results.provider_cache_dir(src) if answer_kind_.startswith(NATIVE_KIND_PREFIX) else answers_dir
+            folder = folder_of_kind(answer_kind_, store_path=src, answers_dir=answers_dir)
             log.warning("backup: the saved answers of kind %s are gone from %s, while the backup %s still holds them "
                         "(%s): unpack it into that folder; it is kept from pruning until then", answer_kind_,
                         folder, holder, archive_of_kind(answer_kind_))

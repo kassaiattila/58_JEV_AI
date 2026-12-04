@@ -80,6 +80,20 @@ def test_a_damaged_store_still_answers_a_saved_correction_as_saved(caplog) -> No
     assert trace and trace[0].__name__ == "InvalidOperation"
 
 
+@pytest.mark.parametrize("error", [OSError(5, "invented: the disk did not answer"), KeyError("invented"),
+                                   TypeError("invented"), ValueError("invented")],
+                         ids=["os", "lookup", "type", "value"])
+def test_every_error_family_of_the_status_read_answers_a_saved_change_as_saved(monkeypatch, error) -> None:
+    """309 (T-keret-uto-308): the families a store's damage raises while the status is read, beside the locked store
+    and the damaged amount above."""
+    def status(budget_id=None):
+        raise error
+
+    monkeypatch.setattr(overall_budget, "status", status)
+    row = overall_budget.correct("openai", "0.5", note="a deleted copy", actor="Owner")
+    assert row["status_error"].startswith(type(error).__name__ + ": ") and _corrections() == 1
+
+
 def test_the_service_answers_a_saved_change_as_saved(tmp_path, monkeypatch) -> None:
     client = TestClient(api.create_app(store_path=tmp_path / "w.sqlite"), base_url="http://127.0.0.1")
     _status_cannot_be_read(monkeypatch)
