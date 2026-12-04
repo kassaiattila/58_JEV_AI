@@ -20,7 +20,8 @@ breakage, a test file that cannot load or no test at all is its error, as pytest
 tests or Python tests, never both. Before each breakage is applied, a note with the file's original text is written
 (`runs/breakages/in-progress.json`) and removed once the file is back; a run stopped in between (the machine stopped
 one for memory on 2026-12-01 and left a breakage in the source) leaves the note, and the next `run` or `check`, or
-`restore`, puts the file back from it, but only when the file still holds exactly what the breakage made of it. One run
+`restore`, puts the file back from it, but only when the file still holds exactly what the breakage made of it, or (311)
+only the beginning of its original, as a put-back that stopped half way leaves it. One run
 at a time in a folder (a lock beside the note). 295: and none beside another heavy run on the machine: a run holds the
 full test run's lock too (`preflight.full_run_lock`), so a full test run (`test-worktree`, `preflight`), which carries
 the uncommitted changes and with them a breakage applied at that moment, and a breakage run never go side by side;
@@ -262,8 +263,9 @@ def _note(root: Path, b: Breakage, original: str, broken: str) -> None:
 
 def restore_left(root: Path = PROJECT_ROOT) -> str | None:
     """286: puts back a breakage a stopped run left, from its note: only when the file still holds exactly what the
-    breakage made of it (anything else is someone's later work, and is refused with where the original is). Returns
-    what was done, or None when no note is left. The caller holds the folder's run lock."""
+    breakage made of it, or (311) only the beginning of its original (a put-back that stopped half way; the file is
+    opened for writing first); anything else may be someone's later work, and is refused with where the original is.
+    Returns what was done, or None when no note is left. The caller holds the folder's run lock."""
     note = root / NOTE
     if not note.exists():
         return None
@@ -283,7 +285,11 @@ def restore_left(root: Path = PROJECT_ROOT) -> str | None:
     try:
         now = _read(path) if path.is_file() else None
     except UnicodeDecodeError as exc:  # 311 (T-eszkoz-or-uto-309): a put-back cut inside a character is cut short too
-        now, torn = None, _cut_short(path, original)
+        try:
+            now, torn = None, _cut_short(path, original)
+        except OSError as err:  # read as text, then not as bytes either: both named
+            raise BreakageError(f"{unreadable} ({type(exc).__name__}, then {type(err).__name__}): nothing put back; "
+                                f"{_UNDO_OR_WHOLE.format(note=note)}") from err
         if not torn:
             raise BreakageError(f"{unreadable} ({type(exc).__name__}): nothing put back; "
                                 f"{_UNDO_OR_WHOLE.format(note=note)}") from exc
@@ -299,18 +305,16 @@ def restore_left(root: Path = PROJECT_ROOT) -> str | None:
         return f"{file} put back: a stopped run had left the breakage {left.get('id')} in it"
     if torn or (now is not None and original.startswith(now)):  # 311: a put-back that stopped half way (the file is
         _put_back(path, original, f"{file} cannot be written to put back its original", note)  # opened for writing first)
-        return f"{file} put back: an earlier put-back of the breakage {left.get('id')} had stopped half way"
+        return (f"{file} held only the beginning of its original after the breakage {left.get('id')} (a put-back that "
+                "stopped half way, or a cut made by hand); the whole original is put back")
     raise BreakageError(f"{file} changed after a stopped run left the breakage {left.get('id')} in it: nothing put back; "
                         f"{_UNDO_OR_WHOLE.format(note=note)}")
 
 
 def _cut_short(path: Path, original: str) -> bool:
     """311 (T-eszkoz-or-uto-309): the file holds the beginning of its original and no more (a put-back that stopped
-    half way, maybe inside a character), read as bytes; one that cannot be read is not taken for it."""
-    try:
-        raw = path.read_bytes()
-    except OSError:
-        return False  # the caller refuses it by name as unreadable
+    half way, maybe inside a character), read as bytes; a read that fails raises, for the caller to name."""
+    raw = path.read_bytes()
     whole = original.encode("utf-8")
     return len(raw) < len(whole) and whole.startswith(raw)
 
@@ -334,14 +338,15 @@ _UNDO_OR_WHOLE = ("its original is the 'original' of {note}: if the file is empt
                   "it holds later work, undo the breakage by hand; then delete the note")
 
 
-def _drop_note(note: Path, *, run: bool = False) -> None:
+def _drop_note(note: Path, *, run: bool = False, stopped: BaseException | None = None) -> None:
     """309 (T-eszkoz-or-uto-307): a run's note removed once its file is back; one that cannot be removed is a named
     refusal (the file is back; the next run finds it so and tries again), never a traceback. 311: one already gone is
-    no refusal (as before in a run); the run's own note says the run ended there."""
+    no refusal (as before in a run); the run's own note says the run ended there, and what had stopped it."""
     try:
         note.unlink(missing_ok=True)
     except OSError as exc:
-        whose, then = ("this breakage run", "; the run ended here: run the kit again") if run else (
+        why = f" ({type(stopped).__name__} had stopped it: {stopped})" if stopped else ""
+        whose, then = ("this breakage run", f"; the run ended here{why}: run the kit again") if run else (
             "a stopped breakage run", "")
         raise BreakageError(f"the note of {whose} cannot be removed ({note}, {type(exc).__name__}): its file is back; "
                             f"delete the note by hand{then}") from exc
@@ -413,7 +418,7 @@ def _run(breakages: Sequence[Breakage], *, root: Path, run_tests: Runner, check_
                 during = f", while {type(stopped).__name__} had stopped the run: {stopped}" if stopped else ""
                 raise BreakageError(f"{b.file} cannot be written back after the breakage {b.id} ({type(exc).__name__}"
                                     f"{during}): {_PUT_BACK_WHOLE.format(note=root / NOTE)}") from exc
-            _drop_note(root / NOTE, run=True)  # only once the file is back: a failed write keeps the note
+            _drop_note(root / NOTE, run=True, stopped=stopped)  # only once the file is back: a failed write keeps it
         status = "caught" if code == FAILED else "missed" if code == 0 else "error"
         outcomes.append(Outcome(b, status, _tail(output) if status == "error" else ""))
     return outcomes

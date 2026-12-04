@@ -399,7 +399,7 @@
   {
    "id": "note-removed-once-back",
    "file": "jav/devtools/breakages.py",
-   "old": "            _drop_note(root / NOTE, run=True)  # only once the file is back: a failed write keeps the note\n",
+   "old": "            _drop_note(root / NOTE, run=True, stopped=stopped)  # only once the file is back: a failed write keeps it\n",
    "new": "            pass\n",
    "tests": [
     "tests/test_breakages_ui_286.py"

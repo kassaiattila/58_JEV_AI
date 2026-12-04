@@ -18,8 +18,8 @@
   {
    "id": "restore-note-named",
    "file": "jav/devtools/breakages.py",
-   "old": "    except OSError as exc:\n        whose, then = (",
-   "new": "    except KeyError as exc:\n        whose, then = (",
+   "old": "    except OSError as exc:\n        why = ",
+   "new": "    except KeyError as exc:\n        why = ",
    "tests": [
     "tests/test_breakages_ui_286.py::test_a_note_that_cannot_be_removed_is_refused_by_name"
    ],
