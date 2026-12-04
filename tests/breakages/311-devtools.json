@@ -19,7 +19,7 @@
   {
    "id": "run-note-named",
    "file": "jav/devtools/breakages.py",
-   "old": "            _drop_note(root / NOTE)  # only once the file is back: a failed write keeps the note\n",
+   "old": "            _drop_note(root / NOTE, run=True)  # only once the file is back: a failed write keeps the note\n",
    "new": "            (root / NOTE).unlink(missing_ok=True)  # only once the file is back: a failed write keeps the note\n",
    "tests": [
     "tests/test_breakages_ui_286.py::test_a_run_s_note_that_cannot_be_removed_is_refused_by_name"
@@ -36,6 +36,68 @@
     "tests/test_breakages_ui_286.py::test_a_stopped_run_s_file_that_cannot_be_written_is_refused_by_name"
    ],
    "why": "a failed write's advice is to put the whole original back"
+  },
+  {
+   "id": "cut-short-put-back",
+   "file": "jav/devtools/breakages.py",
+   "old": "    if torn or (now is not None and original.startswith(now)):  # 311: a put-back that stopped half way (the file is\n",
+   "new": "    if False:  # 311: a put-back that stopped half way (the file is\n",
+   "tests": [
+    "tests/test_breakages_ui_286.py::test_a_put_back_that_stopped_half_way_is_put_back_whole",
+    "tests/test_breakages_ui_286.py::test_a_put_back_cut_inside_a_character_is_put_back_whole"
+   ],
+   "why": "a put-back that stopped half way is put back whole"
+  },
+  {
+   "id": "cut-inside-a-character",
+   "file": "jav/devtools/breakages.py",
+   "old": "        now, torn = None, _cut_short(path, original)\n",
+   "new": "        now, torn = None, False\n",
+   "tests": [
+    "tests/test_breakages_ui_286.py::test_a_put_back_cut_inside_a_character_is_put_back_whole"
+   ],
+   "why": "a put-back cut inside a character is put back whole"
+  },
+  {
+   "id": "unreadable-text-named",
+   "file": "jav/devtools/breakages.py",
+   "old": "        if not torn:\n",
+   "new": "        if False:\n",
+   "tests": [
+    "tests/test_breakages_ui_286.py::test_a_stopped_run_s_file_that_is_not_text_is_refused_by_name"
+   ],
+   "why": "a file that is not text and no cut-short original is refused by name"
+  },
+  {
+   "id": "names-what-stopped",
+   "file": "jav/devtools/breakages.py",
+   "old": "                during = f\", while {type(stopped).__name__} had stopped the run: {stopped}\" if stopped else \"\"\n",
+   "new": "                during = \"\"\n",
+   "tests": [
+    "tests/test_breakages_ui_286.py::test_a_failed_write_back_names_what_stopped_the_run"
+   ],
+   "why": "a failed put-back names what stopped the run"
+  },
+  {
+   "id": "note-gone-meanwhile",
+   "file": "jav/devtools/breakages.py",
+   "old": "        note.unlink(missing_ok=True)\n",
+   "new": "        note.unlink()\n",
+   "tests": [
+    "tests/test_breakages_ui_286.py::test_a_run_s_note_gone_meanwhile_is_no_refusal"
+   ],
+   "why": "a note already gone is no refusal"
+  },
+  {
+   "id": "undo-or-whole-advice",
+   "file": "jav/devtools/breakages.py",
+   "old": "                  \"it holds later work, undo the breakage by hand; then delete the note\")\n",
+   "new": "                  \"it holds later work, put that back whole; then delete the note\")\n",
+   "tests": [
+    "tests/test_breakages_ui_286.py::test_a_stopped_run_s_file_that_is_not_text_is_refused_by_name",
+    "tests/test_breakages_ui_286.py::test_a_stopped_run_s_file_that_cannot_be_opened_is_refused_by_name"
+   ],
+   "why": "the advice names both a cut-short file and later work"
   }
  ]
 }

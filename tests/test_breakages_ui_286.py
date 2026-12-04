@@ -221,9 +221,67 @@ def test_a_run_s_note_that_cannot_be_removed_is_refused_by_name(repo, monkeypatc
         return real(self, *args, **kwargs)
 
     monkeypatch.setattr(Path, "unlink", unlink)
-    with pytest.raises(BreakageError, match=r"the note of a stopped breakage run cannot be removed"):
+    with pytest.raises(BreakageError, match=r"the note of this breakage run cannot be removed \(.+in-progress\.json, "
+                                            r"PermissionError\): its file is back; delete the note by hand; the run "
+                                            r"ended here: run the kit again"):
         breakages.run(breakages.load([_kit(repo, [_entry()])], repo), root=repo, runner=_catching(repo), check_git=False)
     assert _code(repo) == CODE and (repo / NOTE).exists()
+
+
+def test_a_run_s_note_gone_meanwhile_is_no_refusal(repo) -> None:
+    """311: a note already gone when the file is back (removed by hand meanwhile) ends nothing, as before 311."""
+    def runner(tests):
+        (repo / NOTE).unlink(missing_ok=True)  # also called once clean, before any note
+        return _catching(repo)(tests)
+
+    [outcome] = breakages.run(breakages.load([_kit(repo, [_entry()])], repo), root=repo, runner=runner, check_git=False)
+    assert outcome.caught and _code(repo) == CODE and not (repo / NOTE).exists()
+
+
+def test_a_failed_write_back_names_what_stopped_the_run(repo, monkeypatch) -> None:
+    """311: when the tests themselves stopped the run, the refusal of the failed put-back names that too."""
+    real = breakages._write
+    writes = []
+
+    def write(path, text):
+        writes.append(text)
+        if len(writes) == 2:
+            raise OSError("disk full")
+        real(path, text)
+
+    def runner(tests):
+        if ">= 3" not in _code(repo):
+            return 0, "1 passed"  # the clean run before any breakage
+        raise RuntimeError("invented: the tests could not start")
+
+    monkeypatch.setattr(breakages, "_write", write)
+    with pytest.raises(BreakageError, match=r"code\.py cannot be written back after the breakage limit-edge \(OSError, "
+                                            r"while RuntimeError had stopped the run: invented: the tests could not "
+                                            r"start\): " + PUT_BACK_WHOLE):
+        breakages.run(breakages.load([_kit(repo, [_entry()])], repo), root=repo, runner=runner, check_git=False)
+    assert (repo / NOTE).exists()
+
+
+@pytest.mark.parametrize("cut", [0, 12], ids=["emptied", "cut-short"])
+def test_a_put_back_that_stopped_half_way_is_put_back_whole(repo, cut) -> None:
+    """311 (T-eszkoz-or-uto-309): the file is opened for writing first, so a put-back that fails may leave it empty or
+    holding only the beginning of its original; the next run puts the whole original back."""
+    _left_by_a_stopped_run(repo)
+    (repo / "code.py").write_bytes(CODE.encode("utf-8")[:cut])
+    assert breakages.restore_left(repo) == ("code.py put back: an earlier put-back of the breakage limit-edge had "
+                                            "stopped half way")
+    assert _code(repo) == CODE and not (repo / NOTE).exists()
+
+
+def test_a_put_back_cut_inside_a_character_is_put_back_whole(repo) -> None:
+    original = "def limit(n):  # \u00e9l\r\n    return n > 3\r\n"
+    (repo / "code.py").write_bytes(original.encode("utf-8"))
+    [b] = breakages.load([_kit(repo, [_entry()], "left.json")], repo)
+    breakages._note(repo, b, original, original.replace("n > 3", "n >= 3"))
+    raw = original.encode("utf-8")
+    (repo / "code.py").write_bytes(raw[:raw.index("\u00e9".encode("utf-8")) + 1])  # half of a two-byte character
+    assert breakages.restore_left(repo).endswith("had stopped half way")
+    assert _code(repo) == original and not (repo / NOTE).exists()
 
 
 def test_the_command_says_a_failed_write_back_and_exits_refused(repo, monkeypatch, capsys) -> None:
@@ -277,7 +335,8 @@ def test_a_file_deleted_after_the_stop_is_not_made_again(repo) -> None:
     assert not (repo / "code.py").exists() and (repo / NOTE).exists()
 
 
-ORIGINAL_IS = r"its original is the 'original' of .+in-progress\.json; undo the breakage by hand, then delete the note"
+ORIGINAL_IS = (r"its original is the 'original' of .+in-progress\.json: if the file is empty or cut short, put that "
+               r"back whole; if it holds later work, undo the breakage by hand; then delete the note")
 PUT_BACK_WHOLE = (r"it may hold the breakage or only part of its text now; its original is the 'original' of "
                   r".+in-progress\.json: put that back whole by hand, then delete the note")
 
@@ -287,7 +346,7 @@ def test_a_stopped_run_s_file_that_is_not_text_is_refused_by_name(repo) -> None:
     _left_by_a_stopped_run(repo)
     (repo / "code.py").write_bytes(b"def limit(n):\n    return n \xff 3\n")
     with pytest.raises(BreakageError, match=r"code\.py cannot be read after a stopped run left the breakage limit-edge "
-                                            r"in it \(UnicodeDecodeError\): nothing put back; " + ORIGINAL_IS):
+                                            r"in it \(UnicodeDecodeError\): nothing put back; " + ORIGINAL_IS):  # 311: no cut-short original either
         breakages.restore_left(repo)
     assert (repo / NOTE).exists()  # the note keeps the original
 

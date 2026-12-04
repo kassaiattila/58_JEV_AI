@@ -61,10 +61,11 @@ Types: `feat` (new capability), `fix` (bug), `refactor` (no behaviour change), `
   error); a breakage names UI tests or Python tests, never both. Before each breakage the tool writes a note with the
   file's original (`runs/breakages/in-progress.json`) and removes it once the file is back, so a run the machine stops
   midway leaves the note: the next `run` or `check`, or `python -m jav.devtools.breakages restore`, puts the file back
-  from it, but only when the file still holds exactly what the breakage made of it (otherwise, or when the file
-  cannot be read or written, it refuses and says where the original is; so does a run whose own put-back fails, as
-  the file may then hold only part of its text). One breakage run at a time in a folder, and none beside another
-  heavy run on the machine:
+  from it, but only when the file still holds exactly what the breakage made of it, or only the beginning of its
+  original (a put-back that stopped half way: the file is opened for writing first); otherwise, or when the file
+  cannot be read or written, it refuses and says where the original is, and so does a run whose own put-back
+  fails, naming what stopped the run. One breakage run at a time in a folder, and none beside another heavy run on
+  the machine:
   a breakage run holds the full test run's lock, so a full test run (`test-worktree`, `preflight`), which carries the
   uncommitted changes and with them a breakage applied at that moment, a before/after comparison and a breakage run
   never go side by side, and whichever comes second is refused by name. Each breakage's tests run within 15 minutes,
