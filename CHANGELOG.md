@@ -18,13 +18,19 @@ backup card's texts.
   location that was tried and failed is named after the result, a good or a failed backup's, and the line is red.
 - **Backup card:** when the last backup left out folders of which some are set right now and some are no longer set,
   the headline says both.
-- **Email receivers:** on Windows the standalone receiver on its fixed port binds without address reuse, and a
-  mailbox download's temporary receiver holds its free port with exclusive use, so another local program cannot bind
-  the same port and take the requests with their key; a refused request is logged with the port and whether a key was
-  sent, and the invented mailbox's bridge names the receiver's answer.
-- **Daily backup task:** `scripts/backup-task.ps1` finds, removes, starts and reports exactly the task it found, says
-  "never run" for a task that has not run yet, and refuses to start a disabled task, as `scripts/autostart-task.ps1`
-  does.
+- **Email receivers:** on Windows the standalone receiver on its fixed port binds without address reuse, so another
+  local program of the same account cannot bind the same port and take the requests with their key; a mailbox
+  download's temporary receiver holds its free port with exclusive use, against every other account too. A request
+  refused for its key is logged with the port and whether a key was sent, and the invented mailbox's bridge names the
+  receiver's answer.
+- **Task scripts:** `scripts/backup-task.ps1` (the daily backup) finds, removes, starts and reports exactly the task it
+  found, as `scripts/autostart-task.ps1` (the start at logon) does; both now say "never run" for a task that has not
+  run yet and refuse to start a disabled task.
+- **Measurement:** the free JEV estimate checks the list of disputed golden labels before it runs whenever one of its
+  steps runs the type recognition's report, whatever that step's options.
+- **Developer tools:** after a breakage run stopped midway, a file left holding only the beginning of its original is
+  put back whole only while the last commit still holds that original, and the refusal names what stopped the run by
+  its kind, and its message when it has one.
 
 ## v1.95.0 — 2026-12-05
 
