@@ -56,6 +56,8 @@ def test_a_free_port_receiver_holds_its_port_for_itself(receiver) -> None:
     finally:
         other.close()
     assert _post(port, KEY) == 200  # and the receiver still takes its own requests
+    # turning reuse off already refuses a socket of the same account; exclusive use refuses every other one as well
+    assert receiver.socket.getsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE) == 1
 
 
 def test_only_a_free_port_receiver_is_exclusive(tmp_path) -> None:
