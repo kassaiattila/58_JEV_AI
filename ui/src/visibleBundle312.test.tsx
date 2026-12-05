@@ -34,6 +34,14 @@ describe("the backup card's state", () => {
       text: `The backup is done (${when(AT)}), but 2 kind(s) of saved answers are gone; below is which backup still holds them.` });
   });
 
+  it("counts one kind gone here and at the second location once (review)", () => {
+    const i = info({ answers_lost: { jev: "20261204-120000" },
+      copy: { dir: "N:\\nas\\x", ok: true, verified: true, answers_lost: { jev: "20261204-120000" } } });
+    expect(lostAnswers(i)).toHaveLength(2);  // both rows stay
+    expect(backupState(i, NOW).text).toBe(
+      `The backup is done (${when(AT)}), but 1 kind(s) of saved answers are gone; below is which backup still holds them.`);
+  });
+
   it("names each kind's own archive", () => {
     expect(archiveOf("jev")).toBe("answer-cache.zip");
     expect(archiveOf("answers/openai")).toBe("answer-cache.zip");
@@ -60,6 +68,13 @@ describe("the backup card's state", () => {
     expect(backupState(info({ answers_unsure: ["20261202-120000"] }), NOW)).toEqual({ level: "warn", text: head(1) });
     expect(backupState(info({ answers_unsure: ["20261202-120000"],
       copy: { dir: "N:\\nas\\x", ok: true, verified: true, answers_unsure: ["20261201-120000"] } }), NOW)).toEqual({ level: "warn", text: head(2) });
+  });
+
+  it("puts gone saved answers before unreadable ones, and unreadable ones before a left-out folder (review)", () => {
+    expect(backupState(info({ answers_lost: { jev: "20261204-120000" }, answers_unsure: ["20261202-120000"] }), NOW).text).toBe(
+      `The backup is done (${when(AT)}), but 1 kind(s) of saved answers are gone; below is which backup still holds them.`);
+    expect(backupState(info({ answers_unsure: ["20261202-120000"] }, { extra_docs: [{ folder: GONE, ok: false, code: "missing", detail: "missing", files: null }] }), NOW).text).toBe(
+      `The backup is done (${when(AT)}), but the saved answers of 1 backup(s) could not be read now; below is which.`);
   });
 
   it("puts the gone saved answers before a left-out folder in the headline (review)", () => {
@@ -113,6 +128,26 @@ describe("the backup card", () => {
     const answers = (await screen.findByText("Saved answers")).nextElementSibling as HTMLElement;
     expect(answers.textContent).toContain("jev — at the second location, the backup 20261203-120000 still holds them and is kept from pruning; unpack its answer-cache.zip into the answers' folder.");
     expect(answers.textContent).toContain("The saved answers of the backup 20261201-120000 at the second location could not be read now; it is kept from pruning while it cannot be read.");
+  });
+
+  it("shows each row a failed backup recorded on its own, with no further folder (review)", async () => {
+    const failed = (rest: object): BackupInfo => ({ config: CONFIG, extra_docs: [],
+      status: { created_at: AT, ok: false, error: "IntegrityError: invented", ...rest } });
+    const spy = vi.spyOn(api, "backupStatus").mockResolvedValue(failed({ answers_unsure: ["20261202-120000"] }));
+    const { unmount } = render(<BackupPanel />);
+    const unread = (await screen.findByText("Saved answers")).nextElementSibling as HTMLElement;
+    expect(unread.textContent).toContain("Cannot be read now");
+    expect(unread.textContent).toContain("The saved answers of the backup 20261202-120000 could not be read now");
+    unmount();
+    spy.mockResolvedValue(failed({ not_removed: ["20261120-120000"] }));
+    const second = render(<BackupPanel />);
+    expect(within((await screen.findByText("Not removed")).nextElementSibling as HTMLElement).getByText("20261120-120000")).toBeTruthy();
+    expect(screen.queryByText("Saved answers")).toBeNull();
+    second.unmount();
+    spy.mockResolvedValue(failed({ answers_lost: { jev: "20261204-120000" } }));
+    render(<BackupPanel />);
+    expect(((await screen.findByText("Saved answers")).nextElementSibling as HTMLElement).textContent).toContain("jev — the backup 20261204-120000 still holds them");
+    expect(screen.queryByText("Not removed")).toBeNull();
   });
 
   it("shows no answers or removal row when there is nothing to say", async () => {

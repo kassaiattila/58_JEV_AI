@@ -21,7 +21,8 @@ export function backupState(info: BackupInfo, now: Date = new Date()): { level: 
   const maxAge = info.config.max_age_hours ?? 36;
   if (ageH > maxAge) return { level: "warn", text: t("The last successful backup was made {{hours}} hours ago; the daily backup is probably not running.", { hours: Math.floor(ageH) }) };
   if (s.copy && !s.copy.ok) return { level: "warn", text: t("The local backup is fine ({{when}}), but the copy to the second location failed: {{error}}", { when: when(s.created_at), error: s.copy.error ?? "" }) };
-  const lost = lostAnswers(info).length;  // 312: a kind of saved answer gone, here or at the second location
+  // 312: a kind of saved answer gone, here or at the second location (review: one kind gone in both places is one)
+  const lost = new Set(lostAnswers(info).map((l) => l.kind)).size;
   if (lost) return { level: "warn", text: t("The backup is done ({{when}}), but {{n}} kind(s) of saved answers are gone; below is which backup still holds them.", { when: when(s.created_at), n: lost }) };
   // 312 (review): a backup that may hold saved answers but cannot be read now is a warning, as the command says it
   const unread = (s.answers_unsure?.length ?? 0) + (s.copy?.answers_unsure?.length ?? 0);
@@ -126,7 +127,7 @@ export function BackupPanel() {
     try {
       const m = await api.backupNow();
       const left = m.warnings?.length ?? 0;  // 286: done, with a further folder left out
-      const gone = Object.keys(m.answers_lost ?? {}).length + Object.keys(m.copy?.answers_lost ?? {}).length;  // 312
+      const gone = new Set([...Object.keys(m.answers_lost ?? {}), ...Object.keys(m.copy?.answers_lost ?? {})]).size;  // 312
       const unread = (m.answers_unsure?.length ?? 0) + (m.copy?.answers_unsure?.length ?? 0);
       setMsg({ error: !m.ok || (m.copy != null && !m.copy.ok),
         text: t("Backup done: {{dir}}", { dir: m.dir }) + (left ? ` ${t("{{n}} further folder(s) were left out.", { n: left })}` : "")
