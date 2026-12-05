@@ -25,13 +25,14 @@ $TaskName = "JAV_AI start at logon"
 $StartScript = Join-Path $PSScriptRoot "dev.ps1"
 $Log = Join-Path $Root "runs\dev\autostart.log"
 
-# the task in the Task Scheduler's root folder, or $null when it is not there (the command's "not found" error, which
-# it gives for a missing task and for an empty folder); review: any other failed lookup (the service down, access
-# denied) stops with its error instead of reading as "not installed". The Task Scheduler's commands come from a module
-# that does not see this script's error preference, so each call says -ErrorAction Stop itself.
+# the task in the Task Scheduler's root folder, or $null when it is not there: the command's own "not found" error
+# (CmdletizationQuery_NotFound...), which it gives for a missing task and for an empty folder. Review: any other
+# failed lookup (the service down, access denied, the command itself missing, whose error is "not found" too) stops
+# with its error instead of reading as "not installed". The Task Scheduler's commands come from a module that does
+# not see this script's error preference, so each call says -ErrorAction Stop itself.
 function Get-Task {
     try { Get-ScheduledTask -TaskName $TaskName -TaskPath "\" -ErrorAction Stop }
-    catch { if ($_.CategoryInfo.Category -eq "ObjectNotFound") { return $null }; throw }
+    catch { if ($_.FullyQualifiedErrorId -like "CmdletizationQuery_NotFound*") { return $null }; throw }
 }
 
 # the folder an installed task starts (its action's working directory)

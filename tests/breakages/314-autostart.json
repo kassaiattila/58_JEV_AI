@@ -138,12 +138,122 @@
   {
    "id": "not-found-is-not-installed",
    "file": "scripts/autostart-task.ps1",
-   "old": "if ($_.CategoryInfo.Category -eq \"ObjectNotFound\") { return $null }; throw",
+   "old": "if ($_.FullyQualifiedErrorId -like \"CmdletizationQuery_NotFound*\") { return $null }; throw",
    "new": "throw",
    "tests": [
     "tests/test_autostart_task_314.py"
    ],
    "why": "the command's not-found error reads as not installed"
+  },
+  {
+   "id": "not-found-only-the-scheduler-s",
+   "file": "scripts/autostart-task.ps1",
+   "old": "$_.FullyQualifiedErrorId -like \"CmdletizationQuery_NotFound*\"",
+   "new": "$_.CategoryInfo.Category -eq \"ObjectNotFound\"",
+   "tests": [
+    "tests/test_autostart_task_314.py"
+   ],
+   "why": "a missing command is an error, not 'not installed'"
+  },
+  {
+   "id": "lookup-in-root-folder",
+   "file": "scripts/autostart-task.ps1",
+   "old": "-TaskName $TaskName -TaskPath \"\\\" -ErrorAction Stop }",
+   "new": "-TaskName $TaskName -ErrorAction Stop }",
+   "tests": [
+    "tests/test_autostart_task_314.py"
+   ],
+   "why": "the lookup finds the task in the root folder, not another folder's"
+  },
+  {
+   "id": "main-folder-installs",
+   "file": "scripts/autostart-task.ps1",
+   "old": "Test-Path (Join-Path $Root \".git\") -PathType Leaf",
+   "new": "Test-Path (Join-Path $Root \".git\")",
+   "tests": [
+    "tests/test_autostart_task_314.py"
+   ],
+   "why": "install works in a main checkout, whose .git is a folder"
+  },
+  {
+   "id": "remove-names-its-task",
+   "file": "scripts/autostart-task.ps1",
+   "old": "Unregister-ScheduledTask -TaskName $TaskName -Confirm",
+   "new": "Unregister-ScheduledTask -Confirm",
+   "tests": [
+    "tests/test_autostart_task_314.py"
+   ],
+   "why": "remove deletes this task only, not every task"
+  },
+  {
+   "id": "remove-not-the-backup",
+   "file": "scripts/autostart-task.ps1",
+   "old": "Unregister-ScheduledTask -TaskName $TaskName -Confirm",
+   "new": "Unregister-ScheduledTask -TaskName \"JAV_AI napi mentes\" -Confirm",
+   "tests": [
+    "tests/test_autostart_task_314.py"
+   ],
+   "why": "remove deletes this task, not the backup's"
+  },
+  {
+   "id": "run-names-its-task",
+   "file": "scripts/autostart-task.ps1",
+   "old": "Start-ScheduledTask -TaskName $TaskName -ErrorAction Stop",
+   "new": "Start-ScheduledTask -ErrorAction Stop",
+   "tests": [
+    "tests/test_autostart_task_314.py"
+   ],
+   "why": "run starts this task"
+  },
+  {
+   "id": "info-names-its-task",
+   "file": "scripts/autostart-task.ps1",
+   "old": "Get-ScheduledTaskInfo -TaskName $TaskName -ErrorAction Stop",
+   "new": "Get-ScheduledTaskInfo -TaskName \"JAV_AI napi mentes\" -ErrorAction Stop",
+   "tests": [
+    "tests/test_autostart_task_314.py"
+   ],
+   "why": "status reads this task's run times"
+  },
+  {
+   "id": "install-prints-one-line",
+   "file": "scripts/autostart-task.ps1",
+   "old": "-Force -ErrorAction Stop | Out-Null",
+   "new": "-Force -ErrorAction Stop",
+   "tests": [
+    "tests/test_autostart_task_314.py"
+   ],
+   "why": "install prints its own line, not the registered task"
+  },
+  {
+   "id": "delay-from-parameter",
+   "file": "scripts/autostart-task.ps1",
+   "old": "$taskTrigger.Delay = \"PT$($DelaySec)S\"",
+   "new": "$taskTrigger.Delay = \"PT30S\"",
+   "tests": [
+    "tests/test_autostart_task_314.py"
+   ],
+   "why": "install takes the delay it is given"
+  },
+  {
+   "id": "status-wiring-live",
+   "file": "scripts/dev.ps1",
+   "old": "        & (Join-Path $PSScriptRoot \"autostart-task.ps1\") status\n",
+   "new": "        # & (Join-Path $PSScriptRoot \"autostart-task.ps1\") status\n",
+   "tests": [
+    "tests/test_autostart_task_314.py"
+   ],
+   "why": "dev.ps1 status runs the task's status"
+  },
+  {
+   "id": "status-wiring-not-swallowed",
+   "file": "scripts/dev.ps1",
+   "old": "        & (Join-Path $PSScriptRoot \"autostart-task.ps1\") status\n",
+   "new": "        & (Join-Path $PSScriptRoot \"autostart-task.ps1\") status | Out-Null\n",
+   "tests": [
+    "tests/test_autostart_task_314.py"
+   ],
+   "why": "dev.ps1 status shows the task's status"
   },
   {
    "id": "other-errors-rethrown",
