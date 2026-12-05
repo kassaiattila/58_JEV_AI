@@ -73,11 +73,15 @@ CANDIDATE_KEYS = {"hu": "de00dc6e2e01f24e", "intl": "b441ff11b81ae63b", "utility
 
 
 def _documents() -> dict[str, list[list[str]]]:
-    """The synthetic documents per profile: the golden cases of the packs reading with it, the utility bill."""
+    """The synthetic documents per profile: the golden cases of the packs reading with it on an S path, the utility
+    bill. 318: a pack with the G path alone (the meeting minutes) sends no S path request, so its case is no part of
+    the pinned requests and candidates."""
     cases = cfg.load("golden_synthetic")["cases"]
     by_profile: dict[str, list[list[str]]] = {name: [] for name in PROFILES}
     for case in cases:
-        by_profile[typepack.get(case["type_key"]).candidate_profile].append(list(case["rows"]))
+        pack = typepack.get(case["type_key"])
+        if "S" in pack.arms:
+            by_profile[pack.candidate_profile].append(list(case["rows"]))
     by_profile["utility"].append(UTILITY_BILL)
     by_profile["terms"].append(TERMS)
     return by_profile
