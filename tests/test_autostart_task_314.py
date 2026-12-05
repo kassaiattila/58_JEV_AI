@@ -5,120 +5,34 @@ Scheduler task, installed by `scripts/autostart-task.ps1`, runs the script's own
 logon, hidden and in that user's session (the mailbox download reads its Outlook); the step runs `dev.ps1 start` and
 writes its output, an error that stopped it included, to `runs/dev/autostart.log`. `dev.ps1 status` says whether it is
 installed and which folder it starts. The tests run the script in Windows PowerShell with the Task Scheduler's commands
-replaced by stand-ins and a stand-in start script, so they install nothing and start nothing.
+replaced by stand-ins (`tests/task_scheduler_standins.py`) and a stand-in start script, so they install nothing
+and start nothing.
 """
 
 from __future__ import annotations
 
-import json
 import os
 import re
 import shutil
-import subprocess
 from pathlib import Path
 
 import pytest
+
+from tests.task_scheduler_standins import parses, run_task_script, windows_powershell
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "autostart-task.ps1"
 START = ROOT / "scripts" / "dev.ps1"
 NAME = "JAV_AI start at logon"
 
-windows_powershell = pytest.mark.skipif(shutil.which("powershell.exe") is None,
-                                        reason="Windows PowerShell is not on this machine")
-
-# The Task Scheduler's commands the script calls, replaced in the session that runs it; the settings' own commands
-# (New-ScheduledTask*) are real: they build objects and register nothing. Review rounds 2 and 3: the stand-ins behave
-# as the real commands do wherever the script depends on it. They live in a module, so they do not see the calling
-# script's error preference: an error is not terminating unless the call says -ErrorAction Stop. The Task Scheduler
-# holds the daily backup's task in the root folder ahead of ours, and a task of our name in another folder. The
-# lookup filters by name and folder, and finding nothing gives the real "not found" error (its id included). A
-# command that acts on tasks (remove, run, run times) takes the task from the pipeline; given a name instead, it acts
-# on every task of that name in any folder unless a folder is given, as the real commands do (review round 4), and
-# without either on every task. It records "<command>:<folder><name>" for each. Registering over an existing task needs
-# -Force and returns the task; removing asks unless -Confirm:$false. STANDIN_FAIL names a command that fails, and
-# STANDIN_LOOKUP=fail / no-command makes the lookup fail, or the command itself be missing (also "not found").
-STANDINS = r"""
-Import-Module ScheduledTasks
-$global:calls = New-Object System.Collections.ArrayList
-$global:reg = $null
-New-Module -Name JavTaskStandIns -ScriptBlock {
-    function Get-StandInTasks {
-        $tasks = @([pscustomobject]@{ TaskName = "JAV_AI napi mentes"; TaskPath = "\"; State = "Ready";
-                                      Actions = @([pscustomobject]@{ WorkingDirectory = "D:\Invented\backup" }) },
-                   [pscustomobject]@{ TaskName = "JAV_AI start at logon"; TaskPath = "\Other\"; State = "Ready";
-                                      Actions = @([pscustomobject]@{ WorkingDirectory = "D:\Invented\other" }) })
-        if ($env:STANDIN_TASK) {
-            $state = if ($env:STANDIN_STATE) { $env:STANDIN_STATE } else { "Ready" }
-            $tasks += [pscustomobject]@{ TaskName = "JAV_AI start at logon"; TaskPath = "\"; State = $state;
-                                         Actions = @([pscustomobject]@{ WorkingDirectory = $env:STANDIN_TASK }) } }
-        $tasks }
-    function Write-NotFound([string]$Name) {
-        Write-Error -Message "No MSFT_ScheduledTask objects found with property 'TaskName' equal to '$Name'." `
-            -Category ObjectNotFound -ErrorId "CmdletizationQuery_NotFound" }
-    function Test-StandInFails([string]$Name) {
-        if ($env:STANDIN_FAIL -ne $Name) { return $false }
-        Write-Error -Message "access denied ($Name)" -Category PermissionDenied; return $true }
-    function Invoke-StandInOn([string]$Command, $InputObject, [string]$TaskName, [string]$TaskPath) {
-        if (Test-StandInFails $Command) { return $false }
-        $targets = if ($null -ne $InputObject) { @($InputObject) } else {
-            @(Get-StandInTasks | Where-Object { (-not $TaskName -or $_.TaskName -eq $TaskName) -and (-not $TaskPath -or $_.TaskPath -eq $TaskPath) }) }
-        if ($targets.Count -eq 0) { Write-NotFound $TaskName; return $false }
-        foreach ($t in $targets) { [void]$global:calls.Add("${Command}:$($t.TaskPath)$($t.TaskName)") }
-        return $true }
-    function Get-ScheduledTask { [CmdletBinding()] param([string]$TaskPath, [string]$TaskName)
-        [void]$global:calls.Add("get")
-        if ($env:STANDIN_LOOKUP -eq "fail") {
-            Write-Error -Message "the Task Scheduler service is not running" -Category ResourceUnavailable; return }
-        if ($env:STANDIN_LOOKUP -eq "no-command") {
-            Write-Error -Message "The term 'Get-ScheduledTask' is not recognized as the name of a cmdlet." `
-                -Category ObjectNotFound -ErrorId "CommandNotFoundException"; return }
-        $found = @(Get-StandInTasks | Where-Object { (-not $TaskName -or $_.TaskName -eq $TaskName) -and (-not $TaskPath -or $_.TaskPath -eq $TaskPath) })
-        if ($found.Count -eq 0) { Write-NotFound $TaskName; return }
-        $found }
-    function Get-ScheduledTaskInfo { [CmdletBinding()] param([Parameter(ValueFromPipeline = $true)]$InputObject, [string]$TaskName, [string]$TaskPath)
-        process {
-            if (-not (Invoke-StandInOn "info" $InputObject $TaskName $TaskPath)) { return }
-            [pscustomobject]@{ LastRunTime = "2026-12-05 08:00:00"; LastTaskResult = 0 } } }
-    function Register-ScheduledTask { [CmdletBinding()] param([string]$TaskName, $Action, $Trigger, $Settings, $Principal,
-        [string]$Description, [switch]$Force)
-        [void]$global:calls.Add("register")
-        if (Test-StandInFails "register") { return }
-        if ($env:STANDIN_TASK -and -not $Force) {
-            Write-Error -Message "Cannot create a file when that file already exists." -Category ResourceExists; return }
-        $global:reg = [pscustomobject]@{ name = $TaskName; description = $Description; execute = $Action.Execute;
-            arguments = $Action.Arguments; workdir = $Action.WorkingDirectory; trigger = $Trigger.CimClass.CimClassName;
-            delay = $Trigger.Delay; user = $Trigger.UserId; principal = $Principal.UserId; logon = "$($Principal.LogonType)";
-            runlevel = "$($Principal.RunLevel)"; when_available = $Settings.StartWhenAvailable;
-            on_batteries = -not $Settings.DisallowStartIfOnBatteries; keeps_on_batteries = -not $Settings.StopIfGoingOnBatteries;
-            limit = $Settings.ExecutionTimeLimit; multiple = "$($Settings.MultipleInstances)"; priority = $Settings.Priority }
-        [pscustomobject]@{ TaskName = $TaskName; TaskPath = "\"; State = "Ready" } }
-    function Unregister-ScheduledTask { [CmdletBinding()] param([Parameter(ValueFromPipeline = $true)]$InputObject, [string]$TaskName,
-        [string]$TaskPath, [switch]$Confirm)
-        process {
-            if (-not ($PSBoundParameters.ContainsKey("Confirm") -and -not $Confirm)) { [void]$global:calls.Add("unregister-asks"); return }
-            [void](Invoke-StandInOn "unregister" $InputObject $TaskName $TaskPath) } }
-    function Start-ScheduledTask { [CmdletBinding()] param([Parameter(ValueFromPipeline = $true)]$InputObject, [string]$TaskName, [string]$TaskPath)
-        process { [void](Invoke-StandInOn "start" $InputObject $TaskName $TaskPath) } }
-    Export-ModuleMember -Function *
-} | Import-Module
-"""
-
-HARNESS = STANDINS + r"""
-$out = @()
-$code = 0
-$extra = @{}
-if ($env:STANDIN_DELAY) { $extra["DelaySec"] = [int]$env:STANDIN_DELAY }
-try { $out = @(& $env:STANDIN_SCRIPT $env:STANDIN_ACTION @extra 2>&1 | ForEach-Object { "$_" }); $code = $LASTEXITCODE }
-catch { $out += "ERROR: $($_.Exception.Message)"; $code = -1 }
-[pscustomobject]@{ out = $out; code = $code; calls = @($global:calls); reg = $global:reg } | ConvertTo-Json -Depth 4 -Compress
-"""
-
-# The stand-in start script: says it started, or stops with a code, or with an error, as the test asks
+# The stand-in start script: says it started, or stops with a code, or with an error, as the test asks; 315: it can
+# also write a warning and a host line (other streams than the output), and stop with another code
 STAND_IN_START = r"""param([string]$Action)
 $ErrorActionPreference = "Stop"
 if ($env:STANDIN_START -eq "fail") { Write-Output "api stopped at start-up: port taken"; exit 1 }
+if ($env:STANDIN_START -eq "fail3") { Write-Output "a start that stopped otherwise"; exit 3 }
 if ($env:STANDIN_START -eq "throw") { Write-Output "starting"; throw "Start-Process failed: access denied" }
+if ($env:STANDIN_START -eq "noisy") { Write-Warning "a warning from the start"; Write-Host "a host line from the start" }
 Write-Output "api started ($Action)"
 """
 
@@ -146,14 +60,8 @@ def _install_root(tmp_path: Path, *, venv: str = "ok", git: str = "dir", start: 
 
 
 def _run(tmp_path: Path, root: Path, action: str, **env: str) -> dict:
-    harness = tmp_path / "harness.ps1"
-    harness.write_text(HARNESS, encoding="utf-8")
-    full = {**os.environ, "STANDIN_SCRIPT": str(root / "scripts" / "autostart-task.ps1"), "STANDIN_ACTION": action,
-            "STANDIN_TASK": "", "STANDIN_STATE": "", "STANDIN_LOOKUP": "", "STANDIN_FAIL": "", "STANDIN_START": "",
-            "STANDIN_DELAY": "", **env}
-    done = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(harness)],
-                          capture_output=True, encoding="utf-8", errors="replace", timeout=180, env=full, check=True)
-    return json.loads(done.stdout.strip().splitlines()[-1])
+    return run_task_script(tmp_path, root / "scripts" / "autostart-task.ps1", action, name=NAME,
+                           other="JAV_AI napi mentes", **env)
 
 
 @windows_powershell
@@ -219,6 +127,8 @@ def test_status_says_not_installed_installed_and_another_folder(tmp_path) -> Non
     here = _run(tmp_path, root, "status", STANDIN_TASK=str(root))
     assert here["out"] == [f"{NAME}: Ready; last run 2026-12-05 08:00:00 (result 0); starts {root}"]
     assert here["calls"] == ["get", f"info:\\{NAME}"]  # the found task's own run times, not another's
+    never = _run(tmp_path, root, "status", STANDIN_TASK=str(root), STANDIN_RESULT="267011")  # 315: not its placeholder
+    assert never["out"] == [f"{NAME}: Ready; never run; starts {root}"]
     there = _run(tmp_path, root, "status", STANDIN_TASK="D:\\Invented\\worktree")
     assert there["out"][-1] == f"warning: it starts D:\\Invented\\worktree, not this folder ({root})"
 
@@ -264,13 +174,18 @@ def test_remove_and_run_act_only_on_an_installed_task(tmp_path) -> None:
     # review round 2: a run while the task still runs would be dropped by the Task Scheduler (IgnoreNew); it is said
     busy = _run(tmp_path, root, "run", STANDIN_TASK=str(root), STANDIN_STATE="Running")
     assert busy["calls"] == ["get"] and busy["out"] == [f"Already running: '{NAME}' (log: {root / 'runs' / 'dev' / 'autostart.log'})."]
+    disabled = _run(tmp_path, root, "run", STANDIN_TASK=str(root), STANDIN_STATE="Disabled")  # 315 review: no false "Started"
+    assert disabled["calls"] == ["get"] and disabled["out"][-1].startswith(f"ERROR: Disabled: '{NAME}'")
 
 
 @windows_powershell
 @pytest.mark.parametrize(("start", "code", "logged"), [
     ("", 0, ["api started (start)"]),
     ("fail", 1, ["api stopped at start-up: port taken"]),
+    ("fail3", 3, ["a start that stopped otherwise"]),  # 315: the start's own exit code, not 1 for any failure
     ("throw", 1, ["starting", "the start stopped: Start-Process failed: access denied"]),
+    # 315: a warning and a host line reach the log too, not only the output
+    ("noisy", 0, ["a warning from the start", "a host line from the start", "api started (start)"]),
 ])
 def test_the_logon_step_logs_the_start_and_an_error_that_stopped_it(tmp_path, start, code, logged) -> None:
     root = _install_root(tmp_path)
@@ -307,8 +222,4 @@ def test_the_start_script_s_status_says_whether_it_starts_at_logon() -> None:
 
 @windows_powershell
 def test_the_task_script_parses() -> None:
-    parse = ("$e = $null; [void][System.Management.Automation.Language.Parser]::ParseFile("
-             f"'{SCRIPT}', [ref]$null, [ref]$e); $e.Count")
-    out = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", parse],
-                         capture_output=True, text=True, timeout=120, check=True)
-    assert out.stdout.strip() == "0"
+    assert parses(SCRIPT)

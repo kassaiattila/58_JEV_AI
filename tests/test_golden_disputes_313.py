@@ -192,3 +192,44 @@ def test_each_case_level_set_reads_its_own_disputes(monkeypatch) -> None:
     for key in goldens.DISPUTABLE:
         out = goldens.get(key).measure(goldens.Options())
         assert out.disputed == (f"case-{key} (labelled x, got y)",) and (out.right, out.scored) == (1, 1), key
+
+
+def test_the_same_case_may_be_disputed_in_two_sets(monkeypatch) -> None:
+    """315 (the 313 review's minor 1): the duplicate check looks at the (set, case) pair, not at the case alone."""
+    _with(monkeypatch, [GOOD, {**GOOD, "set": "intents", "label": "w"}])
+    assert goldens.disputes("types")["x"]["label"] == "y"
+    assert goldens.disputes("intents")["x"]["label"] == "w"
+
+
+def test_the_narrowed_runs_go_ahead_with_a_list_that_does_not_fit(monkeypatch, tmp_path) -> None:
+    """315 (the 313 review's minor 2): the check stays off where the disputes are not read: `detect-golden --cases`
+    reports its own case list, and an estimate without the type step runs no type report."""
+    import argparse
+
+    from jav.cli import measure_cli
+    from jav.evals import jev_estimate
+
+    _with(monkeypatch, [{**GOOD, "why": ""}])
+    ran: list[str | None] = []
+    monkeypatch.setattr(evals_detect, "load_case_file", lambda path: [{"case_id": "a"}])
+    monkeypatch.setattr(evals_detect, "detect_golden", lambda **kw: ran.append(kw["label"]) or [])
+    args = argparse.Namespace(cases="cases.json", store=None, no_cache=False, engine=None, keys_only=False, budget_usd="0")
+    assert measure_cli.cmd_detect_golden(args) == 0 and ran == ["cases"]
+    steps: list[str] = []
+    monkeypatch.setattr(jev_estimate, "concrete_model", lambda *_a: "jev-invented")
+    monkeypatch.setattr(jev_estimate, "run_step", lambda step, out: steps.append(step))
+    # 315 review: a case-list step runs the type report with its own cases, which reads no dispute either
+    jev_estimate.estimate(["email-golden", "detect-cases:cases.json"], tmp_path / "j")
+    assert steps == ["email-golden", "detect-cases:cases.json"]
+
+
+def test_the_jev_estimate_checks_the_type_step_by_its_kind(monkeypatch, tmp_path) -> None:
+    """315 (the 313 review's minor 4): `detect-golden:<anything>` runs the type report too, so it is checked first."""
+    from jav.evals import jev_estimate
+
+    _with(monkeypatch, [{**GOOD, "why": ""}])
+    steps: list[str] = []
+    monkeypatch.setattr(jev_estimate, "run_step", lambda step, out: steps.append(step))
+    with pytest.raises(goldens.DisputeInvalid, match="lacks why"):
+        jev_estimate.estimate(["email-golden", "detect-golden:x"], tmp_path / "j")
+    assert steps == [] and not (tmp_path / "j").exists()

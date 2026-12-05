@@ -268,8 +268,11 @@ def report(result: dict[str, Any]) -> str:
 def estimate(steps: list[str], out: Path, *, decisions: bool = False, cache_dir: Path | None = None) -> dict[str, Any]:
     from jav.core import overall_budget, store
 
-    if "detect-golden" in steps:  # 313 review: its report reads the owner's disputes; a list that does not fit
-        from jav.evals import goldens  # is refused by name (DisputeInvalid) before any step runs, not after them
+    # 313 review: the type report reads the owner's disputes; a list that does not fit is refused by name
+    # (DisputeInvalid) before any step runs, not after them. 315: by the step's kind, as `run_step` reads it
+    # (`detect-golden:<anything>` runs the same report)
+    if any(step.partition(":")[0] == "detect-golden" for step in steps):
+        from jav.evals import goldens
 
         goldens.disputes("types")
     out.mkdir(parents=True, exist_ok=True)

@@ -1,0 +1,359 @@
+{
+ "meta": {
+  "stage": "315",
+  "branch": "followups-315",
+  "note": "The daily backup's task script handles the Task Scheduler as the start at logon's does; the 313 and 314 reviews' minor findings."
+ },
+ "breakages": [
+  {
+   "id": "backup-lookup-root-folder",
+   "file": "scripts/backup-task.ps1",
+   "old": "try { Get-ScheduledTask -TaskName $TaskName -TaskPath \"\\\" -ErrorAction Stop }",
+   "new": "try { Get-ScheduledTask -TaskName $TaskName -ErrorAction Stop }",
+   "tests": [
+    "tests/test_backup_task_315.py"
+   ],
+   "why": "the lookup takes the task in the root folder only"
+  },
+  {
+   "id": "backup-lookup-errors-surface",
+   "file": "scripts/backup-task.ps1",
+   "old": "try { Get-ScheduledTask -TaskName $TaskName -TaskPath \"\\\" -ErrorAction Stop }",
+   "new": "try { Get-ScheduledTask -TaskName $TaskName -TaskPath \"\\\" -ErrorAction SilentlyContinue }",
+   "tests": [
+    "tests/test_backup_task_315.py"
+   ],
+   "why": "a failed lookup is an error, not 'not installed'"
+  },
+  {
+   "id": "backup-only-not-found-is-missing",
+   "file": "scripts/backup-task.ps1",
+   "old": "catch { if ($_.FullyQualifiedErrorId -like \"CmdletizationQuery_NotFound*\") { return $null }; throw }",
+   "new": "catch { return $null }",
+   "tests": [
+    "tests/test_backup_task_315.py"
+   ],
+   "why": "only the Task Scheduler's own 'not found' reads as not installed"
+  },
+  {
+   "id": "backup-not-found-id",
+   "file": "scripts/backup-task.ps1",
+   "old": "-like \"CmdletizationQuery_NotFound*\"",
+   "new": "-like \"*NotFound*\"",
+   "tests": [
+    "tests/test_backup_task_315.py"
+   ],
+   "why": "a missing command's 'not found' is not the scheduler's"
+  },
+  {
+   "id": "backup-register-stops",
+   "file": "scripts/backup-task.ps1",
+   "old": "064\" -Force -ErrorAction Stop | Out-Null",
+   "new": "064\" -Force | Out-Null",
+   "tests": [
+    "tests/test_backup_task_315.py"
+   ],
+   "why": "a failed registration stops with its error"
+  },
+  {
+   "id": "backup-unregister-stops",
+   "file": "scripts/backup-task.ps1",
+   "old": "$task | Unregister-ScheduledTask -Confirm:$false -ErrorAction Stop",
+   "new": "$task | Unregister-ScheduledTask -Confirm:$false",
+   "tests": [
+    "tests/test_backup_task_315.py"
+   ],
+   "why": "a failed removal stops with its error"
+  },
+  {
+   "id": "backup-start-stops",
+   "file": "scripts/backup-task.ps1",
+   "old": "$task | Start-ScheduledTask -ErrorAction Stop",
+   "new": "$task | Start-ScheduledTask",
+   "tests": [
+    "tests/test_backup_task_315.py"
+   ],
+   "why": "a failed run stops with its error"
+  },
+  {
+   "id": "backup-info-stops",
+   "file": "scripts/backup-task.ps1",
+   "old": "$info = $task | Get-ScheduledTaskInfo -ErrorAction Stop",
+   "new": "$info = $task | Get-ScheduledTaskInfo",
+   "tests": [
+    "tests/test_backup_task_315.py"
+   ],
+   "why": "a failed status read stops with its error"
+  },
+  {
+   "id": "backup-unregister-found-task",
+   "file": "scripts/backup-task.ps1",
+   "old": "$task | Unregister-ScheduledTask -Confirm:$false -ErrorAction Stop",
+   "new": "Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction Stop",
+   "tests": [
+    "tests/test_backup_task_315.py"
+   ],
+   "why": "the removal acts on the found task, not every task of the name"
+  },
+  {
+   "id": "backup-unregister-no-confirm",
+   "file": "scripts/backup-task.ps1",
+   "old": "$task | Unregister-ScheduledTask -Confirm:$false -ErrorAction Stop",
+   "new": "$task | Unregister-ScheduledTask -ErrorAction Stop",
+   "tests": [
+    "tests/test_backup_task_315.py"
+   ],
+   "why": "the removal does not ask"
+  },
+  {
+   "id": "backup-start-found-task",
+   "file": "scripts/backup-task.ps1",
+   "old": "$task | Start-ScheduledTask -ErrorAction Stop",
+   "new": "Start-ScheduledTask -TaskName $TaskName -ErrorAction Stop",
+   "tests": [
+    "tests/test_backup_task_315.py"
+   ],
+   "why": "the run acts on the found task"
+  },
+  {
+   "id": "backup-info-found-task",
+   "file": "scripts/backup-task.ps1",
+   "old": "$info = $task | Get-ScheduledTaskInfo -ErrorAction Stop",
+   "new": "$info = Get-ScheduledTaskInfo -TaskName $TaskName -ErrorAction Stop",
+   "tests": [
+    "tests/test_backup_task_315.py"
+   ],
+   "why": "the status reads the found task"
+  },
+  {
+   "id": "backup-remove-when-missing",
+   "file": "scripts/backup-task.ps1",
+   "old": "if ($null -ne $task) { $task | Unregister",
+   "new": "if ($true) { $task | Unregister",
+   "tests": [
+    "tests/test_backup_task_315.py"
+   ],
+   "why": "removing a task not installed says so"
+  },
+  {
+   "id": "backup-run-refuses-missing",
+   "file": "scripts/backup-task.ps1",
+   "old": "if ($null -eq $task) { throw \"Not installed: '$TaskName' (run: .\\scripts\\backup-task.ps1 install)\" }",
+   "new": "if ($false) { }",
+   "tests": [
+    "tests/test_backup_task_315.py"
+   ],
+   "why": "a run without the task is refused"
+  },
+  {
+   "id": "backup-status-missing",
+   "file": "scripts/backup-task.ps1",
+   "old": "if ($null -eq $task) { Write-Output \"Not installed: '$TaskName'.\"; return }",
+   "new": "if ($false) { }",
+   "tests": [
+    "tests/test_backup_task_315.py"
+   ],
+   "why": "the status says not installed"
+  },
+  {
+   "id": "backup-already-running",
+   "file": "scripts/backup-task.ps1",
+   "old": "if (\"$($task.State)\" -eq \"Running\")",
+   "new": "if (\"$($task.State)\" -eq \"Busy\")",
+   "tests": [
+    "tests/test_backup_task_315.py"
+   ],
+   "why": "a run while the backup still runs is said"
+  },
+  {
+   "id": "backup-already-running-no-start",
+   "file": "scripts/backup-task.ps1",
+   "old": "Write-Output \"Already running: '$TaskName' (result: store\\backups\\backup-status.json).\"; return }",
+   "new": "Write-Output \"Already running: '$TaskName' (result: store\\backups\\backup-status.json).\" }",
+   "tests": [
+    "tests/test_backup_task_315.py"
+   ],
+   "why": "a run while it runs starts nothing"
+  },
+  {
+   "id": "backup-disabled-refused",
+   "file": "scripts/backup-task.ps1",
+   "old": "if (\"$($task.State)\" -eq \"Disabled\") { throw",
+   "new": "if (\"$($task.State)\" -eq \"Off\") { throw",
+   "tests": [
+    "tests/test_backup_task_315.py"
+   ],
+   "why": "a run of a disabled task is refused, not said started (315 review)"
+  },
+  {
+   "id": "autostart-disabled-refused",
+   "file": "scripts/autostart-task.ps1",
+   "old": "if (\"$($task.State)\" -eq \"Disabled\") { throw",
+   "new": "if (\"$($task.State)\" -eq \"Off\") { throw",
+   "tests": [
+    "tests/test_autostart_task_314.py"
+   ],
+   "why": "a run of a disabled task is refused, not said started (315 review)"
+  },
+  {
+   "id": "backup-never-run",
+   "file": "scripts/backup-task.ps1",
+   "old": "if ($info.LastTaskResult -eq 267011) { \"never run\" }",
+   "new": "if ($info.LastTaskResult -eq 0x41300) { \"never run\" }",
+   "tests": [
+    "tests/test_backup_task_315.py"
+   ],
+   "why": "a task that has not run says never run"
+  },
+  {
+   "id": "backup-next-run",
+   "file": "scripts/backup-task.ps1",
+   "old": "next run {3}\" -f $TaskName, $task.State, $last, $info.NextRunTime",
+   "new": "next run {3}\" -f $TaskName, $task.State, $last, $info.LastRunTime",
+   "tests": [
+    "tests/test_backup_task_315.py"
+   ],
+   "why": "the status says the next run"
+  },
+  {
+   "id": "backup-daily-trigger",
+   "file": "scripts/backup-task.ps1",
+   "old": "New-ScheduledTaskTrigger -Daily -At $time",
+   "new": "New-ScheduledTaskTrigger -Daily -At \"13:00\"",
+   "tests": [
+    "tests/test_backup_task_315.py"
+   ],
+   "why": "the backup runs at the configured time"
+  },
+  {
+   "id": "backup-user-session",
+   "file": "scripts/backup-task.ps1",
+   "old": "-LogonType Interactive -RunLevel Limited",
+   "new": "-LogonType S4U -RunLevel Highest",
+   "tests": [
+    "tests/test_backup_task_315.py"
+   ],
+   "why": "the backup runs in the user's session, unelevated"
+  },
+  {
+   "id": "backup-time-limit",
+   "file": "scripts/backup-task.ps1",
+   "old": "-ExecutionTimeLimit (New-TimeSpan -Hours 1)",
+   "new": "-ExecutionTimeLimit (New-TimeSpan -Hours 2)",
+   "tests": [
+    "tests/test_backup_task_315.py"
+   ],
+   "why": "the backup has an hour"
+  },
+  {
+   "id": "backup-ignore-new",
+   "file": "scripts/backup-task.ps1",
+   "old": "-MultipleInstances IgnoreNew",
+   "new": "-MultipleInstances Parallel",
+   "tests": [
+    "tests/test_backup_task_315.py"
+   ],
+   "why": "a second run is not started beside the first"
+  },
+  {
+   "id": "backup-pythonw-check",
+   "file": "scripts/backup-task.ps1",
+   "old": "if (-not (Test-Path $PythonW)) { throw",
+   "new": "if ($false) { throw",
+   "tests": [
+    "tests/test_backup_task_315.py"
+   ],
+   "why": "install refuses without pythonw"
+  },
+  {
+   "id": "backup-arguments",
+   "file": "scripts/backup-task.ps1",
+   "old": "-Argument \"-X utf8 -m jav.cli backup --scheduled\"",
+   "new": "-Argument \"-m jav.cli backup --scheduled\"",
+   "tests": [
+    "tests/test_backup_task_315.py"
+   ],
+   "why": "the backup runs in UTF-8"
+  },
+  {
+   "id": "autostart-never-run",
+   "file": "scripts/autostart-task.ps1",
+   "old": "if ($info.LastTaskResult -eq 267011) { \"never run\" }",
+   "new": "if ($info.LastTaskResult -eq 1) { \"never run\" }",
+   "tests": [
+    "tests/test_autostart_task_314.py"
+   ],
+   "why": "the start at logon's status says never run"
+  },
+  {
+   "id": "autostart-all-streams",
+   "file": "scripts/autostart-task.ps1",
+   "old": "& $StartScript start *>&1 | Out-File",
+   "new": "& $StartScript start 2>&1 | Out-File",
+   "tests": [
+    "tests/test_autostart_task_314.py"
+   ],
+   "why": "a warning and a host line reach the log"
+  },
+  {
+   "id": "autostart-own-exit-code",
+   "file": "scripts/autostart-task.ps1",
+   "old": "if ($LASTEXITCODE) { $code = $LASTEXITCODE }",
+   "new": "if ($LASTEXITCODE) { $code = 1 }",
+   "tests": [
+    "tests/test_autostart_task_314.py"
+   ],
+   "why": "the start's own exit code is kept"
+  },
+  {
+   "id": "estimate-kind-match",
+   "file": "jav/evals/jev_estimate.py",
+   "old": "if any(step.partition(\":\")[0] == \"detect-golden\" for step in steps):",
+   "new": "if \"detect-golden\" in steps:",
+   "tests": [
+    "tests/test_golden_disputes_313.py"
+   ],
+   "why": "detect-golden:<anything> is checked too"
+  },
+  {
+   "id": "estimate-check-only-type-step",
+   "file": "jav/evals/jev_estimate.py",
+   "old": "if any(step.partition(\":\")[0] == \"detect-golden\" for step in steps):",
+   "new": "if steps:",
+   "tests": [
+    "tests/test_golden_disputes_313.py"
+   ],
+   "why": "an estimate without the type step goes ahead"
+  },
+  {
+   "id": "estimate-check-not-case-list",
+   "file": "jav/evals/jev_estimate.py",
+   "old": "if any(step.partition(\":\")[0] == \"detect-golden\" for step in steps):",
+   "new": "if any(step.startswith(\"detect\") for step in steps):",
+   "tests": [
+    "tests/test_golden_disputes_313.py"
+   ],
+   "why": "a case-list estimate goes ahead (315 review)"
+  },
+  {
+   "id": "disputes-pair-duplicate",
+   "file": "jav/evals/goldens.py",
+   "old": "        if (d[\"set\"], d[\"case\"]) in seen:",
+   "new": "        if any(case == d[\"case\"] for _, case in seen):",
+   "tests": [
+    "tests/test_golden_disputes_313.py"
+   ],
+   "why": "the duplicate check looks at (set, case)"
+  },
+  {
+   "id": "detect-cases-unchecked",
+   "file": "jav/cli/measure_cli.py",
+   "old": "    if cases is None:  # 313 review:",
+   "new": "    if True:  # 313 review:",
+   "tests": [
+    "tests/test_golden_disputes_313.py"
+   ],
+   "why": "detect-golden --cases goes ahead"
+  }
+ ]
+}
