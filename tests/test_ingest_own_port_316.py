@@ -10,7 +10,6 @@ Synthetic requests only; no model is asked.
 
 from __future__ import annotations
 
-import json
 import socket
 import threading
 import urllib.error
@@ -33,8 +32,10 @@ def receiver(tmp_path):
     httpd.server_close()
 
 
-def _post(port: int, key: str | None) -> int:
-    headers = {"Content-Type": "application/json", **({"Authorization": f"Bearer {key}"} if key else {})}
+def _post(port: int, key: str | None, *, auth: str | None = None, origin: str | None = None) -> int:
+    auth = auth or (f"Bearer {key}" if key else None)
+    headers = {"Content-Type": "application/json", **({"Authorization": auth} if auth else {}),
+               **({"Origin": origin} if origin else {})}
     request = urllib.request.Request(f"http://127.0.0.1:{port}/api/intake-batches", data=b'{"name": "x"}', method="POST",
                                      headers=headers)
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -71,10 +72,11 @@ def test_only_a_free_port_receiver_is_exclusive(tmp_path) -> None:
         fixed.server_close()
 
 
-@pytest.mark.parametrize(("key", "said"), [(None, "no key sent"), ("x" * 24, "a key that is not this receiver's")])
-def test_a_refusal_names_its_port_and_whether_a_key_came(receiver, capsys, key, said) -> None:
+@pytest.mark.parametrize(("auth", "said"), [(None, "no key sent"), ("Basic eDp5", "no key sent"),
+                                           ("Bearer " + "x" * 24, "a key that is not this receiver's")])
+def test_a_refusal_names_its_port_and_whether_a_key_came(receiver, capsys, auth, said) -> None:
     port = receiver.server_address[1]
-    assert _post(port, key) == 401
+    assert _post(port, None, auth=auth) == 401
     out = capsys.readouterr().out
     assert f"[refused] 401 on port {port}: {said}" in out
     assert KEY not in out and "x" * 24 not in out  # never a key
@@ -85,10 +87,16 @@ def test_the_invented_bridge_names_the_port_that_refused_and_its_answer(receiver
     with pytest.raises(OSError, match=rf"the receiver at {port} answered 401 \(.*unauthorized.*\)") as refused:
         mailbox_examples._post(f"http://127.0.0.1:{port}/api/intake-batches", {"name": "x"}, "x" * 24)
     assert isinstance(refused.value.__cause__, urllib.error.HTTPError)  # an OSError, as a download expects of a bridge
-    assert json.loads(json.dumps(str(refused.value)))  # one plain line
+    assert "\n" not in str(refused.value)  # one line
 
 
 def _free_port() -> int:
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         return s.getsockname()[1]
+
+
+def test_a_browser_refusal_is_not_logged_as_a_key_refusal(receiver, capsys) -> None:
+    """316 review: only the 401 says which port refused and whether a key came; a browser's 403 does not."""
+    assert _post(receiver.server_address[1], KEY, origin="http://evil.example") == 403
+    assert "[refused]" not in capsys.readouterr().out

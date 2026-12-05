@@ -57,6 +57,10 @@ def _catching(root: Path):
     return lambda tests: (1, "1 failed") if ">= 3" in _code(root) else (0, "1 passed")
 
 
+class _Interrupted(BaseException):
+    """A stop without a message, as an interrupt by hand is (a real KeyboardInterrupt would end pytest itself)."""
+
+
 # 316 (T-eszkoz-or-uto-311): the stand-ins several tests share, written once
 def _put_back_fails(monkeypatch) -> list[str]:
     """The run's second write, the one that puts the file back, fails ("disk full"); the texts written are kept."""
@@ -95,8 +99,15 @@ def _stopped_by(root: Path, stop: BaseException):
 
 
 def _committed(monkeypatch, text: str | None) -> None:
-    """The file's text in the last commit, as git would give it (the invented folder is no repository)."""
-    monkeypatch.setattr(breakages, "committed_text", lambda root, file: text)
+    """The file's text in the last commit, as git would give it (the invented folder is no repository); None: git
+    cannot say. 316 review: it answers only for the repository's own relative file name, as git would."""
+    def committed(root, file):
+        assert file == "code.py" and (Path(root) / file).is_file(), (root, file)
+        if text is None:
+            raise breakages.CommittedTextUnknown("invented: not a repository")
+        return text
+
+    monkeypatch.setattr(breakages, "committed_text", committed)
 
 
 @pytest.mark.parametrize(("test", "ui"), [("ui/src/a.test.tsx", True), ("ui\\src\\a.test.tsx", True),
@@ -327,7 +338,7 @@ def test_a_cut_short_file_that_cannot_be_written_is_refused_by_name(repo, monkey
 
 @pytest.mark.parametrize(("stop", "said"), [(RuntimeError("invented: the tests could not start"),
                                              "RuntimeError: invented: the tests could not start"),
-                                            (KeyboardInterrupt(), "KeyboardInterrupt")], ids=["message", "interrupt"])
+                                            (_Interrupted(), "_Interrupted")], ids=["message", "no-message"])
 def test_a_run_s_note_refusal_names_what_stopped_the_run(repo, monkeypatch, stop, said) -> None:
     """311: the file is back, the note cannot be removed, and the tests had stopped the run: the refusal names it.
     316 (T-eszkoz-or-uto-311): a stop without a message (an interrupt by hand) is named by its kind alone."""
@@ -340,7 +351,7 @@ def test_a_run_s_note_refusal_names_what_stopped_the_run(repo, monkeypatch, stop
 
 def test_a_put_back_cut_inside_a_character_is_put_back_whole(repo, monkeypatch) -> None:
     original = "def limit(n):  # \u00e9l\r\n    return n > 3\r\n"
-    _committed(monkeypatch, original)
+    _committed(monkeypatch, original.replace("\r\n", "\n"))  # 316 review: the blob holds LF (eol=lf), the file CRLF
     (repo / "code.py").write_bytes(original.encode("utf-8"))
     [b] = breakages.load([_kit(repo, [_entry()], "left.json")], repo)
     breakages._note(repo, b, original, original.replace("n > 3", "n >= 3"))
@@ -388,7 +399,8 @@ def test_a_file_changed_after_the_stop_is_not_put_back(repo) -> None:
     _left_by_a_stopped_run(repo)
     later = "def limit(n):\r\n    return n >= 4  # someone's later work\r\n"
     (repo / "code.py").write_bytes(later.encode("utf-8"))
-    with pytest.raises(BreakageError, match="changed after a stopped run"):
+    with pytest.raises(BreakageError, match=r"changed after a stopped run left the breakage limit-edge in it: nothing "
+                                            r"put back"):  # 316 review: not a cut, so no committed-text clause
         breakages.restore_left(repo)
     assert _code(repo) == later and (repo / NOTE).exists()  # nothing lost either way
 
@@ -540,8 +552,10 @@ def test_a_real_vitest_run_passes_a_green_file_and_names_a_missing_one() -> None
     assert run(["ui/src/noSuchFile286.test.ts"])[0] == NOT_RUN
 
 
-@pytest.mark.parametrize("committed", [None, "def limit(n):\r\n"], ids=["no-git", "a-cut-committed-since"])
-def test_a_cut_short_file_is_put_back_only_while_the_commit_holds_the_original(repo, monkeypatch, committed) -> None:
+@pytest.mark.parametrize(("committed", "why"), [
+    (None, r"git cannot say what the last commit holds: invented: not a repository"),
+    ("def limit(n):\r\n", r"and its committed text is not the original now")], ids=["no-git", "a-cut-committed-since"])
+def test_a_cut_short_file_is_put_back_only_while_the_commit_holds_the_original(repo, monkeypatch, committed, why) -> None:
     """316 (T-eszkoz-or-uto-311): the beginning of the original is put back whole only while the last commit holds the
     original (a run starts on committed files): a cut committed since, or a folder git cannot speak for, is refused,
     with nothing written and the note kept."""
@@ -550,8 +564,7 @@ def test_a_cut_short_file_is_put_back_only_while_the_commit_holds_the_original(r
     cut = "def limit(n):\r\n"
     (repo / "code.py").write_bytes(cut.encode("utf-8"))
     with pytest.raises(BreakageError, match=r"code\.py changed after a stopped run left the breakage limit-edge in it "
-                                            r"\(and its committed text is not the original now\): nothing put back; "
-                                            + ORIGINAL_IS):
+                                            r"\(" + why + r"\): nothing put back; " + ORIGINAL_IS):
         breakages.restore_left(repo)
     assert _code(repo) == cut and (repo / NOTE).exists()
 
@@ -560,7 +573,8 @@ def test_the_committed_text_is_the_last_commit_s(tmp_path) -> None:
     """316: read from git as the file is read (UTF-8, its own line endings); None for a file never committed, or
     outside a repository."""
     run = lambda *args: subprocess.run(["git", *args], cwd=tmp_path, capture_output=True, check=True)  # noqa: E731
-    assert breakages.committed_text(tmp_path, "code.py") is None  # not a repository yet
+    with pytest.raises(breakages.CommittedTextUnknown, match="git show failed"):  # not a repository yet
+        breakages.committed_text(tmp_path, "code.py")
     run("init", "-q")
     run("config", "user.email", "invented@example.invalid")
     run("config", "user.name", "Invented")
@@ -571,7 +585,41 @@ def test_the_committed_text_is_the_last_commit_s(tmp_path) -> None:
     run("commit", "-q", "-m", "invented")
     (tmp_path / "code.py").write_bytes(b"def limit(n):\n")  # the working file cut since: the commit still holds it all
     assert breakages.committed_text(tmp_path, "code.py") == text
-    assert breakages.committed_text(tmp_path, "other.py") is None
+    with pytest.raises(breakages.CommittedTextUnknown, match="git show failed"):
+        breakages.committed_text(tmp_path, "other.py")
+
+
+def test_a_missing_git_or_a_committed_file_that_is_not_text_is_named(tmp_path, monkeypatch) -> None:
+    """316 review: git that cannot start, and a blob that is not UTF-8, are named, never a traceback."""
+    def missing(*args, **kwargs):
+        raise FileNotFoundError(2, "No such file", "git")
+
+    monkeypatch.setattr(breakages.subprocess, "run", missing)
+    with pytest.raises(breakages.CommittedTextUnknown, match=r"git could not start \(FileNotFoundError\)"):
+        breakages.committed_text(tmp_path, "code.py")
+    monkeypatch.setattr(breakages.subprocess, "run",
+                        lambda *a, **k: subprocess.CompletedProcess(a, 0, stdout=b"\xff\xfe", stderr=b""))
+    with pytest.raises(breakages.CommittedTextUnknown, match="not UTF-8 text"):
+        breakages.committed_text(tmp_path, "code.py")
+
+
+def test_a_cut_short_file_is_put_back_in_a_real_repository(tmp_path) -> None:
+    """316 review: through restore_left, with real git, as a run leaves it (the file committed, then cut short)."""
+    run = lambda *args: subprocess.run(["git", *args], cwd=tmp_path, capture_output=True, check=True)  # noqa: E731
+    run("init", "-q")
+    run("config", "user.email", "invented@example.invalid")
+    run("config", "user.name", "Invented")
+    run("config", "core.autocrlf", "false")
+    (tmp_path / "code.py").write_bytes(CODE.encode("utf-8"))
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_code.py").write_text("", encoding="utf-8")
+    run("add", "code.py")
+    run("commit", "-q", "-m", "invented")
+    [b] = breakages.load([_kit(tmp_path, [_entry()], "left.json")], tmp_path)
+    breakages._note(tmp_path, b, CODE, BROKEN)
+    (tmp_path / "code.py").write_bytes(CODE.encode("utf-8")[:12])
+    assert breakages.restore_left(tmp_path).endswith("the whole original is put back")
+    assert _code(tmp_path) == CODE and not (tmp_path / NOTE).exists()
 
 
 @pytest.mark.parametrize(("stop", "said"), [(RuntimeError("invented"), "RuntimeError: invented"),

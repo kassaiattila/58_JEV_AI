@@ -28,8 +28,8 @@
   {
    "id": "cut-short-only-while-committed",
    "file": "jav/devtools/breakages.py",
-   "old": "    if cut and committed_text(root, file) == original:",
-   "new": "    if cut:",
+   "old": "            if committed.replace(\"\\r\\n\", \"\\n\") == original.replace(\"\\r\\n\", \"\\n\"):\n",
+   "new": "            if True:\n",
    "tests": [
     "tests/test_breakages_ui_286.py"
    ],
@@ -38,8 +38,8 @@
   {
    "id": "cut-short-refusal-says-committed",
    "file": "jav/devtools/breakages.py",
-   "old": "    since = \" (and its committed text is not the original now)\" if cut else \"\"",
-   "new": "    since = \"\"",
+   "old": "            since = \" (and its committed text is not the original now)\"\n",
+   "new": "            since = \"\"\n",
    "tests": [
     "tests/test_breakages_ui_286.py"
    ],
@@ -58,8 +58,8 @@
   {
    "id": "committed-text-none-on-failure",
    "file": "jav/devtools/breakages.py",
-   "old": "    if result.returncode != 0:\n        return None\n",
-   "new": "    if result.returncode != 0:\n        return \"\"\n",
+   "old": "    if result.returncode != 0:\n        raise CommittedTextUnknown(",
+   "new": "    if False:\n        raise CommittedTextUnknown(",
    "tests": [
     "tests/test_breakages_ui_286.py"
    ],
@@ -68,8 +68,8 @@
   {
    "id": "neutral-cause",
    "file": "jav/devtools/breakages.py",
-   "old": "after the breakage {left.get('id')} (a write that \"",
-   "new": "after the breakage {left.get('id')} (a put-back that \"",
+   "old": "after the breakage {left.get('id')} (a write \"\n                        \"that stopped half way, or a cut made by hand)",
+   "new": "after the breakage {left.get('id')} (a put-back \"\n                        \"that stopped half way)",
    "tests": [
     "tests/test_breakages_ui_286.py"
    ],
@@ -164,6 +164,66 @@
     "tests/test_ingest_own_port_316.py"
    ],
    "why": "the invented bridge's refusal stays an OSError naming the port"
+  },
+  {
+   "id": "git-cannot-say-told-apart",
+   "file": "jav/devtools/breakages.py",
+   "old": "            since = f\" (git cannot say what the last commit holds: {exc})\"\n",
+   "new": "            since = \" (and its committed text is not the original now)\"\n",
+   "tests": [
+    "tests/test_breakages_ui_286.py"
+   ],
+   "why": "git that cannot say is told apart from a changed commit"
+  },
+  {
+   "id": "crlf-compared-as-git",
+   "file": "jav/devtools/breakages.py",
+   "old": "            if committed.replace(\"\\r\\n\", \"\\n\") == original.replace(\"\\r\\n\", \"\\n\"):\n",
+   "new": "            if committed == original:\n",
+   "tests": [
+    "tests/test_breakages_ui_286.py"
+   ],
+   "why": "line endings are compared as git does"
+  },
+  {
+   "id": "git-missing-named",
+   "file": "jav/devtools/breakages.py",
+   "old": "        raise CommittedTextUnknown(f\"git could not start ({type(exc).__name__})\") from exc\n",
+   "new": "        raise\n",
+   "tests": [
+    "tests/test_breakages_ui_286.py"
+   ],
+   "why": "git that cannot start is named"
+  },
+  {
+   "id": "blob-not-text-named",
+   "file": "jav/devtools/breakages.py",
+   "old": "        raise CommittedTextUnknown(\"the committed file is not UTF-8 text\") from exc\n",
+   "new": "        raise\n",
+   "tests": [
+    "tests/test_breakages_ui_286.py"
+   ],
+   "why": "a committed file that is not text is named"
+  },
+  {
+   "id": "refusal-bearer-only",
+   "file": "jav/domains/email/ingest_server.py",
+   "old": "sent = (self.headers.get(\"Authorization\") or \"\").startswith(\"Bearer \")",
+   "new": "sent = bool(self.headers.get(\"Authorization\"))",
+   "tests": [
+    "tests/test_ingest_own_port_316.py"
+   ],
+   "why": "only a Bearer key counts as a key sent"
+  },
+  {
+   "id": "refusal-401-only",
+   "file": "jav/domains/email/ingest_server.py",
+   "old": "            if refused[0] == 401:  # 316",
+   "new": "            if refused:  # 316",
+   "tests": [
+    "tests/test_ingest_own_port_316.py"
+   ],
+   "why": "a browser's 403 is not logged as a key refusal"
   }
  ]
 }

@@ -306,30 +306,42 @@ def restore_left(root: Path = PROJECT_ROOT) -> str | None:
                                   "left in it", note)
         return f"{file} put back: a stopped run had left the breakage {left.get('id')} in it"
     cut = torn or (now is not None and original.startswith(now))  # 311: a write that stopped half way (the file is
-    if cut and committed_text(root, file) == original:  # opened for writing first), or a cut made by hand; 316: only
-        _put_back(path, original, f"{file} cannot be written to put back its original", note)  # what git still holds
-        return (f"{file} held only the beginning of its original after the breakage {left.get('id')} (a write that "
-                "stopped half way, or a cut made by hand); the whole original is put back")
-    since = " (and its committed text is not the original now)" if cut else ""
+    since = ""  # opened for writing first), or a cut made by hand; 316: put back only while git still holds the original
+    if cut:
+        try:
+            committed = committed_text(root, file)
+        except CommittedTextUnknown as exc:  # 316 review: said as such, not as a changed commit
+            since = f" (git cannot say what the last commit holds: {exc})"
+        else:  # 316 review: compared as git does (eol=lf): a working file with CRLF is clean against an LF blob
+            if committed.replace("\r\n", "\n") == original.replace("\r\n", "\n"):
+                _put_back(path, original, f"{file} cannot be written to put back its original", note)
+                return (f"{file} held only the beginning of its original after the breakage {left.get('id')} (a write "
+                        "that stopped half way, or a cut made by hand); the whole original is put back")
+            since = " (and its committed text is not the original now)"
     raise BreakageError(f"{file} changed after a stopped run left the breakage {left.get('id')} in it{since}: nothing put "
                         f"back; {_UNDO_OR_WHOLE.format(note=note)}")
 
 
-def committed_text(root: Path, file: str) -> str | None:
-    """316 (T-eszkoz-or-uto-311): the file's text in the last commit, or None when git cannot say (no repository, the
-    file not committed, git missing). A cut-short file is put back only while this is the note's original: a run
-    starts on committed files only, so a stop leaves them so, and a cut committed since is not undone."""
-    try:  # the blob's bytes, decoded as the file is read (UTF-8, line endings as they are)
+class CommittedTextUnknown(Exception):
+    """316: git cannot say what the last commit holds of a file (git missing, no repository, the file never committed,
+    a committed file that is not UTF-8 text); the message names which."""
+
+
+def committed_text(root: Path, file: str) -> str:
+    """316 (T-eszkoz-or-uto-311): the file's text in the last commit; `CommittedTextUnknown` naming why when git
+    cannot say. A cut-short file is put back only while this is the note's original: a run starts on committed files
+    only, so a stop leaves them so, and a cut committed since is not undone."""
+    try:  # the blob's bytes, decoded as UTF-8 (the caller compares line endings as git does)
         result = subprocess.run(["git", "show", f"HEAD:{Path(file).as_posix()}"], cwd=root, capture_output=True,
                                 check=False)
-    except OSError:  # no git to run: nothing can be said, so nothing is put back on its strength
-        return None
+    except OSError as exc:  # no git to run: nothing to compare with
+        raise CommittedTextUnknown(f"git could not start ({type(exc).__name__})") from exc
     if result.returncode != 0:
-        return None
+        raise CommittedTextUnknown(f"git show failed: {_one_line(result.stderr.decode('utf-8', 'replace'), result.returncode)}")
     try:
         return result.stdout.decode("utf-8")
-    except UnicodeDecodeError:
-        return None
+    except UnicodeDecodeError as exc:
+        raise CommittedTextUnknown("the committed file is not UTF-8 text") from exc
 
 
 def _cut_short(path: Path, original: str) -> bool:

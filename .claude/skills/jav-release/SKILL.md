@@ -18,7 +18,7 @@ the `jav-review-gate` skill (the reviews and the merge into `main`). This skill 
   `python -m jav.cli test-worktree` run of the same code); the before/after comparison where the stage changed the
   processing (DEVELOPMENT §3).
 - A live end-to-end check on a clean working tree (DEVELOPMENT §1): the golden sets the release's changes affect, and
-  every golden set at least at every third release and at the first release after one that measured only some (the
+  every golden set at least at every third release, counted from the last release that measured every set (the
   release notes say which it was). A set the free round names as not checked at all
   is not "the same as before": the release notes name it, and measuring it needs a sub-budget. Neither is a set it
   names under "Found no case": the release notes name it too, and its cases have to be found first (for a legacy
