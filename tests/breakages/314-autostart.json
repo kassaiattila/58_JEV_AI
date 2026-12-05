@@ -116,14 +116,134 @@
    "why": "a task that started another folder is said"
   },
   {
-   "id": "lookup-errors-surface",
+   "id": "lookup-by-name",
    "file": "scripts/autostart-task.ps1",
-   "old": "Get-ScheduledTask -TaskPath \"\\\" -ErrorAction Stop |",
-   "new": "Get-ScheduledTask -TaskPath \"\\\" -ErrorAction SilentlyContinue |",
+   "old": "Get-ScheduledTask -TaskName $TaskName -TaskPath \"\\\" -ErrorAction Stop }",
+   "new": "Get-ScheduledTask -TaskPath \"\\\" -ErrorAction Stop }",
    "tests": [
     "tests/test_autostart_task_314.py"
    ],
-   "why": "a failed lookup is an error"
+   "why": "the lookup finds this task, not another in the folder"
+  },
+  {
+   "id": "lookup-stops-on-error",
+   "file": "scripts/autostart-task.ps1",
+   "old": "Get-ScheduledTask -TaskName $TaskName -TaskPath \"\\\" -ErrorAction Stop }",
+   "new": "Get-ScheduledTask -TaskName $TaskName -TaskPath \"\\\" }",
+   "tests": [
+    "tests/test_autostart_task_314.py"
+   ],
+   "why": "a failed lookup is an error, not nothing"
+  },
+  {
+   "id": "not-found-is-not-installed",
+   "file": "scripts/autostart-task.ps1",
+   "old": "if ($_.CategoryInfo.Category -eq \"ObjectNotFound\") { return $null }; throw",
+   "new": "throw",
+   "tests": [
+    "tests/test_autostart_task_314.py"
+   ],
+   "why": "the command's not-found error reads as not installed"
+  },
+  {
+   "id": "other-errors-rethrown",
+   "file": "scripts/autostart-task.ps1",
+   "old": "{ return $null }; throw }",
+   "new": "{ return $null }; return $null }",
+   "tests": [
+    "tests/test_autostart_task_314.py"
+   ],
+   "why": "any other lookup error stops with its error"
+  },
+  {
+   "id": "register-force",
+   "file": "scripts/autostart-task.ps1",
+   "old": "-Force -ErrorAction Stop | Out-Null",
+   "new": "-ErrorAction Stop | Out-Null",
+   "tests": [
+    "tests/test_autostart_task_314.py"
+   ],
+   "why": "install registers over an existing task"
+  },
+  {
+   "id": "register-stops-on-error",
+   "file": "scripts/autostart-task.ps1",
+   "old": "-Force -ErrorAction Stop | Out-Null",
+   "new": "-Force | Out-Null",
+   "tests": [
+    "tests/test_autostart_task_314.py"
+   ],
+   "why": "a failed registration stops with its error"
+  },
+  {
+   "id": "unregister-no-prompt",
+   "file": "scripts/autostart-task.ps1",
+   "old": "-Confirm:$false -ErrorAction Stop;",
+   "new": "-ErrorAction Stop;",
+   "tests": [
+    "tests/test_autostart_task_314.py"
+   ],
+   "why": "remove does not ask for confirmation"
+  },
+  {
+   "id": "unregister-stops-on-error",
+   "file": "scripts/autostart-task.ps1",
+   "old": "-Confirm:$false -ErrorAction Stop;",
+   "new": "-Confirm:$false;",
+   "tests": [
+    "tests/test_autostart_task_314.py"
+   ],
+   "why": "a failed removal stops with its error"
+  },
+  {
+   "id": "info-stops-on-error",
+   "file": "scripts/autostart-task.ps1",
+   "old": "Get-ScheduledTaskInfo -TaskName $TaskName -ErrorAction Stop",
+   "new": "Get-ScheduledTaskInfo -TaskName $TaskName",
+   "tests": [
+    "tests/test_autostart_task_314.py"
+   ],
+   "why": "a failed status lookup stops with its error"
+  },
+  {
+   "id": "start-stops-on-error",
+   "file": "scripts/autostart-task.ps1",
+   "old": "Start-ScheduledTask -TaskName $TaskName -ErrorAction Stop",
+   "new": "Start-ScheduledTask -TaskName $TaskName",
+   "tests": [
+    "tests/test_autostart_task_314.py"
+   ],
+   "why": "a failed run stops with its error"
+  },
+  {
+   "id": "run-says-already-running",
+   "file": "scripts/autostart-task.ps1",
+   "old": "        if (\"$($task.State)\" -eq \"Running\") {",
+   "new": "        if ($false) {",
+   "tests": [
+    "tests/test_autostart_task_314.py"
+   ],
+   "why": "a run while the task still runs is said, not claimed started"
+  },
+  {
+   "id": "install-refuses-no-start-script",
+   "file": "scripts/autostart-task.ps1",
+   "old": "        if (-not (Test-Path $StartScript)) { throw",
+   "new": "        if ($false) { throw",
+   "tests": [
+    "tests/test_autostart_task_314.py"
+   ],
+   "why": "a missing start script is refused"
+  },
+  {
+   "id": "install-own-task-no-warning",
+   "file": "scripts/autostart-task.ps1",
+   "old": "if ($null -ne $existing -and $before -ne $Root) {",
+   "new": "if ($null -ne $existing) {",
+   "tests": [
+    "tests/test_autostart_task_314.py"
+   ],
+   "why": "reinstalling over its own task gives no warning"
   },
   {
    "id": "status-not-installed-returns",
@@ -148,7 +268,7 @@
   {
    "id": "run-refuses-not-installed",
    "file": "scripts/autostart-task.ps1",
-   "old": "        if ($null -eq (Get-Task)) { throw \"Not installed",
+   "old": "        if ($null -eq $task) { throw \"Not installed",
    "new": "        if ($false) { throw \"Not installed",
    "tests": [
     "tests/test_autostart_task_314.py"

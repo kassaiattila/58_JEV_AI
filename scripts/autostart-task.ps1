@@ -25,9 +25,14 @@ $TaskName = "JAV_AI start at logon"
 $StartScript = Join-Path $PSScriptRoot "dev.ps1"
 $Log = Join-Path $Root "runs\dev\autostart.log"
 
-# the task in the Task Scheduler's root folder, or $null; review: a failed lookup (the service down, access denied)
-# stops with its error instead of reading as "not installed"
-function Get-Task { Get-ScheduledTask -TaskPath "\" -ErrorAction Stop | Where-Object { $_.TaskName -eq $TaskName } | Select-Object -First 1 }
+# the task in the Task Scheduler's root folder, or $null when it is not there (the command's "not found" error, which
+# it gives for a missing task and for an empty folder); review: any other failed lookup (the service down, access
+# denied) stops with its error instead of reading as "not installed". The Task Scheduler's commands come from a module
+# that does not see this script's error preference, so each call says -ErrorAction Stop itself.
+function Get-Task {
+    try { Get-ScheduledTask -TaskName $TaskName -TaskPath "\" -ErrorAction Stop }
+    catch { if ($_.CategoryInfo.Category -eq "ObjectNotFound") { return $null }; throw }
+}
 
 # the folder an installed task starts (its action's working directory)
 function Get-StartFolder($task) { if ($task.Actions) { $task.Actions[0].WorkingDirectory } else { $null } }
@@ -54,24 +59,27 @@ switch ($Action) {
             -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -Priority 4
         $taskPrincipal = New-ScheduledTaskPrincipal -UserId $userId -LogonType Interactive -RunLevel Limited
         Register-ScheduledTask -TaskName $TaskName -Action $taskAction -Trigger $taskTrigger -Settings $taskSettings -Principal $taskPrincipal `
-            -Description "58_JAV_AI: starts the local service and its workers at logon (scripts\dev.ps1 start), 314" -Force | Out-Null
+            -Description "58_JAV_AI: starts the local service and its workers at logon (scripts\dev.ps1 start), 314" -Force -ErrorAction Stop | Out-Null
         Write-Output "Installed: '$TaskName' at $userId's logon, $DelaySec s later, starting $Root (log: $Log)."
     }
     "remove" {
-        if ($null -ne (Get-Task)) { Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false; Write-Output "Removed: '$TaskName'." }
+        if ($null -ne (Get-Task)) { Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction Stop; Write-Output "Removed: '$TaskName'." }
         else { Write-Output "Not installed: '$TaskName'." }
     }
     "status" {
         $task = Get-Task
         if ($null -eq $task) { Write-Output "Not installed: '$TaskName' (install: .\scripts\autostart-task.ps1 install)."; return }
-        $info = Get-ScheduledTaskInfo -TaskName $TaskName
+        $info = Get-ScheduledTaskInfo -TaskName $TaskName -ErrorAction Stop
         $folder = Get-StartFolder $task
         Write-Output ("{0}: {1}; last run {2} (result {3}); starts {4}" -f $TaskName, $task.State, $info.LastRunTime, $info.LastTaskResult, $folder)
         if ($folder -ne $Root) { Write-Output "warning: it starts $folder, not this folder ($Root)" }
     }
     "run" {
-        if ($null -eq (Get-Task)) { throw "Not installed: '$TaskName' (run: .\scripts\autostart-task.ps1 install)" }
-        Start-ScheduledTask -TaskName $TaskName
+        $task = Get-Task
+        if ($null -eq $task) { throw "Not installed: '$TaskName' (run: .\scripts\autostart-task.ps1 install)" }
+        # review: while it still runs, the Task Scheduler drops a new run without an error (IgnoreNew)
+        if ("$($task.State)" -eq "Running") { Write-Output "Already running: '$TaskName' (log: $Log)."; return }
+        Start-ScheduledTask -TaskName $TaskName -ErrorAction Stop
         Write-Output "Started: '$TaskName' (log: $Log; then: .\scripts\dev.ps1 status)."
     }
     "logon" {
