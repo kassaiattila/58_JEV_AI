@@ -119,7 +119,7 @@ def test_the_intents_are_counted_against_the_expected_ones(tmp_path, monkeypatch
     monkeypatch.setattr(flow_email, "run_email", run_email)
     rows = evals_quotes.quote_intents()
     assert len(rows) == 13 and sum(r["got"] == r["expected"] for r in rows) == 12
-    outcome = goldens._case_outcome(rows)
+    outcome = goldens._case_outcome(rows, "quotes:intents")  # 313: the set named, for its disputed labels
     assert (outcome.cases, outcome.answered, outcome.right) == (13, 13, 12)
 
 
@@ -144,4 +144,4 @@ def test_the_legacy_intent_golden_set_counts_an_unanswered_email_without_a_resul
     with store.use_store(tmp_path / "e.sqlite"), jev_mod.use_adapter(adapter):
         rows = evals_email.email_golden()
     assert [(r["got"], r["engine"]) for r in rows] == [(None, "jev")]
-    assert goldens._case_outcome(rows).without_result == 1
+    assert goldens._case_outcome(rows, "intents").without_result == 1

@@ -79,6 +79,11 @@ Every golden set is in one registry (`jav/evals/goldens.py`) and one command mea
 cases on each of its paths (legacy and synthetic cases apart), the type recognition, the email intent, and the logic
 packs' golden sets (the reconciliation's pairs and incoming money kinds; the quote's lines, matches and
 reply letters are the IT quote process pack's).
+A golden label the owner disputed (`configs/golden_disputes.json`: the set, the case, the label it keeps, why, when
+decided) is not changed; in a set measured one judgement per case (types, intents, quote intents) the round shows the
+case apart and counts it neither right nor wrong (the state snapshot says so beside the score), says a dispute that
+no longer holds (its case no longer in the set, or labelled otherwise now: that case counts again), and refuses a
+list that does not fit before anything is measured, `detect-golden` too (`tests/test_golden_disputes_313.py`).
 A logic pack's golden sets are described in its domain's measurement module (`jav/domains/finance/goldens.py`,
 `jav/domains/quotes/goldens.py`), which the domain module names (`GOLDENS`) and the registry imports by name
 (`goldens.logic_pack_goldens`), in the packs' registration order; formerly the pack named them in its registration

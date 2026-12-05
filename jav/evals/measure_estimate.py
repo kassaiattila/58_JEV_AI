@@ -358,6 +358,10 @@ def estimate_round(selected: list[goldens.Golden], *, engine: str = "jev", store
     if engine not in ENGINES:
         raise EstimateRefused(f"the estimate covers the engines {', '.join(ENGINES)}; for OpenAI Decisions: "
                               "python -m jav.evals.jev_estimate --decisions")
+    try:  # 313 review: a disputes list that does not fit is refused before any stand-in run, as a round refuses it
+        goldens.disputes("")
+    except goldens.DisputeInvalid as exc:
+        raise EstimateRefused(str(exc)) from exc
     source = Path(store_path) if store_path else store.current_path()
     if not source.is_file():
         raise EstimateRefused(f"no store at {source}")

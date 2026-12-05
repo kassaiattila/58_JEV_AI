@@ -106,7 +106,9 @@ def golden_set_lines() -> list[str]:
             lines.append(f"| {g.key} | - | not measured with `measure` yet | - | - |")
             continue
         tree = "" if r.get("clean") else ", uncommitted changes"
-        lines.append(f"| {g.key} | {r['cases']} | {score_text(r['right'], r['scored'])} {r['unit']} | "
+        # 313 review: a disputed label left out of the count is said beside the score, never hidden in it
+        apart = f", {len(r['disputed'])} disputed label(s) not counted" if r.get("disputed") else ""
+        lines.append(f"| {g.key} | {r['cases']} | {score_text(r['right'], r['scored'])} {r['unit']}{apart} | "
                      f"{r['cases'] - r['answered']} | {r['receipt']} ({r.get('commit')}{tree}, {r.get('engine')}) |")
     return lines
 

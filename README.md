@@ -104,6 +104,7 @@ python -m jav.cli email <inbox/<mailbox>/<msgid>> | email-golden | email-inbox i
 python -m jav.cli ocr [<pdf>] [--fetch-langs]                      # without a PDF: the OCR engine's status; --fetch-langs: the language packs
 python -m jav.cli eval-report [runs/*.jsonl]                       # shared evaluation report from the raw runs, no model calls
 # golden, detect-golden and extract_cases with --budget-usd exit with code 3 when the budget left cases without a result;
+# detect-golden exits with code 2 before measuring anything when configs/golden_disputes.json does not fit;
 # golden and email-golden take a hard JEV budget with --jev-budget-usd (a provider without a budget cannot be called)
 # every command that can make paid calls (also run, detect, detect-corpus, email, email-inbox and the determinism ones)
 # needs the sub-budget for live calls: --jev-budget-usd, --budget-usd (OpenAI); Azure only with ocr --engine azure_di

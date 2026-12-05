@@ -107,7 +107,7 @@ def detect_golden(use_cache: bool = True, *, engine: str = "jev", descriptions: 
     variant = e.runs + ("" if e.judged or descriptions else "_keys")
     out = RUNS_DIR / f"{stamp}_detect_{label}{variant}.jsonl"
     out.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\n", encoding="utf-8")
-    print_detect_report(rows)
+    print_detect_report(rows, label)
     print(f"\nRaw runs: {out}")
     return rows
 
@@ -155,7 +155,7 @@ def detect_determinism(n: int = 3, limit: int | None = None, *, engine: str = "j
     print(f"Raw runs: {out}")
 
 
-def print_detect_report(rows: list[dict[str, Any]]) -> None:
+def print_detect_report(rows: list[dict[str, Any]], label: str = "golden") -> None:
     scored = [r for r in rows if r["status"] == "done"]
     ocr = [r for r in rows if r["status"] == "needs_ocr"]
     print(f"\n### Detect golden - {len(scored)} case(s) with text (+{len(ocr)} needs_ocr, left out)\n")
@@ -173,9 +173,16 @@ def print_detect_report(rows: list[dict[str, Any]]) -> None:
     print(f"\n**In all:** {total_ok}/{len(scored)} = {total_ok / max(len(scored), 1):.1%}")
     low = [r for r in scored if r["confidence"] < detect_low_confidence()]
     print(f"**confidence < 0,6:** {len(low)}/{len(scored)}")
+    from jav.evals.goldens import disputes  # 313: the owner's disputed labels, said beside the case
+
+    apart = disputes("types") if label == "golden" else {}  # a local case list (--cases) is not the golden set
     for r in scored:
         if r["got"] != r["expected"]:
-            print(f"  - {r['case_id']}: expected {r['expected']}, got {r['got']} ({r['confidence']:.2f}) top3={r['top3']}")
+            d = apart.get(r["case_id"])  # a dispute holds only while the case keeps the label it disputes (as `measure`)
+            said = ("" if d is None else
+                    " - a disputed label, not counted by `measure` (configs/golden_disputes.json)" if r["expected"] == d["label"]
+                    else f" - its dispute names {d['label']}, a label it no longer has: counted by `measure`")
+            print(f"  - {r['case_id']}: expected {r['expected']}, got {r['got']} ({r['confidence']:.2f}) top3={r['top3']}{said}")
     detailed = [r for r in scored if r.get("expected_detail")]
     if detailed:  # 122: a case list may name the expected detailed type; an open one (None) is counted as such
         same = sum(r.get("detail_type") == r["expected_detail"] for r in detailed)

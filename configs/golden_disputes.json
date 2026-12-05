@@ -1,0 +1,23 @@
+{
+  "meta": {
+    "name": "golden_disputes",
+    "version": "1.0.0",
+    "description": "Golden labels the owner has disputed: each names a golden set (as `measure` names it), one of its cases, the label it keeps, why it is disputed and when the owner decided. The label is not changed (a legacy golden set is read only); a measurement round shows the case apart and counts it neither right nor wrong (jav/evals/goldens.py). Only sets measured one judgement per case (types, intents, quotes:intents) take a dispute.",
+    "changelog": [
+      {
+        "version": "1.0.0",
+        "date": "2026-12-05",
+        "note": "First version: the type recognition's corpus/hu_scan_28, by the owner's decision of 2026-12-05."
+      }
+    ]
+  },
+  "disputes": [
+    {
+      "set": "types",
+      "case": "corpus/hu_scan_28",
+      "label": "invoice_hu",
+      "decided": "2026-12-05",
+      "why": "A one-page scan labelled a Hungarian invoice whose text holds no Hungarian sign: the local text recognition read no accented letter, tax number, date or currency, only English invoice captions, and a paid check of 2026-12-01 found none in the Azure text either, so the system calls it a foreign invoice; the legacy label is probably wrong."
+    }
+  ]
+}
