@@ -50,7 +50,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable
 
 from jav.ai import engine as engines
-from jav.core import providers, values
+from jav.core import cfg, providers, values
 from jav.core.config import RUNS_DIR
 
 log = logging.getLogger(__name__)
@@ -142,7 +142,10 @@ class Outcome:
       the quote requests' fields, numbers of items and item quantities) or "values" (197: the expected values found
       among the general facts);
     - `refused`: why the set was not measured as asked (nothing was run); `error`: why its measurement broke off;
-    - `failures`: the cases a code-only golden set got wrong, with what differed.
+    - `failures`: the cases a code-only golden set got wrong, with what differed;
+    - `disputed` (313): the cases whose label the owner disputed (`configs/golden_disputes.json`), with the label and
+      what the system gave: shown apart, counted neither right nor wrong (a case with a result still counts as
+      answered); `stale_disputes`: a dispute naming a case the set does not hold now.
     """
 
     cases: int = 0
@@ -153,6 +156,8 @@ class Outcome:
     refused: str | None = None
     error: str | None = None
     failures: tuple[str, ...] = ()
+    disputed: tuple[str, ...] = ()
+    stale_disputes: tuple[str, ...] = ()
 
     @property
     def without_result(self) -> int:
@@ -258,10 +263,41 @@ def datapoint_goldens() -> list[Golden]:
 # --- the two flows: the type recognition and the email intent ----------------------------------------------------------
 
 
-def _case_outcome(rows: list[dict[str, Any]]) -> Outcome:
+# 313 (the owner's decision of 2026-12-05): the sets measured one judgement per case, the only ones a dispute fits
+DISPUTABLE = ("types", "intents", "quotes:intents")
+
+
+class DisputeInvalid(ValueError):
+    """313: a dispute of `configs/golden_disputes.json` that does not fit: a set that takes none, or a field missing."""
+
+
+def disputes(set_key: str) -> dict[str, dict[str, Any]]:
+    """313: the disputed cases of a golden set by their case id (`configs/golden_disputes.json`); `DisputeInvalid` for
+    a dispute that does not fit, so a round refuses it by name instead of counting a set wrongly."""
+    out: dict[str, dict[str, Any]] = {}
+    for d in cfg.load("golden_disputes")["disputes"]:
+        missing = [k for k in ("set", "case", "label", "decided", "why") if not d.get(k)]
+        if missing:
+            raise DisputeInvalid(f"a dispute in configs/golden_disputes.json lacks {', '.join(missing)}: {d}")
+        if d["set"] not in DISPUTABLE:
+            raise DisputeInvalid(f"the set {d['set']} takes no dispute (only {', '.join(DISPUTABLE)}, measured one "
+                                 f"judgement per case): {d['case']}")
+        if d["set"] == set_key:
+            out[d["case"]] = d
+    return out
+
+
+def _case_outcome(rows: list[dict[str, Any]], set_key: str) -> Outcome:
+    """One judgement per case; 313: a disputed case is shown apart and counted neither right nor wrong."""
+    apart = disputes(set_key)
     answered = [r for r in rows if r.get("got") is not None]
-    return Outcome(cases=len(rows), answered=len(answered), right=sum(r["got"] == r["expected"] for r in answered),
-                   scored=len(answered))
+    scored = [r for r in answered if r.get("case_id") not in apart]
+    disputed = tuple(f"{r['case_id']} (labelled {apart[r['case_id']]['label']}, got {r.get('got') or 'no result'})"
+                     for r in rows if r.get("case_id") in apart)
+    held = {r.get("case_id") for r in rows}
+    stale = tuple(sorted(case for case in apart if case not in held)) if rows else ()  # no case found: nothing to say
+    return Outcome(cases=len(rows), answered=len(answered), right=sum(r["got"] == r["expected"] for r in scored),
+                   scored=len(scored), disputed=disputed, stale_disputes=stale)
 
 
 def _count_types() -> int:
@@ -278,7 +314,7 @@ def _measure_types(options: Options) -> Outcome:
     if refused:
         return Outcome(refused=refused)
     return _case_outcome(evals_detect.detect_golden(use_cache=options.use_cache, engine=options.engine, descriptions=True,
-                                                    budget_usd=budget, cases=None, label="golden"))
+                                                    budget_usd=budget, cases=None, label="golden"), "types")
 
 
 def _count_intents() -> int:
@@ -293,7 +329,7 @@ def _measure_intents(options: Options) -> Outcome:
 
     return _case_outcome(evals_email.email_golden(use_cache=options.use_cache, limit=None, engine=options.engine,
                                                   budget_usd=options.budget_usd,
-                                                  jev_budget_usd=options.jev_budget_usd))
+                                                  jev_budget_usd=options.jev_budget_usd), "intents")
 
 
 def _count_quote_intents() -> int:
@@ -306,7 +342,8 @@ def _measure_quote_intents(options: Options) -> Outcome:
     from jav.evals import evals_quotes
 
     return _case_outcome(evals_quotes.quote_intents(use_cache=options.use_cache, engine=options.engine,
-                                                    budget_usd=options.budget_usd, jev_budget_usd=options.jev_budget_usd))
+                                                    budget_usd=options.budget_usd, jev_budget_usd=options.jev_budget_usd),
+                         "quotes:intents")
 
 
 def _count_quote_requests() -> int:
@@ -584,6 +621,10 @@ def _check(selected: list[Golden], options: Options) -> None:
     if options.jev_again and (cannot := [g.key for g in selected if not g.jev_again]):
         raise RoundRefused(f"asking JEV again while keeping the earlier GPT answers is only for the data points' sets: "
                            f"{', '.join(cannot)}")
+    try:  # 313: a dispute that does not fit refuses the round before anything is measured or paid for
+        disputes("")
+    except DisputeInvalid as exc:
+        raise RoundRefused(str(exc)) from exc
 
 
 def measure_one(golden: Golden, options: Options) -> Outcome:
@@ -600,8 +641,13 @@ def _result_text(golden: Golden, outcome: Outcome) -> str:
     share = f" = {outcome.right / outcome.scored:.1%}" if outcome.scored else ""
     missing = f", {outcome.without_result} without a result" if outcome.without_result else ""
     failed = f", wrong: {'; '.join(outcome.failures)}" if outcome.failures else ""
+    # 313: the owner's disputed labels, apart; a dispute naming a case the set no longer holds is said too
+    disputed = (f", {len(outcome.disputed)} disputed label(s) not counted: {'; '.join(outcome.disputed)}"
+                if outcome.disputed else "")
+    stale = (f", disputed but not in the set now (configs/golden_disputes.json): {', '.join(outcome.stale_disputes)}"
+             if outcome.stale_disputes else "")
     return (f"{golden.key}: {outcome.cases} cases, {outcome.right}/{outcome.scored} {outcome.unit} as expected"
-            f"{share}{missing}{failed}")
+            f"{share}{missing}{failed}{disputed}{stale}")
 
 
 def _measured(results: list[Result]) -> list[Result]:

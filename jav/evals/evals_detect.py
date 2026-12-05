@@ -173,9 +173,13 @@ def print_detect_report(rows: list[dict[str, Any]]) -> None:
     print(f"\n**In all:** {total_ok}/{len(scored)} = {total_ok / max(len(scored), 1):.1%}")
     low = [r for r in scored if r["confidence"] < detect_low_confidence()]
     print(f"**confidence < 0,6:** {len(low)}/{len(scored)}")
+    from jav.evals.goldens import disputes  # 313: the owner's disputed labels, said beside the case
+
+    apart = disputes("types")
     for r in scored:
         if r["got"] != r["expected"]:
-            print(f"  - {r['case_id']}: expected {r['expected']}, got {r['got']} ({r['confidence']:.2f}) top3={r['top3']}")
+            said = " - a disputed label, not counted by `measure` (configs/golden_disputes.json)" if r["case_id"] in apart else ""
+            print(f"  - {r['case_id']}: expected {r['expected']}, got {r['got']} ({r['confidence']:.2f}) top3={r['top3']}{said}")
     detailed = [r for r in scored if r.get("expected_detail")]
     if detailed:  # 122: a case list may name the expected detailed type; an open one (None) is counted as such
         same = sum(r.get("detail_type") == r["expected_detail"] for r in detailed)
