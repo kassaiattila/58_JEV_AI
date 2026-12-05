@@ -178,7 +178,10 @@ def print_detect_report(rows: list[dict[str, Any]], label: str = "golden") -> No
     apart = disputes("types") if label == "golden" else {}  # a local case list (--cases) is not the golden set
     for r in scored:
         if r["got"] != r["expected"]:
-            said = " - a disputed label, not counted by `measure` (configs/golden_disputes.json)" if r["case_id"] in apart else ""
+            d = apart.get(r["case_id"])  # a dispute holds only while the case keeps the label it disputes (as `measure`)
+            said = ("" if d is None else
+                    " - a disputed label, not counted by `measure` (configs/golden_disputes.json)" if r["expected"] == d["label"]
+                    else f" - its dispute names {d['label']}, a label it no longer has: counted by `measure`")
             print(f"  - {r['case_id']}: expected {r['expected']}, got {r['got']} ({r['confidence']:.2f}) top3={r['top3']}{said}")
     detailed = [r for r in scored if r.get("expected_detail")]
     if detailed:  # 122: a case list may name the expected detailed type; an open one (None) is counted as such

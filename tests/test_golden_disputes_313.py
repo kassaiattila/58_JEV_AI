@@ -27,6 +27,12 @@ def _with(monkeypatch, disputes: list[dict]) -> None:
     monkeypatch.setattr(cfg, "load", lambda name: fake if name == "golden_disputes" else real(name))
 
 
+def test_the_fields_and_the_sets_a_dispute_takes() -> None:
+    """Review round 2: written out, so a shortened list is noticed (the tests below are built from them)."""
+    assert goldens.DISPUTE_FIELDS == ("set", "case", "label", "decided", "why")
+    assert goldens.DISPUTABLE == ("types", "intents", "quotes:intents")
+
+
 def test_the_owner_s_dispute_is_the_type_recognition_s_hu_scan_28() -> None:
     assert [(d["set"], d["case"], d["label"], d["decided"]) for d in cfg.load("golden_disputes")["disputes"]] == [
         ("types", HU_SCAN, "invoice_hu", "2026-12-05")]
@@ -134,6 +140,28 @@ def test_the_type_report_says_the_disputed_case_beside_it(capsys) -> None:
     assert any(line.startswith("  - corpus/a: expected receipt") and "disputed" not in line for line in lines)
     evals_detect.print_detect_report(rows, "cases")  # a local case list is not the golden set: nothing is marked
     assert not any("disputed" in line for line in capsys.readouterr().out.splitlines())
+
+
+def test_the_type_report_says_a_dispute_that_no_longer_holds_as_measure_counts_it(capsys) -> None:
+    """Review round 2: a case labelled otherwise now is counted by `measure`, and the report says so."""
+    evals_detect.print_detect_report([{"status": "done", "case_id": HU_SCAN, "expected": "receipt",
+                                       "got": "invoice_foreign", "confidence": 0.77, "top3": []}])
+    line = next(x for x in capsys.readouterr().out.splitlines() if x.startswith(f"  - {HU_SCAN}:"))
+    assert line.endswith(" - its dispute names invoice_hu, a label it no longer has: counted by `measure`")
+    assert "not counted" not in line
+
+
+def test_the_estimates_refuse_a_list_that_does_not_fit_before_running(monkeypatch, tmp_path) -> None:
+    """Review round 2: the free estimates check the disputes first too, instead of failing after their runs."""
+    from jav.evals import jev_estimate, measure_estimate
+
+    _with(monkeypatch, [{**GOOD, "why": ""}])
+    with pytest.raises(measure_estimate.EstimateRefused, match="lacks why"):
+        measure_estimate.estimate_round([goldens.get("types")], store_path=tmp_path / "none.sqlite", out=tmp_path / "e")
+    assert not (tmp_path / "e").exists()  # nothing was run or written
+    with pytest.raises(goldens.DisputeInvalid, match="lacks why"):
+        jev_estimate.estimate(["detect-golden"], tmp_path / "j")
+    assert not (tmp_path / "j").exists()
 
 
 def test_the_state_snapshot_says_a_disputed_label_beside_the_score(monkeypatch) -> None:

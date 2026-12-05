@@ -188,12 +188,42 @@
   {
    "id": "type-report-marks-disputed",
    "file": "jav/evals/evals_detect.py",
-   "old": " if r[\"case_id\"] in apart else \"\"",
-   "new": " if r is None else \"\"",
+   "old": "            said = (\"\" if d is None else",
+   "new": "            said = (\"\" if True else",
    "tests": [
     "tests/test_golden_disputes_313.py"
    ],
    "why": "the type report says the disputed case beside it"
+  },
+  {
+   "id": "type-report-label-still-disputed",
+   "file": "jav/evals/evals_detect.py",
+   "old": "if r[\"expected\"] == d[\"label\"]",
+   "new": "if True",
+   "tests": [
+    "tests/test_golden_disputes_313.py"
+   ],
+   "why": "the type report says a dispute that no longer holds, as measure counts it"
+  },
+  {
+   "id": "round-estimate-prechecks",
+   "file": "jav/evals/measure_estimate.py",
+   "old": "        goldens.disputes(\"\")\n    except goldens.DisputeInvalid",
+   "new": "        pass\n    except goldens.DisputeInvalid",
+   "tests": [
+    "tests/test_golden_disputes_313.py"
+   ],
+   "why": "the round estimate refuses an unfit list before running"
+  },
+  {
+   "id": "jev-estimate-prechecks",
+   "file": "jav/evals/jev_estimate.py",
+   "old": "        goldens.disputes(\"types\")\n    out.mkdir",
+   "new": "        pass\n    out.mkdir",
+   "tests": [
+    "tests/test_golden_disputes_313.py"
+   ],
+   "why": "the JEV estimate refuses an unfit list before running"
   },
   {
    "id": "type-report-golden-only",

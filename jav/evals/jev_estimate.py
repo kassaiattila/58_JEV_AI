@@ -268,6 +268,10 @@ def report(result: dict[str, Any]) -> str:
 def estimate(steps: list[str], out: Path, *, decisions: bool = False, cache_dir: Path | None = None) -> dict[str, Any]:
     from jav.core import overall_budget, store
 
+    if "detect-golden" in steps:  # 313 review: its report reads the owner's disputes; a list that does not fit
+        from jav.evals import goldens  # is refused by name (DisputeInvalid) before any step runs, not after them
+
+        goldens.disputes("types")
     out.mkdir(parents=True, exist_ok=True)
     cache = cache_dir if cache_dir is not None else CACHE_DIR
     adapter = EstimatingAdapter(concrete_model(cache), cache, decisions=decisions)
