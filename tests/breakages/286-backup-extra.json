@@ -614,7 +614,7 @@
   {
    "id": "command-names-the-kept-copy",
    "file": "jav/cli/maintenance_cli.py",
-   "old": "kept = f\"; its newest good copy stays in {w['last_good']}\" if w.get(\"last_good\") else \"\"",
+   "old": "kept = f\"; its newest good copy stays in {w['last_good']}\"",
    "new": "kept = \"\"",
    "tests": [
     "tests/test_backup_extra_286.py"

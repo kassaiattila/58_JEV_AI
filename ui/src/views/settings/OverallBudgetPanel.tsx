@@ -65,7 +65,7 @@ function Changes({ b, onDone }: { b: OverallBudget; onDone: () => void }) {
   const [fix, setFix] = useState("");
   const [fixWhy, setFixWhy] = useState("");
   const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState<{ error: boolean; text: string } | null>(null);
+  const [msg, setMsg] = useState<{ error: boolean; warn?: boolean; text: string } | null>(null);
   const amount = parseAmount(total);
   const fixAmount = parseAmount(fix, true);
   const canSet = amount !== null && why.trim().length > 0;
@@ -77,7 +77,7 @@ function Changes({ b, onDone }: { b: OverallBudget; onDone: () => void }) {
     try {
       const res = await call();
       clear();
-      setMsg({ error: false, text: done(res.budget) });
+      setMsg({ error: false, warn: Boolean(res.budget.status_error), text: done(res.budget) });  // 312: saved, status unread
     } catch (e) {
       setMsg({ error: true, text: e instanceof ApiError ? e.message : String(e) });  // a change made meanwhile: reloaded below
     } finally {
@@ -106,7 +106,9 @@ function Changes({ b, onDone }: { b: OverallBudget; onDone: () => void }) {
           <ConfirmButton className={canSet ? "primary" : "secondary"} disabled={!canSet || busy}
             question={t("The {{label}} overall budget becomes {{amount}}. Every paid start is checked against what is left of it.", { label: b.label, amount: usdBudget(amount ?? "0") })}
             onConfirm={() => void act(() => api.setOverallBudget(b.budget, { usd: amount ?? "", note: why.trim(), expected_version: b.version ?? 0 }),
-              (row) => t("Saved: the overall budget is {{total}}, {{left}} is left.", { total: usdBudget(row.total_usd), left: left(row) }),
+              (row) => row.status_error
+                ? t("Saved: the overall budget is {{total}}; what is left cannot be read now ({{error}}).", { total: usdBudget(row.total_usd), error: row.status_error })
+                : t("Saved: the overall budget is {{total}}, {{left}} is left.", { total: usdBudget(row.total_usd), left: left(row) }),
               () => { setTotal(""); setWhy(""); })}>
             {t("Save")}
           </ConfirmButton>
@@ -129,13 +131,15 @@ function Changes({ b, onDone }: { b: OverallBudget; onDone: () => void }) {
           <ConfirmButton className="secondary" disabled={!canFix || busy}
             question={t("{{amount}} is recorded as a correction of what is spent on {{label}}.", { amount: usd(fixAmount ?? "0"), label: b.label })}
             onConfirm={() => void act(() => api.correctOverallBudget(b.budget, { usd: fixAmount ?? "", note: fixWhy.trim() }),
-              (row) => t("Correction recorded: {{left}} is left.", { left: left(row) }),
+              (row) => row.status_error
+                ? t("Correction recorded; what is left cannot be read now ({{error}}).", { error: row.status_error })
+                : t("Correction recorded: {{left}} is left.", { left: left(row) }),
               () => { setFix(""); setFixWhy(""); })}>
             {t("Record the correction")}
           </ConfirmButton>
         </FormActions>
       </form>
-      {msg ? <p className={msg.error ? "notice error" : "muted small"} role={msg.error ? "alert" : "status"}>{msg.text}</p> : null}
+      {msg ? <p className={msg.error ? "notice error" : msg.warn ? "notice warn small" : "muted small"} role={msg.error ? "alert" : "status"}>{msg.text}</p> : null}
     </>
   );
 }

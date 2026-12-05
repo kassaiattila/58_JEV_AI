@@ -436,8 +436,13 @@ def _within_overall(provider: str, rise: Decimal) -> None:
     """289 (the owner's decision of 2026-12-02): a paid budget never opens by more than what is left of the owner's
     overall budget for it (none set: no check)."""
     budget = providers.budget_of(provider)
-    room = overall_budget.left(budget)
+    room, runs = overall_budget.room(budget)
     if room is not None and rise > 0 and rise > room:
+        if runs > 0:  # 312 (T-keret-uto-299): the part the runs hold frees up as they finish
+            raise explained(OverallBudgetExceeded, "the {{budget}} budget of {{amount}} USD is more than the {{left}} USD "
+                            "left of the overall budget; queued and running runs hold another {{runs}} USD of it until "
+                            "they finish", budget=providers.label(budget), amount=rise,
+                            left=room.quantize(Decimal("0.000001")), runs=runs.quantize(Decimal("0.000001")))
         raise explained(OverallBudgetExceeded, "the {{budget}} budget of {{amount}} USD is more than the {{left}} USD left of the overall budget",
                         budget=providers.label(budget), amount=rise, left=room.quantize(Decimal("0.000001")))
 

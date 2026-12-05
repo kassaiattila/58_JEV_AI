@@ -59,6 +59,9 @@ def cmd_flows(args: argparse.Namespace) -> int:
     return 0 if all_ok else 1
 
 
+_KIND_WORD = {"scheduled": "daily", "manual": "manual"}  # 312: a backup's kind as the command says it
+
+
 def cmd_docs(args: argparse.Namespace) -> int:
     """Generated docs: docs/flows (contracts) + docs/callsites (JEV call sites) + docs/BANK_FILES.md (146)."""
     from jav.devtools import docsgen
@@ -495,7 +498,13 @@ def cmd_backup(args: argparse.Namespace) -> int:
     if copy:
         print(f"Copy: {copy['dir']} - " + ("checked" if copy["ok"] else f"ERROR: {copy.get('error')}"))
     for w in m.get("warnings", []):  # 286: a further folder left out is said, with where its last good copy is
-        kept = f"; its newest good copy stays in {w['last_good']}" if w.get("last_good") else ""
+        if w.get("last_good"):
+            kept = f"; its newest good copy stays in {w['last_good']}"
+        elif "last_good" in w:  # 312: looked for among the good backups of this kind (a failed backup looks for none)
+            kept = (f"; no earlier good {_KIND_WORD.get(m.get('kind'), 'manual')} backup that could be read holds"
+                    " a copy of it")
+        else:
+            kept = ""
         print(f"warning: {w['folder']} was left out: {w['detail']}{kept}")
     if m.get("warnings"):
         print(backup.EXTRA_DOCS_FIX)

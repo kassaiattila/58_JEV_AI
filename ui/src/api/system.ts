@@ -4,15 +4,19 @@ import { enc, request } from "./client";
 import type { EngineChoice } from "./workflows";
 
 /** 064: the status of the store backup (store/backups/backup-status.json) and the settings of the daily backup. */
-export interface BackupRun {
+export interface BackupRun extends BackupKept {
   created_at: string; ok: boolean; error?: string; dir?: string;
   /** 070: the compressed file of the internal working documents (`internal-docs.zip`) with the `entries` count */
-  files?: { file: string; bytes: number; integrity: string; entries?: number }[];
-  copy?: { dir: string; ok: boolean; verified: boolean; error?: string } | null;
+  files?: { file: string; bytes: number; integrity: string; entries?: number; folder?: string }[];  // 312: `folder` of a further folder's archive
+  copy?: ({ dir: string; ok: boolean; verified: boolean; error?: string } & BackupKept) | null;
   /** 286: the further folders the backup left out (a warning, not a failure), with the backup still holding the newest
    *  good copy of each; absent from an older service */
   warnings?: BackupWarning[];
 }
+/** 312: what a backup (or its copy at the second location) keeps from pruning and could not remove: a kind of saved
+ *  answer gone, with the newest backup still holding it (292; `native/<kind>`: the native reading's, 305), a backup
+ *  that may hold one but cannot be read now (293), and an old backup that could not be removed (286). */
+export interface BackupKept { answers_lost?: Record<string, string>; answers_unsure?: string[]; not_removed?: string[] }
 /** 286: why a further folder is left out of the backup. */
 export type FolderProblem = "missing" | "not_a_folder" | "holds_backups" | "unreadable" | "linked";
 export interface BackupWarning { file: string; folder: string; code: FolderProblem; detail: string; last_good?: string | null }
@@ -78,6 +82,8 @@ export interface BackupInfo {
   config: { schedule?: string; keep?: number; copy_to?: string | null; with_burr?: boolean; with_docs?: boolean; with_env?: boolean; max_age_hours?: number };
   /** 286: the further folders checked now; absent from an older service */
   extra_docs?: FolderCheck[];
+  /** 312 (release review F1): why the local settings file cannot be read now; the next daily backup would not start */
+  settings_error?: string | null;
 }
 /** 160-D: the AI engine — JEV and GPT (the default) or GPT only, without JEV. */
 export type Engine = string;  // 265: an engine of configs/engines.json (jev, decisions, gpt)
@@ -93,6 +99,8 @@ export interface OverallBudget {
   budget: string; label: string; total_usd: string | null; version: number | null;
   spent_here_usd: string; spent_elsewhere_usd: string; corrections_usd: string; held_usd: string;
   reserved_for_runs_usd: string; left_usd: string | null;
+  /** 312: a change saved, but the status read after it failed: what is left is not known now, and why */
+  status_error?: string;
   history: { version: number; state: "draft" | "active" | "superseded" | "retired"; usd: string; note: string; by: string; at: string }[];
   corrections: { usd: string; note: string; by: string; at: string }[];
 }
