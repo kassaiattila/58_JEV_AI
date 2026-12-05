@@ -63,7 +63,7 @@
    "tests": [
     "tests/test_breakages_ui_286.py"
    ],
-   "why": "a file git cannot speak for gives None"
+   "why": "a file git cannot speak for raises CommittedTextUnknown, never a wrong text"
   },
   {
    "id": "neutral-cause",
@@ -98,8 +98,8 @@
   {
    "id": "free-port-exclusive",
    "file": "jav/domains/email/ingest_server.py",
-   "old": "    return (_OwnPortServer if port == 0 else ThreadingHTTPServer)((\"127.0.0.1\", port), handler)",
-   "new": "    return ThreadingHTTPServer((\"127.0.0.1\", port), handler)",
+   "old": "    return (_OwnPortServer if port == 0 else _UnsharedPortServer)((\"127.0.0.1\", port), handler)",
+   "new": "    return _UnsharedPortServer((\"127.0.0.1\", port), handler)",
    "tests": [
     "tests/test_ingest_own_port_316.py"
    ],
@@ -108,7 +108,7 @@
   {
    "id": "fixed-port-standard",
    "file": "jav/domains/email/ingest_server.py",
-   "old": "    return (_OwnPortServer if port == 0 else ThreadingHTTPServer)((\"127.0.0.1\", port), handler)",
+   "old": "    return (_OwnPortServer if port == 0 else _UnsharedPortServer)((\"127.0.0.1\", port), handler)",
    "new": "    return _OwnPortServer((\"127.0.0.1\", port), handler)",
    "tests": [
     "tests/test_ingest_own_port_316.py"
@@ -224,6 +224,16 @@
     "tests/test_ingest_own_port_316.py"
    ],
    "why": "a browser's 403 is not logged as a key refusal"
+  },
+  {
+   "id": "fixed-port-unshared",
+   "file": "jav/domains/email/ingest_server.py",
+   "old": "    allow_reuse_address = not _WINDOWS_SOCKETS\n",
+   "new": "    allow_reuse_address = True\n",
+   "tests": [
+    "tests/test_ingest_own_port_316.py"
+   ],
+   "why": "a fixed-port receiver does not share its port on Windows (317)"
   }
  ]
 }

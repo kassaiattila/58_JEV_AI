@@ -380,7 +380,7 @@
   {
    "id": "command-words-a-leftover",
    "file": "jav/cli/maintenance_cli.py",
-   "old": "            if name.endswith((backup.REMOVING, \".part\")):",
+   "old": "            if name.endswith((backup.REMOVING, backup.PART)):",
    "new": "            if False:",
    "tests": [
     "tests/test_backup_leftovers_287.py"

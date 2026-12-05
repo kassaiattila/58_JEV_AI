@@ -135,6 +135,7 @@ def folder_of_kind(kind: str, *, store_path: Path, answers_dir: Path) -> Path:
 _STAMP = re.compile(r"^\d{8}-\d{6}(-\d+)?$")
 PART_STALE_S = 3600  # 272 (K5): a `.part` copy older than this was left by a stopped run
 REMOVING = ".removing"  # 287: an old backup is renamed to `<stamp>.removing` before it is removed
+PART = ".part"  # 265, 272: a copy is written under `<name>.part`, checked, then put in place in one step (317: one name)
 log = logging.getLogger("jav.runtime.backup")
 
 
@@ -768,7 +769,7 @@ def _copy(src_dir: Path, target_root: Path, keep: int, *, prune: bool = True, ki
     target = target_root / src_dir.name
     # 265 (code review CORE-03): copied under a `.part` name, checked, then put in place in one step; a failure leaves
     # no half-copied folder under the backup's own name (whose manifest said "ok" and which the pruning kept as good)
-    part = target_root / f"{src_dir.name}.part"
+    part = target_root / f"{src_dir.name}{PART}"
     try:
         target_root.mkdir(parents=True, exist_ok=True)
         if part.exists():
@@ -807,7 +808,7 @@ def _instance_files(root: Path) -> list[Path]:
     """The instance files of a `sources/` folder (a half-written `.part` file is not one)."""
     if not root.is_dir():
         return []
-    return sorted(p for p in root.glob("??/*") if p.is_file() and not p.name.endswith(".part"))
+    return sorted(p for p in root.glob("??/*") if p.is_file() and not p.name.endswith(PART))
 
 
 def _sync_sources(instances: list[Path], src_root: Path, dest_root: Path, *, required: set[str] | None = None) -> dict[str, Any]:
@@ -837,7 +838,7 @@ def _sync_sources(instances: list[Path], src_root: Path, dest_root: Path, *, req
                     lost.append(f.name)
                 continue
             target.parent.mkdir(parents=True, exist_ok=True)
-            part = target.with_name(target.name + ".part")
+            part = target.with_name(target.name + PART)
             shutil.copyfile(f, part)
             if _sha256(part) != digest:
                 part.unlink(missing_ok=True)
@@ -973,7 +974,7 @@ def _leftovers(root: Path, stuck: list[str] | None) -> list[str]:
     removed = []
     for path in sorted(root.iterdir()):
         name = path.name
-        part = name.endswith(".part") and bool(_STAMP.match(name[:-5]))
+        part = name.endswith(PART) and bool(_STAMP.match(name[:-len(PART)]))
         if not (part or (name.endswith(REMOVING) and _STAMP.match(name[:-len(REMOVING)]))):
             continue
         if stuck is not None and name in stuck:

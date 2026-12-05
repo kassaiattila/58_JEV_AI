@@ -490,7 +490,7 @@ def cmd_backup(args: argparse.Namespace) -> int:
     for place, said in ((m, m.get("not_removed", [])), (m.get("copy") or {}, (m.get("copy") or {}).get("not_removed", []))):
         for name in said:  # 286 (release review): where it stays, locally or at the second location
             where = Path(place["dir"]).parent
-            if name.endswith((backup.REMOVING, ".part")):  # 287: what a stopped run left, not a backup
+            if name.endswith((backup.REMOVING, backup.PART)):  # 287: what a stopped run left, not a backup
                 print(f"warning: the leftover {name} in {where} could not be removed yet; a later backup tries again")
             else:
                 print(f"warning: the old backup {name} in {where} could not be removed (a file open in it?); it stays")
