@@ -27,7 +27,7 @@ def golden_env(tmp_path: Path, monkeypatch):
     monkeypatch.setattr(evals_detect, "load_detect_cases",
                         lambda: [evals_detect.DetectCase(case_id="c1", path=pdf, expected="invoice_hu", old_type="invoice_hu")])
     monkeypatch.setattr(evals_detect, "RUNS_DIR", tmp_path / "runs")
-    monkeypatch.setattr(evals_detect, "print_detect_report", lambda rows: None)
+    monkeypatch.setattr(evals_detect, "print_detect_report", lambda rows, label="golden": None)
     seen = []
 
     def factory(output_model, instructions):
@@ -79,3 +79,12 @@ def test_golden_without_jev_asks_the_flow_for_the_code_check_and_names_the_run(m
     with store.use_store(tmp_path / "g.sqlite"):
         evals.golden("G", run_one, type_key="invoice_hu", engine="gpt", budget_usd=Decimal("0.60"))
     assert seen == ["gpt"] and names == ["golden_G_nojev"]
+
+
+def test_the_report_knows_a_local_case_list_from_the_golden_set(golden_env, monkeypatch):
+    """313 review: only the golden set's report marks the owner's disputed labels, not a local case list's."""
+    labels: list[str] = []
+    monkeypatch.setattr(evals_detect, "print_detect_report", lambda rows, label="golden": labels.append(label))
+    evals_detect.detect_golden(engine="gpt", budget_usd=Decimal("1.00"))
+    evals_detect.detect_golden(engine="gpt", budget_usd=Decimal("1.00"), cases=evals_detect.load_detect_cases(), label="cases")
+    assert labels == ["golden", "cases"]

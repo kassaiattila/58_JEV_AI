@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from pathlib import Path
 
 from jav.cli.cli_options import (REFERENCE_TYPE, budget_args, engine_args, engine_of, s_without_judge, type_pack_help, under_budget,
@@ -118,6 +119,14 @@ def cmd_detect_golden(args: argparse.Namespace) -> int:
     from jav.evals.eval_report import report_budget_skips
 
     cases = evals_detect.load_case_file(args.cases) if args.cases else None
+    if cases is None:  # 313 review: the golden set's report reads the owner's disputes; one that does not fit is
+        from jav.evals import goldens  # refused here, before anything is measured or paid for, not after the run
+
+        try:
+            goldens.disputes("types")
+        except goldens.DisputeInvalid as exc:
+            print(f"detect-golden refused: {exc}", file=sys.stderr)
+            return 2
     # 122: a separate measurement store keeps the results, to-dos and call log of the measurement out of the work store
     with store.use_store(Path(args.store)) if args.store else contextlib.nullcontext():
         rows = evals_detect.detect_golden(use_cache=not args.no_cache, engine=engine_of(args), descriptions=not args.keys_only,

@@ -107,7 +107,7 @@ def detect_golden(use_cache: bool = True, *, engine: str = "jev", descriptions: 
     variant = e.runs + ("" if e.judged or descriptions else "_keys")
     out = RUNS_DIR / f"{stamp}_detect_{label}{variant}.jsonl"
     out.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\n", encoding="utf-8")
-    print_detect_report(rows)
+    print_detect_report(rows, label)
     print(f"\nRaw runs: {out}")
     return rows
 
@@ -155,7 +155,7 @@ def detect_determinism(n: int = 3, limit: int | None = None, *, engine: str = "j
     print(f"Raw runs: {out}")
 
 
-def print_detect_report(rows: list[dict[str, Any]]) -> None:
+def print_detect_report(rows: list[dict[str, Any]], label: str = "golden") -> None:
     scored = [r for r in rows if r["status"] == "done"]
     ocr = [r for r in rows if r["status"] == "needs_ocr"]
     print(f"\n### Detect golden - {len(scored)} case(s) with text (+{len(ocr)} needs_ocr, left out)\n")
@@ -175,7 +175,7 @@ def print_detect_report(rows: list[dict[str, Any]]) -> None:
     print(f"**confidence < 0,6:** {len(low)}/{len(scored)}")
     from jav.evals.goldens import disputes  # 313: the owner's disputed labels, said beside the case
 
-    apart = disputes("types")
+    apart = disputes("types") if label == "golden" else {}  # a local case list (--cases) is not the golden set
     for r in scored:
         if r["got"] != r["expected"]:
             said = " - a disputed label, not counted by `measure` (configs/golden_disputes.json)" if r["case_id"] in apart else ""

@@ -26,10 +26,10 @@
    "why": "a disputed case is named apart"
   },
   {
-   "id": "stale-said",
+   "id": "stale-not-in-set",
    "file": "jav/evals/goldens.py",
-   "old": "    stale = tuple(sorted(case for case in apart if case not in held)) if rows else ()",
-   "new": "    stale = ()",
+   "old": "[f\"{case} (not in the set now)\" for case in named if case not in held]",
+   "new": "[]",
    "tests": [
     "tests/test_golden_disputes_313.py"
    ],
@@ -38,12 +38,32 @@
   {
    "id": "stale-only-with-cases",
    "file": "jav/evals/goldens.py",
-   "old": " if case not in held)) if rows else ()",
-   "new": " if case not in held)) if True else ()",
+   "old": "])) if rows else ()  # no case found",
+   "new": "])) if True else ()  # no case found",
    "tests": [
     "tests/test_golden_disputes_313.py"
    ],
    "why": "no case found says no stale dispute"
+  },
+  {
+   "id": "moved-label-counts-again",
+   "file": "jav/evals/goldens.py",
+   "old": "    apart = {case: d for case, d in named.items() if case not in moved}",
+   "new": "    apart = named",
+   "tests": [
+    "tests/test_golden_disputes_313.py"
+   ],
+   "why": "a case labelled otherwise now counts again"
+  },
+  {
+   "id": "moved-label-said",
+   "file": "jav/evals/goldens.py",
+   "old": "for case, now in moved.items()]))",
+   "new": "for case, now in {}.items()]))",
+   "tests": [
+    "tests/test_golden_disputes_313.py"
+   ],
+   "why": "a dispute whose case is labelled otherwise now is said"
   },
   {
    "id": "round-refuses-bad-dispute",
@@ -74,6 +94,46 @@
     "tests/test_golden_disputes_313.py"
    ],
    "why": "a dispute lacking a field is refused"
+  },
+  {
+   "id": "fields-are-texts",
+   "file": "jav/evals/goldens.py",
+   "old": "if not isinstance(d.get(k), str) or not d[k].strip()]",
+   "new": "if not d.get(k)]",
+   "tests": [
+    "tests/test_golden_disputes_313.py"
+   ],
+   "why": "every field is a text, an empty one is missing"
+  },
+  {
+   "id": "entries-are-objects",
+   "file": "jav/evals/goldens.py",
+   "old": "        if not isinstance(d, dict):\n",
+   "new": "        if False:\n",
+   "tests": [
+    "tests/test_golden_disputes_313.py"
+   ],
+   "why": "an entry that is not an object is refused"
+  },
+  {
+   "id": "file-holds-a-list",
+   "file": "jav/evals/goldens.py",
+   "old": "    if not isinstance(entries, list):",
+   "new": "    if entries is None:",
+   "tests": [
+    "tests/test_golden_disputes_313.py"
+   ],
+   "why": "a file without a list of disputes is refused"
+  },
+  {
+   "id": "no-case-disputed-twice",
+   "file": "jav/evals/goldens.py",
+   "old": "        if (d[\"set\"], d[\"case\"]) in seen:",
+   "new": "        if False:",
+   "tests": [
+    "tests/test_golden_disputes_313.py"
+   ],
+   "why": "a case disputed twice is refused"
   },
   {
    "id": "types-reads-its-own",
@@ -123,7 +183,7 @@
    "tests": [
     "tests/test_golden_disputes_313.py"
    ],
-   "why": "the round's line names a stale dispute"
+   "why": "the round's line names a dispute that no longer holds"
   },
   {
    "id": "type-report-marks-disputed",
@@ -134,6 +194,46 @@
     "tests/test_golden_disputes_313.py"
    ],
    "why": "the type report says the disputed case beside it"
+  },
+  {
+   "id": "type-report-golden-only",
+   "file": "jav/evals/evals_detect.py",
+   "old": "apart = disputes(\"types\") if label == \"golden\" else {}",
+   "new": "apart = disputes(\"types\")",
+   "tests": [
+    "tests/test_golden_disputes_313.py"
+   ],
+   "why": "a local case list's report marks nothing"
+  },
+  {
+   "id": "report-gets-the-label",
+   "file": "jav/evals/evals_detect.py",
+   "old": "    print_detect_report(rows, label)\n",
+   "new": "    print_detect_report(rows)\n",
+   "tests": [
+    "tests/test_measure_nojev_086.py"
+   ],
+   "why": "the type measurement tells its report which list it ran"
+  },
+  {
+   "id": "detect-golden-prechecks",
+   "file": "jav/cli/measure_cli.py",
+   "old": "    if cases is None:  # 313 review",
+   "new": "    if False:  # 313 review",
+   "tests": [
+    "tests/test_golden_disputes_313.py"
+   ],
+   "why": "detect-golden refuses a list that does not fit before measuring"
+  },
+  {
+   "id": "state-snapshot-says-disputed",
+   "file": "jav/devtools/admin.py",
+   "old": "{r['unit']}{apart} | \"",
+   "new": "{r['unit']} | \"",
+   "tests": [
+    "tests/test_golden_disputes_313.py"
+   ],
+   "why": "the state snapshot says a disputed label beside the score"
   }
  ]
 }

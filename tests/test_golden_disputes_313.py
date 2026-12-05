@@ -65,23 +65,61 @@ def test_another_set_is_counted_as_before() -> None:
 
 def test_a_dispute_naming_a_case_the_set_does_not_hold_is_said() -> None:
     out = goldens._case_outcome([_row("corpus/a", "invoice_hu", "invoice_hu")], "types")
-    assert out.stale_disputes == (HU_SCAN,)
+    assert out.stale_disputes == (f"{HU_SCAN} (not in the set now)",)
     assert goldens._result_text(goldens.get("types"), out).endswith(
-        f", disputed but not in the set now (configs/golden_disputes.json): {HU_SCAN}")
+        f", a dispute that no longer holds (configs/golden_disputes.json): {HU_SCAN} (not in the set now)")
     assert goldens._case_outcome([], "types").stale_disputes == ()  # no case found (no legacy project): nothing to say
 
 
-@pytest.mark.parametrize(("dispute", "said"), [
-    ({"set": "datapoints:foldgaz_szamla:S", "case": "x", "label": "y", "decided": "2026-12-05", "why": "z"},
-     "the set datapoints:foldgaz_szamla:S takes no dispute"),
-    ({"set": "types", "case": "x", "label": "y", "decided": "2026-12-05"}, "lacks why"),
+def test_a_case_labelled_otherwise_now_counts_again_and_its_dispute_is_said() -> None:
+    """Review round 1: a dispute holds only while the case keeps the label it disputes."""
+    out = goldens._case_outcome([_row(HU_SCAN, "receipt", "invoice_foreign"), _row("corpus/a", "receipt", "receipt")],
+                                "types")
+    assert (out.right, out.scored, out.disputed) == (1, 2, ())
+    assert out.stale_disputes == (f"{HU_SCAN} (labelled receipt now, the dispute names invoice_hu; counted)",)
+
+
+GOOD = {"set": "types", "case": "x", "label": "y", "decided": "2026-12-05", "why": "z"}
+
+
+@pytest.mark.parametrize(("disputes", "said"), [
+    ([{**GOOD, "set": "datapoints:foldgaz_szamla:S"}], "the set datapoints:foldgaz_szamla:S takes no dispute"),
+    *[([{k: v for k, v in GOOD.items() if k != field}], f"lacks {field} ") for field in goldens.DISPUTE_FIELDS],
+    ([{**GOOD, "label": " "}], "lacks label "),  # an empty text is missing too
+    ([{**GOOD, "case": ["x"]}], "lacks case "),  # every field is a text
+    (["types x"], "is not an object"),
+    ([GOOD, {**GOOD, "label": "w"}], "the case x of the set types is disputed twice"),
+    # an entry of another set is checked too, whichever set is asked
+    ([{**GOOD, "set": "intents", "why": ""}], "lacks why "),
 ])
-def test_a_dispute_that_does_not_fit_refuses_the_round_by_name(monkeypatch, dispute, said) -> None:
-    _with(monkeypatch, [dispute])
+def test_a_dispute_that_does_not_fit_refuses_the_round_by_name(monkeypatch, disputes, said) -> None:
+    _with(monkeypatch, disputes)
     with pytest.raises(goldens.DisputeInvalid, match=said):
         goldens.disputes("types")
     with pytest.raises(goldens.RoundRefused, match=said):
         goldens._check([goldens.get("reconcile:pairs")], goldens.Options())
+
+
+def test_a_file_without_a_list_of_disputes_is_refused(monkeypatch) -> None:
+    real = cfg.load
+    for data in ({"meta": {"name": "golden_disputes"}}, {"disputes": {"types": "x"}}, ["x"]):
+        monkeypatch.setattr(cfg, "load", lambda name, d=data: d if name == "golden_disputes" else real(name))
+        with pytest.raises(goldens.DisputeInvalid, match="holds no list of disputes"):
+            goldens.disputes("types")
+
+
+def test_detect_golden_refuses_a_list_that_does_not_fit_before_measuring(monkeypatch, capsys) -> None:
+    """Review round 1: the standalone type measurement checks the disputes before it runs (and pays), not after."""
+    import argparse
+
+    from jav.cli import measure_cli
+
+    _with(monkeypatch, [{**GOOD, "why": ""}])
+    ran: list[bool] = []
+    monkeypatch.setattr(evals_detect, "detect_golden", lambda **_: ran.append(True) or [])
+    args = argparse.Namespace(cases=None, store=None, no_cache=False, engine=None, keys_only=False, budget_usd="0.10")
+    assert measure_cli.cmd_detect_golden(args) == 2 and ran == []
+    assert "detect-golden refused: a dispute in configs/golden_disputes.json lacks why" in capsys.readouterr().err
 
 
 def test_the_type_report_says_the_disputed_case_beside_it(capsys) -> None:
@@ -94,6 +132,23 @@ def test_the_type_report_says_the_disputed_case_beside_it(capsys) -> None:
     assert any(line.startswith(f"  - {HU_SCAN}: expected invoice_hu") and line.endswith(
         "- a disputed label, not counted by `measure` (configs/golden_disputes.json)") for line in lines)
     assert any(line.startswith("  - corpus/a: expected receipt") and "disputed" not in line for line in lines)
+    evals_detect.print_detect_report(rows, "cases")  # a local case list is not the golden set: nothing is marked
+    assert not any("disputed" in line for line in capsys.readouterr().out.splitlines())
+
+
+def test_the_state_snapshot_says_a_disputed_label_beside_the_score(monkeypatch) -> None:
+    """Review round 1: the generated state snapshot never shows a score with a left-out case unexplained."""
+    from jav.devtools import admin
+
+    result = {"cases": 3, "answered": 3, "right": 2, "scored": 2, "unit": "cases", "receipt": "r_measure.jsonl",
+              "commit": "abc", "clean": True, "engine": "jev",
+              "disputed": [f"{HU_SCAN} (labelled invoice_hu, got invoice_foreign)"]}
+    monkeypatch.setattr(goldens, "latest_results", lambda *_a, **_k: {"types": result, "intents": {**result, "disputed": []}})
+    lines = admin.golden_set_lines()
+    types = next(line for line in lines if line.startswith("| types |"))
+    intents = next(line for line in lines if line.startswith("| intents |"))
+    assert "2/2 = 100.0% cases, 1 disputed label(s) not counted |" in types
+    assert "disputed" not in intents
 
 
 def test_each_case_level_set_reads_its_own_disputes(monkeypatch) -> None:
