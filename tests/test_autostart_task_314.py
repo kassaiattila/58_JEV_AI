@@ -33,8 +33,9 @@ windows_powershell = pytest.mark.skipif(shutil.which("powershell.exe") is None,
 # script's error preference: an error is not terminating unless the call says -ErrorAction Stop. The Task Scheduler
 # holds the daily backup's task in the root folder ahead of ours, and a task of our name in another folder. The
 # lookup filters by name and folder, and finding nothing gives the real "not found" error (its id included). A
-# command that acts on one task records "<command>:<name>" and gives "not found" for a name with no task in the root
-# folder (without a name the real commands act on every task they may). Registering over an existing task needs
+# command that acts on tasks (remove, run, run times) takes the task from the pipeline; given a name instead, it acts
+# on every task of that name in any folder unless a folder is given, as the real commands do (review round 4), and
+# without either on every task. It records "<command>:<folder><name>" for each. Registering over an existing task needs
 # -Force and returns the task; removing asks unless -Confirm:$false. STANDIN_FAIL names a command that fails, and
 # STANDIN_LOOKUP=fail / no-command makes the lookup fail, or the command itself be missing (also "not found").
 STANDINS = r"""
@@ -58,11 +59,12 @@ New-Module -Name JavTaskStandIns -ScriptBlock {
     function Test-StandInFails([string]$Name) {
         if ($env:STANDIN_FAIL -ne $Name) { return $false }
         Write-Error -Message "access denied ($Name)" -Category PermissionDenied; return $true }
-    function Test-StandInTask([string]$Command, [string]$Name) {
-        [void]$global:calls.Add("${Command}:$(if ($Name) { $Name } else { '*' })")
+    function Invoke-StandInOn([string]$Command, $InputObject, [string]$TaskName, [string]$TaskPath) {
         if (Test-StandInFails $Command) { return $false }
-        if ($Name -and @(Get-StandInTasks | Where-Object { $_.TaskName -eq $Name -and $_.TaskPath -eq "\" }).Count -eq 0) {
-            Write-NotFound $Name; return $false }
+        $targets = if ($null -ne $InputObject) { @($InputObject) } else {
+            @(Get-StandInTasks | Where-Object { (-not $TaskName -or $_.TaskName -eq $TaskName) -and (-not $TaskPath -or $_.TaskPath -eq $TaskPath) }) }
+        if ($targets.Count -eq 0) { Write-NotFound $TaskName; return $false }
+        foreach ($t in $targets) { [void]$global:calls.Add("${Command}:$($t.TaskPath)$($t.TaskName)") }
         return $true }
     function Get-ScheduledTask { [CmdletBinding()] param([string]$TaskPath, [string]$TaskName)
         [void]$global:calls.Add("get")
@@ -74,9 +76,10 @@ New-Module -Name JavTaskStandIns -ScriptBlock {
         $found = @(Get-StandInTasks | Where-Object { (-not $TaskName -or $_.TaskName -eq $TaskName) -and (-not $TaskPath -or $_.TaskPath -eq $TaskPath) })
         if ($found.Count -eq 0) { Write-NotFound $TaskName; return }
         $found }
-    function Get-ScheduledTaskInfo { [CmdletBinding()] param([string]$TaskName)
-        if (-not (Test-StandInTask "info" $TaskName)) { return }
-        [pscustomobject]@{ LastRunTime = "2026-12-05 08:00:00"; LastTaskResult = 0 } }
+    function Get-ScheduledTaskInfo { [CmdletBinding()] param([Parameter(ValueFromPipeline = $true)]$InputObject, [string]$TaskName, [string]$TaskPath)
+        process {
+            if (-not (Invoke-StandInOn "info" $InputObject $TaskName $TaskPath)) { return }
+            [pscustomobject]@{ LastRunTime = "2026-12-05 08:00:00"; LastTaskResult = 0 } } }
     function Register-ScheduledTask { [CmdletBinding()] param([string]$TaskName, $Action, $Trigger, $Settings, $Principal,
         [string]$Description, [switch]$Force)
         [void]$global:calls.Add("register")
@@ -90,11 +93,13 @@ New-Module -Name JavTaskStandIns -ScriptBlock {
             on_batteries = -not $Settings.DisallowStartIfOnBatteries; keeps_on_batteries = -not $Settings.StopIfGoingOnBatteries;
             limit = $Settings.ExecutionTimeLimit; multiple = "$($Settings.MultipleInstances)"; priority = $Settings.Priority }
         [pscustomobject]@{ TaskName = $TaskName; TaskPath = "\"; State = "Ready" } }
-    function Unregister-ScheduledTask { [CmdletBinding()] param([string]$TaskName, [switch]$Confirm)
-        if (-not ($PSBoundParameters.ContainsKey("Confirm") -and -not $Confirm)) { [void]$global:calls.Add("unregister-asks"); return }
-        [void](Test-StandInTask "unregister" $TaskName) }
-    function Start-ScheduledTask { [CmdletBinding()] param([string]$TaskName)
-        [void](Test-StandInTask "start" $TaskName) }
+    function Unregister-ScheduledTask { [CmdletBinding()] param([Parameter(ValueFromPipeline = $true)]$InputObject, [string]$TaskName,
+        [string]$TaskPath, [switch]$Confirm)
+        process {
+            if (-not ($PSBoundParameters.ContainsKey("Confirm") -and -not $Confirm)) { [void]$global:calls.Add("unregister-asks"); return }
+            [void](Invoke-StandInOn "unregister" $InputObject $TaskName $TaskPath) } }
+    function Start-ScheduledTask { [CmdletBinding()] param([Parameter(ValueFromPipeline = $true)]$InputObject, [string]$TaskName, [string]$TaskPath)
+        process { [void](Invoke-StandInOn "start" $InputObject $TaskName $TaskPath) } }
     Export-ModuleMember -Function *
 } | Import-Module
 """
@@ -118,19 +123,20 @@ Write-Output "api started ($Action)"
 """
 
 
-def _install_root(tmp_path: Path, *, venv: bool = True, git: str = "dir", start: bool = True) -> Path:
+def _install_root(tmp_path: Path, *, venv: str = "ok", git: str = "dir", start: bool = True) -> Path:
     """A project folder with the real task script and, unless asked not to, a stand-in start script and a .venv.
 
-    `git`: "dir" for a main checkout (where the live service runs, and where install is meant to work), "file" for
-    a linked worktree.
+    `venv`: "ok", "broken" (its Scripts folder without python.exe) or "none". `git`: "dir" for a main checkout
+    (where the live service runs, and where install is meant to work), "file" for a linked worktree.
     """
     root = tmp_path / "jav"
     (root / "scripts").mkdir(parents=True)
     shutil.copy(SCRIPT, root / "scripts" / "autostart-task.ps1")
     if start:
         (root / "scripts" / "dev.ps1").write_text(STAND_IN_START, encoding="utf-8")
-    if venv:
+    if venv in ("ok", "broken"):
         (root / ".venv" / "Scripts").mkdir(parents=True)
+    if venv == "ok":
         (root / ".venv" / "Scripts" / "python.exe").write_bytes(b"")
     if git == "dir":
         (root / ".git").mkdir()
@@ -178,7 +184,8 @@ def test_install_takes_the_delay_it_is_given(tmp_path) -> None:
 
 
 @windows_powershell
-@pytest.mark.parametrize(("setup", "said"), [({"venv": False}, "Missing: the .venv of"),
+@pytest.mark.parametrize(("setup", "said"), [({"venv": "none"}, "Missing: the .venv of"),
+                                             ({"venv": "broken"}, "Missing: the .venv of"),
                                              ({"git": "file"}, "is a linked worktree"),
                                              ({"start": False}, "dev.ps1")])
 def test_install_refuses_before_registering_anything(tmp_path, setup, said) -> None:
@@ -211,7 +218,7 @@ def test_status_says_not_installed_installed_and_another_folder(tmp_path) -> Non
     assert none["code"] in (0, None)
     here = _run(tmp_path, root, "status", STANDIN_TASK=str(root))
     assert here["out"] == [f"{NAME}: Ready; last run 2026-12-05 08:00:00 (result 0); starts {root}"]
-    assert here["calls"] == ["get", f"info:{NAME}"]  # this task's own run times, not another's
+    assert here["calls"] == ["get", f"info:\\{NAME}"]  # the found task's own run times, not another's
     there = _run(tmp_path, root, "status", STANDIN_TASK="D:\\Invented\\worktree")
     assert there["out"][-1] == f"warning: it starts D:\\Invented\\worktree, not this folder ({root})"
 
@@ -246,13 +253,14 @@ def test_a_failed_task_scheduler_call_stops_with_its_error(tmp_path, action, fai
 def test_remove_and_run_act_only_on_an_installed_task(tmp_path) -> None:
     root = _install_root(tmp_path)
     assert _run(tmp_path, root, "remove")["out"] == [f"Not installed: '{NAME}'."]
-    removed = _run(tmp_path, root, "remove", STANDIN_TASK=str(root))  # this task only, not the backup's or every one
-    assert removed["calls"] == ["get", f"unregister:{NAME}"] and removed["out"] == [f"Removed: '{NAME}'."]
+    # the found task only: not the backup's, not every task, not the task of the same name in another folder
+    removed = _run(tmp_path, root, "remove", STANDIN_TASK=str(root))
+    assert removed["calls"] == ["get", f"unregister:\\{NAME}"] and removed["out"] == [f"Removed: '{NAME}'."]
     refused = _run(tmp_path, root, "run")
     assert refused["out"][-1].startswith(f"ERROR: Not installed: '{NAME}'")
     assert not any(c.startswith("start") for c in refused["calls"])
     started = _run(tmp_path, root, "run", STANDIN_TASK=str(root))
-    assert started["calls"] == ["get", f"start:{NAME}"] and started["out"][-1].startswith(f"Started: '{NAME}'")
+    assert started["calls"] == ["get", f"start:\\{NAME}"] and started["out"][-1].startswith(f"Started: '{NAME}'")
     # review round 2: a run while the task still runs would be dropped by the Task Scheduler (IgnoreNew); it is said
     busy = _run(tmp_path, root, "run", STANDIN_TASK=str(root), STANDIN_STATE="Running")
     assert busy["calls"] == ["get"] and busy["out"] == [f"Already running: '{NAME}' (log: {root / 'runs' / 'dev' / 'autostart.log'})."]
@@ -266,11 +274,16 @@ def test_remove_and_run_act_only_on_an_installed_task(tmp_path) -> None:
 ])
 def test_the_logon_step_logs_the_start_and_an_error_that_stopped_it(tmp_path, start, code, logged) -> None:
     root = _install_root(tmp_path)
+    log_file = root / "runs" / "dev" / "autostart.log"
+    log_file.parent.mkdir(parents=True)
+    log_file.write_text("an earlier logon's start\n", encoding="utf-8")
     got = _run(tmp_path, root, "logon", STANDIN_START=start)
     assert got["code"] == code
-    log = (root / "runs" / "dev" / "autostart.log").read_text(encoding="utf-8-sig").splitlines()
-    for line in logged:
-        assert any(x.startswith(line) for x in log), (line, log)
+    log = log_file.read_text(encoding="utf-8-sig").splitlines()
+    assert "an earlier logon's start" not in log  # each start's log replaces the previous one
+    assert len(log) >= len(logged), log
+    for line, written in zip(logged, log, strict=False):  # the log begins with these lines, in this order
+        assert written.startswith(line), (line, log)
 
 
 def test_the_task_script_is_ascii_for_windows_powershell() -> None:

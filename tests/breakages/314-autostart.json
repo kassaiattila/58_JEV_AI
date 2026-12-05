@@ -176,19 +176,19 @@
    "why": "install works in a main checkout, whose .git is a folder"
   },
   {
-   "id": "remove-names-its-task",
+   "id": "remove-acts-on-found-task",
    "file": "scripts/autostart-task.ps1",
-   "old": "Unregister-ScheduledTask -TaskName $TaskName -Confirm",
-   "new": "Unregister-ScheduledTask -Confirm",
+   "old": "$task | Unregister-ScheduledTask -Confirm",
+   "new": "Unregister-ScheduledTask -TaskName $TaskName -Confirm",
    "tests": [
     "tests/test_autostart_task_314.py"
    ],
-   "why": "remove deletes this task only, not every task"
+   "why": "remove deletes the found task, not one of the same name in another folder"
   },
   {
    "id": "remove-not-the-backup",
    "file": "scripts/autostart-task.ps1",
-   "old": "Unregister-ScheduledTask -TaskName $TaskName -Confirm",
+   "old": "$task | Unregister-ScheduledTask -Confirm",
    "new": "Unregister-ScheduledTask -TaskName \"JAV_AI napi mentes\" -Confirm",
    "tests": [
     "tests/test_autostart_task_314.py"
@@ -196,24 +196,54 @@
    "why": "remove deletes this task, not the backup's"
   },
   {
-   "id": "run-names-its-task",
+   "id": "remove-not-every-task",
    "file": "scripts/autostart-task.ps1",
-   "old": "Start-ScheduledTask -TaskName $TaskName -ErrorAction Stop",
-   "new": "Start-ScheduledTask -ErrorAction Stop",
+   "old": "$task | Unregister-ScheduledTask -Confirm",
+   "new": "Unregister-ScheduledTask -Confirm",
    "tests": [
     "tests/test_autostart_task_314.py"
    ],
-   "why": "run starts this task"
+   "why": "remove deletes this task, not every task"
   },
   {
-   "id": "info-names-its-task",
+   "id": "run-acts-on-found-task",
    "file": "scripts/autostart-task.ps1",
-   "old": "Get-ScheduledTaskInfo -TaskName $TaskName -ErrorAction Stop",
-   "new": "Get-ScheduledTaskInfo -TaskName \"JAV_AI napi mentes\" -ErrorAction Stop",
+   "old": "$task | Start-ScheduledTask -ErrorAction Stop",
+   "new": "Start-ScheduledTask -TaskName $TaskName -ErrorAction Stop",
    "tests": [
     "tests/test_autostart_task_314.py"
    ],
-   "why": "status reads this task's run times"
+   "why": "run starts the found task"
+  },
+  {
+   "id": "info-acts-on-found-task",
+   "file": "scripts/autostart-task.ps1",
+   "old": "$task | Get-ScheduledTaskInfo -ErrorAction Stop",
+   "new": "Get-ScheduledTaskInfo -TaskName $TaskName -ErrorAction Stop",
+   "tests": [
+    "tests/test_autostart_task_314.py"
+   ],
+   "why": "status reads the found task's run times"
+  },
+  {
+   "id": "log-replaced-each-start",
+   "file": "scripts/autostart-task.ps1",
+   "old": "& $StartScript start *>&1 | Out-File -FilePath $Log -Encoding utf8\n",
+   "new": "& $StartScript start *>&1 | Out-File -FilePath $Log -Encoding utf8 -Append\n",
+   "tests": [
+    "tests/test_autostart_task_314.py"
+   ],
+   "why": "each start's log replaces the last"
+  },
+  {
+   "id": "venv-python-checked",
+   "file": "scripts/autostart-task.ps1",
+   "old": "(Join-Path $Root \".venv\\Scripts\\python.exe\")",
+   "new": "(Join-Path $Root \".venv\\Scripts\")",
+   "tests": [
+    "tests/test_autostart_task_314.py"
+   ],
+   "why": "install needs the .venv's python, not only its folder"
   },
   {
    "id": "install-prints-one-line",
@@ -308,8 +338,8 @@
   {
    "id": "info-stops-on-error",
    "file": "scripts/autostart-task.ps1",
-   "old": "Get-ScheduledTaskInfo -TaskName $TaskName -ErrorAction Stop",
-   "new": "Get-ScheduledTaskInfo -TaskName $TaskName",
+   "old": "$task | Get-ScheduledTaskInfo -ErrorAction Stop",
+   "new": "$task | Get-ScheduledTaskInfo",
    "tests": [
     "tests/test_autostart_task_314.py"
    ],
@@ -318,8 +348,8 @@
   {
    "id": "start-stops-on-error",
    "file": "scripts/autostart-task.ps1",
-   "old": "Start-ScheduledTask -TaskName $TaskName -ErrorAction Stop",
-   "new": "Start-ScheduledTask -TaskName $TaskName",
+   "old": "$task | Start-ScheduledTask -ErrorAction Stop",
+   "new": "$task | Start-ScheduledTask",
    "tests": [
     "tests/test_autostart_task_314.py"
    ],
@@ -388,8 +418,8 @@
   {
    "id": "remove-only-installed",
    "file": "scripts/autostart-task.ps1",
-   "old": "        if ($null -ne (Get-Task)) { Unregister-ScheduledTask",
-   "new": "        if ($true) { Unregister-ScheduledTask",
+   "old": "        if ($null -ne $task) { $task | Unregister-ScheduledTask",
+   "new": "        if ($true) { $task | Unregister-ScheduledTask",
    "tests": [
     "tests/test_autostart_task_314.py"
    ],

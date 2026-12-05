@@ -63,14 +63,18 @@ switch ($Action) {
             -Description "58_JAV_AI: starts the local service and its workers at logon (scripts\dev.ps1 start), 314" -Force -ErrorAction Stop | Out-Null
         Write-Output "Installed: '$TaskName' at $userId's logon, $DelaySec s later, starting $Root (log: $Log)."
     }
+    # review: remove, status and run act on the task the lookup found, passed on as it is; given only a name, the
+    # Task Scheduler's commands would look it up again in every folder (a removal would delete a task of the same
+    # name elsewhere too)
     "remove" {
-        if ($null -ne (Get-Task)) { Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction Stop; Write-Output "Removed: '$TaskName'." }
+        $task = Get-Task
+        if ($null -ne $task) { $task | Unregister-ScheduledTask -Confirm:$false -ErrorAction Stop; Write-Output "Removed: '$TaskName'." }
         else { Write-Output "Not installed: '$TaskName'." }
     }
     "status" {
         $task = Get-Task
         if ($null -eq $task) { Write-Output "Not installed: '$TaskName' (install: .\scripts\autostart-task.ps1 install)."; return }
-        $info = Get-ScheduledTaskInfo -TaskName $TaskName -ErrorAction Stop
+        $info = $task | Get-ScheduledTaskInfo -ErrorAction Stop
         $folder = Get-StartFolder $task
         Write-Output ("{0}: {1}; last run {2} (result {3}); starts {4}" -f $TaskName, $task.State, $info.LastRunTime, $info.LastTaskResult, $folder)
         if ($folder -ne $Root) { Write-Output "warning: it starts $folder, not this folder ($Root)" }
@@ -80,7 +84,7 @@ switch ($Action) {
         if ($null -eq $task) { throw "Not installed: '$TaskName' (run: .\scripts\autostart-task.ps1 install)" }
         # review: while it still runs, the Task Scheduler drops a new run without an error (IgnoreNew)
         if ("$($task.State)" -eq "Running") { Write-Output "Already running: '$TaskName' (log: $Log)."; return }
-        Start-ScheduledTask -TaskName $TaskName -ErrorAction Stop
+        $task | Start-ScheduledTask -ErrorAction Stop
         Write-Output "Started: '$TaskName' (log: $Log; then: .\scripts\dev.ps1 status)."
     }
     "logon" {
