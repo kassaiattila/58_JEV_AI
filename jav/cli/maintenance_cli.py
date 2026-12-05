@@ -501,7 +501,8 @@ def cmd_backup(args: argparse.Namespace) -> int:
         if w.get("last_good"):
             kept = f"; its newest good copy stays in {w['last_good']}"
         elif "last_good" in w:  # 312: looked for among the good backups of this kind (a failed backup looks for none)
-            kept = f"; no earlier good {_KIND_WORD.get(m.get('kind'), 'manual')} backup holds a copy of it"
+            kept = (f"; no earlier good {_KIND_WORD.get(m.get('kind'), 'manual')} backup that could be read holds"
+                    " a copy of it")
         else:
             kept = ""
         print(f"warning: {w['folder']} was left out: {w['detail']}{kept}")

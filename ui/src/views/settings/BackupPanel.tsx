@@ -23,6 +23,9 @@ export function backupState(info: BackupInfo, now: Date = new Date()): { level: 
   if (s.copy && !s.copy.ok) return { level: "warn", text: t("The local backup is fine ({{when}}), but the copy to the second location failed: {{error}}", { when: when(s.created_at), error: s.copy.error ?? "" }) };
   const lost = lostAnswers(info).length;  // 312: a kind of saved answer gone, here or at the second location
   if (lost) return { level: "warn", text: t("The backup is done ({{when}}), but {{n}} kind(s) of saved answers are gone; below is which backup still holds them.", { when: when(s.created_at), n: lost }) };
+  // 312 (review): a backup that may hold saved answers but cannot be read now is a warning, as the command says it
+  const unread = (s.answers_unsure?.length ?? 0) + (s.copy?.answers_unsure?.length ?? 0);
+  if (unread) return { level: "warn", text: t("The backup is done ({{when}}), but the saved answers of {{n}} backup(s) could not be read now; below is which.", { when: when(s.created_at), n: unread }) };
   const further = furtherFolders(info);
   const failing = further.filter((f) => !f.ok).length;
   const left = s.warnings?.length ?? 0;
@@ -58,12 +61,13 @@ function WithDir({ text, dir }: { text: string; dir: string }) {
   return <>{before}<span className="mono nowrap">{dir}</span>{after}</>;
 }
 
-/** 312 (review): why a backup or a leftover stays, as far as the backup knows (as the command says it). */
+/** 312 (review): why a backup or a leftover stays, as far as the backup knows (as the command says it); a
+ *  `.removing` name may be this run's own removal that did not finish, a `.part` one a copy. */
 export function notRemoved(name: string, second: boolean): string {
   const leftover = name.endsWith(".removing") || name.endsWith(".part");
   if (leftover) return second
-    ? t("at the second location; a leftover of a stopped backup, a later backup tries to remove it again")
-    : t("a leftover of a stopped backup; a later backup tries to remove it again");
+    ? t("at the second location; a leftover of a removal or a copy that did not finish, a later backup tries to remove it again")
+    : t("a leftover of a removal or a copy that did not finish; a later backup tries to remove it again");
   return second
     ? t("at the second location; it could not be removed (a file open in it, or it could not be looked at), a later backup tries again")
     : t("it could not be removed (a file open in it, or it could not be looked at); a later backup tries again");
@@ -123,9 +127,11 @@ export function BackupPanel() {
       const m = await api.backupNow();
       const left = m.warnings?.length ?? 0;  // 286: done, with a further folder left out
       const gone = Object.keys(m.answers_lost ?? {}).length + Object.keys(m.copy?.answers_lost ?? {}).length;  // 312
+      const unread = (m.answers_unsure?.length ?? 0) + (m.copy?.answers_unsure?.length ?? 0);
       setMsg({ error: !m.ok || (m.copy != null && !m.copy.ok),
         text: t("Backup done: {{dir}}", { dir: m.dir }) + (left ? ` ${t("{{n}} further folder(s) were left out.", { n: left })}` : "")
-          + (gone ? ` ${t("{{n}} kind(s) of saved answers are gone; see below.", { n: gone })}` : "") });
+          + (gone ? ` ${t("{{n}} kind(s) of saved answers are gone; see below.", { n: gone })}` : "")
+          + (unread ? ` ${t("The saved answers of {{n}} backup(s) could not be read now; see below.", { n: unread })}` : "") });
     } catch (e) {
       setMsg({ error: true, text: (e as ApiError).message });
     } finally {

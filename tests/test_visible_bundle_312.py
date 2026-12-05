@@ -85,8 +85,8 @@ def test_the_command_says_no_copy_of_the_same_kind_when_it_looked(monkeypatch, c
     """Review (failures F2): the backup looks for a kept copy among the good backups of its own kind only."""
     monkeypatch.setattr(backup, "backup", lambda **_: _manifest(kind, {"last_good": None}))
     assert main(["backup"]) == 3
-    assert (f"warning: D:/Invented/gone was left out: the folder is missing; no earlier good {said} backup holds a "
-            "copy of it") in capsys.readouterr().out.splitlines()
+    assert (f"warning: D:/Invented/gone was left out: the folder is missing; no earlier good {said} backup that "
+            "could be read holds a copy of it") in capsys.readouterr().out.splitlines()
 
 
 def test_the_command_claims_nothing_when_it_did_not_look(monkeypatch, capsys) -> None:
@@ -102,3 +102,9 @@ def test_the_card_names_the_archives_the_service_names() -> None:
     assert re.search(r'kind\.startsWith\("([^"]+)"\) \? "([^"]+)" : "([^"]+)"', line).groups() == (
         backup.NATIVE_KIND_PREFIX, backup.NATIVE_ANSWERS_ARCHIVE, backup.ANSWERS_ARCHIVE)
     assert backup.archive_of_kind("native/jev") == backup.NATIVE_ANSWERS_ARCHIVE
+
+
+def test_the_card_tells_a_leftover_by_the_service_s_suffix() -> None:
+    """Review (rules F1): a stopped backup's leftover is named as the service renames it before removing it."""
+    line = next(x for x in CARD.read_text(encoding="utf-8").splitlines() if "const leftover = " in x)
+    assert f'name.endsWith("{backup.REMOVING}")' in line and 'name.endsWith(".part")' in line

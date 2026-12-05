@@ -55,6 +55,13 @@ describe("the backup card's state", () => {
       `The last backup (${when(AT)}) left out 1 further folder(s); the setting is right now, so the next backup will take them.`);
   });
 
+  it("warns in the headline when a backup's saved answers cannot be read now, here or at the second location (review)", () => {
+    const head = (n: number) => `The backup is done (${when(AT)}), but the saved answers of ${n} backup(s) could not be read now; below is which.`;
+    expect(backupState(info({ answers_unsure: ["20261202-120000"] }), NOW)).toEqual({ level: "warn", text: head(1) });
+    expect(backupState(info({ answers_unsure: ["20261202-120000"],
+      copy: { dir: "N:\\nas\\x", ok: true, verified: true, answers_unsure: ["20261201-120000"] } }), NOW)).toEqual({ level: "warn", text: head(2) });
+  });
+
   it("puts the gone saved answers before a left-out folder in the headline (review)", () => {
     const i = info({ answers_lost: { jev: "20261204-120000" } }, { extra_docs: [{ folder: GONE, ok: false, code: "missing", detail: "missing", files: null }] });
     expect(backupState(i, NOW).text).toBe(
@@ -65,14 +72,18 @@ describe("the backup card's state", () => {
     const took = info({ files: [{ file: "extra-docs-1.zip", bytes: 10, integrity: "ok", folder: GONE }] },
       { extra_docs: [{ folder: GONE, ok: false, code: "missing", detail: "missing", files: null }] });
     expect(furtherFolders(took)[0].lastGood).toBe("20261205-120000");
-    const failedArchive = info({ files: [{ file: "extra-docs-1.zip", bytes: 0, integrity: "missing", folder: GONE }] },
+    const failedArchive = info({ files: [{ file: "jav.sqlite", bytes: 10, integrity: "ok" },
+      { file: "extra-docs-1.zip", bytes: 0, integrity: "missing", folder: GONE }] },
       { extra_docs: [{ folder: GONE, ok: false, code: "missing", detail: "missing", files: null }] });
-    expect(furtherFolders(failedArchive)[0].lastGood).toBeNull();
+    expect(furtherFolders(failedArchive)[0].lastGood).toBeNull();  // another good archive is not this folder's copy
+    const failedBackup = info({ ok: false, error: "IntegrityError: invented", files: [{ file: "extra-docs-1.zip", bytes: 10, integrity: "ok", folder: GONE }] },
+      { extra_docs: [{ folder: GONE, ok: false, code: "missing", detail: "missing", files: null }] });
+    expect(furtherFolders(failedBackup)[0].lastGood).toBeNull();  // a failed backup keeps no copy
   });
 
   it("tells a stopped backup's leftover from an old backup, and claims no cause it does not know (review)", () => {
-    expect(notRemoved("20261120-120000.removing", false)).toBe("a leftover of a stopped backup; a later backup tries to remove it again");
-    expect(notRemoved("20261120-120000.part", true)).toBe("at the second location; a leftover of a stopped backup, a later backup tries to remove it again");
+    expect(notRemoved("20261120-120000.removing", false)).toBe("a leftover of a removal or a copy that did not finish; a later backup tries to remove it again");
+    expect(notRemoved("20261120-120000.part", true)).toBe("at the second location; a leftover of a removal or a copy that did not finish, a later backup tries to remove it again");
     expect(notRemoved("20261120-120000", false)).toBe("it could not be removed (a file open in it, or it could not be looked at); a later backup tries again");
     expect(notRemoved("20261120-120000", true)).toBe("at the second location; it could not be removed (a file open in it, or it could not be looked at), a later backup tries again");
   });
@@ -105,9 +116,10 @@ describe("the backup card", () => {
   });
 
   it("shows no answers or removal row when there is nothing to say", async () => {
-    vi.spyOn(api, "backupStatus").mockResolvedValue(info());
+    vi.spyOn(api, "backupStatus").mockResolvedValue(info({}, { settings_error: null }));
     render(<BackupPanel />);
     await screen.findByText(`Last backup: ${when(AT)}`);
+    expect(screen.queryByText(/local settings file cannot be read/)).toBeNull();
     expect(screen.queryByText("Saved answers")).toBeNull();
     expect(screen.queryByText("Not removed")).toBeNull();
   });
@@ -140,6 +152,15 @@ describe("the backup card", () => {
     render(<BackupPanel />);
     fireEvent.click(await screen.findByRole("button", { name: "Back up now" }));
     expect(await screen.findByText("Backup done: store\\backups\\20261205-123000 1 kind(s) of saved answers are gone; see below.")).toBeTruthy();
+  });
+
+  it("says the backups whose saved answers could not be read after Back up now (review)", async () => {
+    vi.spyOn(api, "backupStatus").mockResolvedValue(info());
+    vi.spyOn(api, "backupNow").mockResolvedValue({ created_at: AT, ok: true, dir: "store\\backups\\20261205-123000",
+      answers_unsure: ["20261202-120000"], copy: { dir: "N:\\nas\\x", ok: true, verified: true, answers_unsure: ["20261201-120000"] } });
+    render(<BackupPanel />);
+    fireEvent.click(await screen.findByRole("button", { name: "Back up now" }));
+    expect(await screen.findByText("Backup done: store\\backups\\20261205-123000 The saved answers of 2 backup(s) could not be read now; see below.")).toBeTruthy();
   });
 
   it("counts the kinds gone at the second location after Back up now too (review)", async () => {

@@ -274,6 +274,66 @@
     "tests/test_visible_bundle_312.py::test_the_card_names_the_archives_the_service_names"
    ],
    "why": "the card's archive names are the service's"
+  },
+  {
+   "id": "card-latest-must-be-good",
+   "file": "ui/src/views/settings/BackupPanel.tsx",
+   "old": "  const latest = s?.ok && s.dir ? ",
+   "new": "  const latest = s?.dir ? ",
+   "tests": [
+    "ui/src/visibleBundle312.test.tsx"
+   ],
+   "why": "a failed latest backup is no folder's copy"
+  },
+  {
+   "id": "card-took-own-archive",
+   "file": "ui/src/views/settings/BackupPanel.tsx",
+   "old": "f.folder === folder && f.integrity === \"ok\"",
+   "new": "f.integrity === \"ok\"",
+   "tests": [
+    "ui/src/visibleBundle312.test.tsx"
+   ],
+   "why": "only the folder's own good archive is its copy"
+  },
+  {
+   "id": "card-settings-error-null",
+   "file": "ui/src/views/settings/BackupPanel.tsx",
+   "old": "      {b.data?.settings_error ? (",
+   "new": "      {b.data?.settings_error !== undefined ? (",
+   "tests": [
+    "ui/src/visibleBundle312.test.tsx"
+   ],
+   "why": "a readable settings file shows no notice"
+  },
+  {
+   "id": "card-unread-headline",
+   "file": "ui/src/views/settings/BackupPanel.tsx",
+   "old": "  const unread = (s.answers_unsure?.length ?? 0) + (s.copy?.answers_unsure?.length ?? 0);",
+   "new": "  const unread = s.answers_unsure?.length ?? 0;",
+   "tests": [
+    "ui/src/visibleBundle312.test.tsx"
+   ],
+   "why": "a backup's unreadable saved answers warn in the headline, here or at the second location"
+  },
+  {
+   "id": "card-unread-warns",
+   "file": "ui/src/views/settings/BackupPanel.tsx",
+   "old": "  if (unread) return { level: \"warn\"",
+   "new": "  if (unread < 0) return { level: \"warn\"",
+   "tests": [
+    "ui/src/visibleBundle312.test.tsx"
+   ],
+   "why": "a backup's unreadable saved answers are a warning, not OK"
+  },
+  {
+   "id": "back-up-now-unread",
+   "file": "ui/src/views/settings/BackupPanel.tsx",
+   "old": "      const unread = (m.answers_unsure?.length ?? 0) + (m.copy?.answers_unsure?.length ?? 0);",
+   "new": "      const unread = 0;",
+   "tests": [
+    "ui/src/visibleBundle312.test.tsx"
+   ],
+   "why": "Back up now says the backups whose saved answers could not be read"
   }
  ]
 }

@@ -47,7 +47,7 @@ from jav.core.user_messages import explained
 log = logging.getLogger(__name__)
 
 __all__ = ["BudgetValueError", "CommittedUnreadable", "UnknownBudget", "budget_ids", "committed", "correct", "import_stores", "left", "not_counted",
-           "record_call", "set_total", "status"]
+           "record_call", "room", "set_total", "status"]
 
 store.register_schema("runtime.overall_budget", """
 -- 289: the overall budget per paid budget, every change a version of its own (`jav/core/versions.py`)
