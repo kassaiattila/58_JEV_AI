@@ -34,7 +34,8 @@ $global:calls = New-Object System.Collections.ArrayList
 $global:reg = $null
 function global:Get-ScheduledTask { [CmdletBinding()] param([string]$TaskPath, [string]$TaskName)
     [void]$global:calls.Add("get")
-    if ($env:STANDIN_LOOKUP -eq "fail") { throw "the Task Scheduler service is not running" }
+    # as the real command does: an error that is not terminating, so only -ErrorAction Stop makes it stop the script
+    if ($env:STANDIN_LOOKUP -eq "fail") { Write-Error "the Task Scheduler service is not running"; return }
     if ($env:STANDIN_TASK) {
         [pscustomobject]@{ TaskName = "JAV_AI start at logon"; State = "Ready";
                            Actions = @([pscustomobject]@{ WorkingDirectory = $env:STANDIN_TASK }) }
