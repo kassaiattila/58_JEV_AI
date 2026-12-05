@@ -63,7 +63,7 @@
    "tests": [
     "tests/test_breakages_ui_286.py"
    ],
-   "why": "a file git cannot speak for gives None"
+   "why": "a file git cannot speak for raises CommittedTextUnknown, never a wrong text"
   },
   {
    "id": "neutral-cause",

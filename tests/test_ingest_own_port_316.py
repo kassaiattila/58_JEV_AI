@@ -123,3 +123,16 @@ def test_a_browser_refusal_is_not_logged_as_a_key_refusal(receiver, capsys) -> N
     """316 review: only the 401 says which port refused and whether a key came; a browser's 403 does not."""
     assert _post(receiver.server_address[1], KEY, origin="http://evil.example") == 403
     assert "[refused]" not in capsys.readouterr().out
+
+
+def test_the_invented_bridge_names_the_reason_when_the_reply_is_empty(monkeypatch) -> None:
+    """317 (T-uto-316): a refusal without a body still says why (the status line's reason)."""
+    import io
+
+    class Refusing:
+        def open(self, request, timeout):
+            raise urllib.error.HTTPError(request.full_url, 401, "Unauthorized", None, io.BytesIO(b""))
+
+    monkeypatch.setattr(mailbox_examples.urllib.request, "build_opener", lambda *handlers: Refusing())
+    with pytest.raises(OSError, match=r"^the receiver at 8931 answered 401 \(Unauthorized\)$"):
+        mailbox_examples._post("http://127.0.0.1:8931/api/intake-batches", {"name": "x"}, "x" * 24)

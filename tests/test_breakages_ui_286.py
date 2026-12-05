@@ -570,11 +570,12 @@ def test_a_cut_short_file_is_put_back_only_while_the_commit_holds_the_original(r
 
 
 def test_the_committed_text_is_the_last_commit_s(tmp_path) -> None:
-    """316: read from git as the file is read (UTF-8, its own line endings); None for a file never committed, or
-    outside a repository."""
+    """316: read from git as the file is read (UTF-8, its own line endings); CommittedTextUnknown, with git's reason,
+    for a file never committed or outside a repository. 317 (T-uto-316): the cut is staged too, so the index differs
+    from the last commit and only the last commit's text passes."""
     run = lambda *args: subprocess.run(["git", *args], cwd=tmp_path, capture_output=True, check=True)  # noqa: E731
-    with pytest.raises(breakages.CommittedTextUnknown, match="git show failed"):  # not a repository yet
-        breakages.committed_text(tmp_path, "code.py")
+    with pytest.raises(breakages.CommittedTextUnknown, match=r"git show failed: .*not a git repository"):
+        breakages.committed_text(tmp_path, "code.py")  # not a repository yet
     run("init", "-q")
     run("config", "user.email", "invented@example.invalid")
     run("config", "user.name", "Invented")
@@ -584,8 +585,9 @@ def test_the_committed_text_is_the_last_commit_s(tmp_path) -> None:
     run("add", "code.py")
     run("commit", "-q", "-m", "invented")
     (tmp_path / "code.py").write_bytes(b"def limit(n):\n")  # the working file cut since: the commit still holds it all
+    run("add", "code.py")  # and the cut staged: the index holds the cut, the last commit the whole text
     assert breakages.committed_text(tmp_path, "code.py") == text
-    with pytest.raises(breakages.CommittedTextUnknown, match="git show failed"):
+    with pytest.raises(breakages.CommittedTextUnknown, match=r"git show failed: .*(does not exist|exists on disk)"):
         breakages.committed_text(tmp_path, "other.py")
 
 
@@ -603,23 +605,26 @@ def test_a_missing_git_or_a_committed_file_that_is_not_text_is_named(tmp_path, m
         breakages.committed_text(tmp_path, "code.py")
 
 
-def test_a_cut_short_file_is_put_back_in_a_real_repository(tmp_path) -> None:
-    """316 review: through restore_left, with real git, as a run leaves it (the file committed, then cut short)."""
+@pytest.mark.parametrize("name", ["code.py", "pkg/code.py"], ids=["top", "sub-folder"])
+def test_a_cut_short_file_is_put_back_in_a_real_repository(tmp_path, name) -> None:
+    """316 review: through restore_left, with real git, as a run leaves it (the file committed, then cut short); 317
+    (T-uto-316): in a sub-folder too, as every real kit names one (git reads the path with forward slashes)."""
     run = lambda *args: subprocess.run(["git", *args], cwd=tmp_path, capture_output=True, check=True)  # noqa: E731
     run("init", "-q")
     run("config", "user.email", "invented@example.invalid")
     run("config", "user.name", "Invented")
     run("config", "core.autocrlf", "false")
-    (tmp_path / "code.py").write_bytes(CODE.encode("utf-8"))
+    (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+    (tmp_path / name).write_bytes(CODE.encode("utf-8"))
     (tmp_path / "tests").mkdir()
     (tmp_path / "tests" / "test_code.py").write_text("", encoding="utf-8")
-    run("add", "code.py")
+    run("add", name)
     run("commit", "-q", "-m", "invented")
-    [b] = breakages.load([_kit(tmp_path, [_entry()], "left.json")], tmp_path)
+    [b] = breakages.load([_kit(tmp_path, [_entry(file=name)], "left.json")], tmp_path)
     breakages._note(tmp_path, b, CODE, BROKEN)
-    (tmp_path / "code.py").write_bytes(CODE.encode("utf-8")[:12])
+    (tmp_path / name).write_bytes(CODE.encode("utf-8")[:12])
     assert breakages.restore_left(tmp_path).endswith("the whole original is put back")
-    assert _code(tmp_path) == CODE and not (tmp_path / NOTE).exists()
+    assert (tmp_path / name).read_bytes().decode("utf-8") == CODE and not (tmp_path / NOTE).exists()
 
 
 @pytest.mark.parametrize(("stop", "said"), [(RuntimeError("invented"), "RuntimeError: invented"),

@@ -17,10 +17,14 @@ rules live there.
    of it: `python -m jav.cli budget` (a paid budget above that does not open). Never merge old budgets or raise them
    implicitly. Under the autopilot a sub-budget within the owner's standing allowance (a cap per measurement and
    per day; the amounts are in the decisions log, 2026-12-05) goes ahead without asking: write it into the plan's
-   progress section first. The day's spend so far is the sum the day's measurement reports name (each says its
-   spend against its sub-budget), checked against `python -m jav.cli budget`'s spent figure read before the day's
-   first measurement: that command shows the overall budget, not a day's. A larger one, or one that would cross the
-   day's cap, is a stop for the owner (`CLAUDE.md` §2.7).
+   progress section first. The caps count a measurement's OpenAI and JEV sub-budgets together; an Azure budget is not
+   part of the allowance, so a measurement that needs one is a stop for the owner. The day's spend so far: each
+   sub-budget written into a progress section that day counts whole until its report names the real spend (one
+   that ended without a report counts whole), checked against `python -m jav.cli budget`'s spent figure, read before
+   the day's first measurement and again when checking, in the folder whose store recorded the calls (a worktree's
+   measurement records in its own store: read it there, or after `budget-import`); that command shows the overall
+   budget, not a day's. A larger one, or one that would cross the day's cap, is a stop for the owner (`CLAUDE.md`
+   §2.7).
 2. **Free first.** Measure from earlier answers where that is enough: `measure` (every golden set), the rule preview,
    the replay (DEVELOPMENT §3); the free estimate of a paid round, JEV and GPT, per golden set:
    `measure --estimate <sets> --store <copy>` (its suggested sub-budget is the upper cost plus the largest
