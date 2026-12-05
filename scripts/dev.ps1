@@ -3,7 +3,7 @@
 #                              # it waits until the API answers, and says why if it stopped (exit code 1)
 #                              # as many workers as configs\service.json "workers" says (one by default)
 #                              # also the invented registers (127.0.0.1:8941) the insurance case asks
-#   .\scripts\dev.ps1 status   # whether they run, and how many jobs wait
+#   .\scripts\dev.ps1 status   # whether they run, how many jobs wait, and whether they start at logon (314)
 #   .\scripts\dev.ps1 stop     # a worker leaves after the item it is working on, the API stops at once
 # The script's strings are ASCII on purpose: Windows PowerShell 5.1 can misread a non-ASCII literal (CLAUDE.md 7).
 param(
@@ -112,6 +112,8 @@ switch ($Action) {
             if ($null -eq $p) { Write-Output "$name : not running" } else { Write-Output "$name : running (pid $($p.Id))" }
         }
         Invoke-Cli @("worker-status")
+        # 314: whether the service starts by itself at logon (scripts\autostart-task.ps1)
+        & (Join-Path $PSScriptRoot "autostart-task.ps1") status
     }
     "stop" {
         $running = @($WorkerNames | ForEach-Object { $p = Get-Tracked $_; if ($null -ne $p) { [pscustomobject]@{ Name = $_; Proc = $p } } })

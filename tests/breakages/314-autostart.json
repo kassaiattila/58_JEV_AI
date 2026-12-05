@@ -1,0 +1,59 @@
+{
+ "meta": {
+  "stage": "314",
+  "branch": "autostart-314",
+  "note": "The local service started at the user's logon."
+ },
+ "breakages": [
+  {
+   "id": "task-at-logon",
+   "file": "scripts/autostart-task.ps1",
+   "old": "New-ScheduledTaskTrigger -AtLogOn -User $userId",
+   "new": "New-ScheduledTaskTrigger -AtStartup",
+   "tests": [
+    "tests/test_autostart_task_314.py"
+   ],
+   "why": "the task starts at the user's logon"
+  },
+  {
+   "id": "task-in-user-session",
+   "file": "scripts/autostart-task.ps1",
+   "old": "-LogonType Interactive -RunLevel Limited",
+   "new": "-LogonType S4U -RunLevel Highest",
+   "tests": [
+    "tests/test_autostart_task_314.py"
+   ],
+   "why": "the task runs in the user's own session, unelevated"
+  },
+  {
+   "id": "task-starts-dev-start",
+   "file": "scripts/autostart-task.ps1",
+   "old": "& '$StartScript' start *> '$Log'",
+   "new": "& '$StartScript' status *> '$Log'",
+   "tests": [
+    "tests/test_autostart_task_314.py"
+   ],
+   "why": "the task starts the service"
+  },
+  {
+   "id": "task-hidden",
+   "file": "scripts/autostart-task.ps1",
+   "old": "-NonInteractive -WindowStyle Hidden -ExecutionPolicy",
+   "new": "-NonInteractive -ExecutionPolicy",
+   "tests": [
+    "tests/test_autostart_task_314.py"
+   ],
+   "why": "the task opens no window"
+  },
+  {
+   "id": "status-says-autostart",
+   "file": "scripts/dev.ps1",
+   "old": "        & (Join-Path $PSScriptRoot \"autostart-task.ps1\") status\n",
+   "new": "",
+   "tests": [
+    "tests/test_autostart_task_314.py"
+   ],
+   "why": "dev.ps1 status says whether it starts at logon"
+  }
+ ]
+}
