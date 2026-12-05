@@ -14,8 +14,9 @@ A tab left open across a new build reloads once, a bank's fee and interest lines
 minutes' attendees and agenda items can be read, and a failed backup's headline names a failed copy too.
 
 - **Open tab after a new build:** a page the tab has not shown yet, whose code the new build replaced, makes the tab
-  reload once by itself instead of showing an error; a second failure within half a minute (the service not running,
-  say), or a tab without its own storage, still shows the error page, so a tab never reloads in a loop.
+  reload once by itself to get the new interface, so the error page shows only for a moment; a page still missing
+  within half a minute after the reload, or a tab without its own storage, keeps the error page, so a tab never
+  reloads in a loop.
 - **Pairing page:** a statement line whose kind is the monthly account fee, a commission or interest (as the Erste
   export names them) suggests the fee reason; a person still saves the mark.
 - **Meeting minutes:** the attendees and the agenda items, lists of plain values, are read on the GPT path; before,

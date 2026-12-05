@@ -114,6 +114,16 @@ def test_ground_lists_wraps_rows_per_list_field():
     assert out["line_items"]["status"] == "list" and out["line_items"]["rows"][0]["status"] == "located"
 
 
+def test_ground_lists_locates_a_list_of_plain_values():
+    """318 (review): a list of plain values (the meeting minutes' agenda items, `plain_list_items`) is located by its
+    text, each value as its own row."""
+    layer = layer_of([[("Napirend:", 20)], [("1.", 20), ("Beszamolo", 40)], [("2.", 20), ("Egyebek", 40)]])
+    out = grounding.ground_lists(layer, lists={"agenda_items": ["Beszamolo", "Egyebek", ""]}, kinds={"agenda_items": {"*": "text"}})
+    rows = out["agenda_items"]["rows"]
+    assert [r["status"] for r in rows] == ["located", "located", "no_value"]
+    assert rows[0]["quote"].endswith("Beszamolo") and rows[1]["quote"].endswith("Egyebek")
+
+
 # --- recomputing the source locations of an existing run ---------------------------------------------------
 
 

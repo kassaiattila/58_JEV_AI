@@ -36,6 +36,17 @@ def test_the_cases_load_as_golden_cases_per_type(tmp_path):
     assert evals.load_synthetic_cases("viz_szamla", out_dir=tmp_path) == []
 
 
+def test_the_meeting_minutes_case_reads_back_with_its_lists(tmp_path):
+    """318 (review): the G-only pack's case is written and read back offline, its lists' values in the text."""
+    from jav.documents.pdf import read_pdf
+
+    [case] = evals.load_synthetic_cases("meeting_minutes", out_dir=tmp_path)
+    text = read_pdf(case.pdf).text
+    for value in ("Szintetikus Sportegyesület", "Minta Anna", "Példa Béla", "Az éves tagdíj meghatározása", "Egyebek"):
+        assert value in text, value
+    assert case.expected["attendee_count"] == 4
+
+
 def test_the_candidate_finder_offers_every_expected_value(tmp_path):
     for type_key in ("invoice_hu", "invoice_foreign"):
         pack = get_pack(type_key)

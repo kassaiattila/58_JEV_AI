@@ -8,22 +8,12 @@
   {
    "id": "stale-build-loop-guard",
    "file": "ui/src/staleBuild.ts",
-   "old": "  if (last === null || now - last < RELOAD_WINDOW_MS) return false;",
-   "new": "  if (last === null) return false;",
+   "old": "  if (store === null || last === null || now - last < RELOAD_WINDOW_MS) return false;",
+   "new": "  if (store === null || last === null) return false;",
    "tests": [
     "ui/src/staleBuild318.test.tsx"
    ],
    "why": "a second failure soon after is left to the error page, never a reload loop"
-  },
-  {
-   "id": "stale-build-error-kept-back",
-   "file": "ui/src/staleBuild.ts",
-   "old": "  event.preventDefault();\n  reload();",
-   "new": "  reload();",
-   "tests": [
-    "ui/src/staleBuild318.test.tsx"
-   ],
-   "why": "the error is kept from showing while the tab reloads"
   },
   {
    "id": "stale-build-no-storage",
@@ -38,8 +28,8 @@
   {
    "id": "stale-build-mark-kept",
    "file": "ui/src/staleBuild.ts",
-   "old": "    storage.setItem(RELOAD_KEY, String(now));",
-   "new": "    storage.getItem(RELOAD_KEY);",
+   "old": "    store.setItem(RELOAD_KEY, String(now));",
+   "new": "    store.getItem(RELOAD_KEY);",
    "tests": [
     "ui/src/staleBuild318.test.tsx"
    ],
@@ -54,6 +44,36 @@
     "ui/src/backupCard317.test.tsx"
    ],
    "why": "a copy skipped for a failed backup is not a second failure in the headline"
+  },
+  {
+   "id": "stale-build-blocked-storage",
+   "file": "ui/src/staleBuild.ts",
+   "old": "    return null; // the tab cannot tell a loop, so it does not reload by itself",
+   "new": "    return window.localStorage; // the tab cannot tell a loop, so it does not reload by itself",
+   "tests": [
+    "ui/src/staleBuild318.test.tsx"
+   ],
+   "why": "a tab whose storage the browser refuses does not reload by itself"
+  },
+  {
+   "id": "stale-build-cause-logged",
+   "file": "ui/src/staleBuild.ts",
+   "old": "  console.warn(\"a part of the interface could not be loaded; reloading the tab once\", (event as Event & { payload?: unknown }).payload);",
+   "new": "",
+   "tests": [
+    "ui/src/staleBuild318.test.tsx"
+   ],
+   "why": "the cause of a reload goes to the developer's log"
+  },
+  {
+   "id": "stale-build-default-session",
+   "file": "ui/src/staleBuild.ts",
+   "old": "    return window.sessionStorage;",
+   "new": "    return window.localStorage;",
+   "tests": [
+    "ui/src/staleBuild318.test.tsx"
+   ],
+   "why": "the mark is kept in the tab's own storage, not shared with other tabs"
   },
   {
    "id": "headline-tried-copy-named",

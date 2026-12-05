@@ -72,8 +72,9 @@ describe("a failed backup's headline (318, T-uto-317)", () => {
       text: `The last backup failed (${when(AT)}): a source instance is missing The copy to the second location failed: not reachable` });
   });
 
-  it("says nothing of a copy skipped for the failure, nor of no copy", () => {
-    for (const copy of [skipped, null]) {
+  it("says nothing of a copy skipped for the failure, of a copy that succeeded, nor of no copy", () => {
+    const good = { dir: "N:\\Invented\\nas\\20261205-120000", ok: true, verified: true };  // review: a good store copied
+    for (const copy of [skipped, good, null]) {
       expect(backupState(info({ ok: false, error: "integrity check failed", copy }), NOW).text).toBe(
         `The last backup failed (${when(AT)}): integrity check failed`);
     }
