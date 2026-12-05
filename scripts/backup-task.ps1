@@ -29,6 +29,7 @@ $PythonW = Join-Path $Root ".venv\Scripts\pythonw.exe"
 # error instead of reading as "not installed". The Task Scheduler's commands come from a module that does not see this
 # script's error preference, so each call says -ErrorAction Stop itself; remove, status and run act on the task the
 # lookup found, passed on as it is (given only a name, the commands would look it up again in every folder).
+# scripts\autostart-task.ps1 holds the same lookup and the same "never run" line; change them together.
 function Get-Task {
     try { Get-ScheduledTask -TaskName $TaskName -TaskPath "\" -ErrorAction Stop }
     catch { if ($_.FullyQualifiedErrorId -like "CmdletizationQuery_NotFound*") { return $null }; throw }
@@ -67,6 +68,8 @@ switch ($Action) {
         if ($null -eq $task) { throw "Not installed: '$TaskName' (run: .\scripts\backup-task.ps1 install)" }
         # while it still runs, the Task Scheduler drops a new run without an error (IgnoreNew)
         if ("$($task.State)" -eq "Running") { Write-Output "Already running: '$TaskName' (result: store\backups\backup-status.json)."; return }
+        # 315 review: a disabled task would not run, whatever the start answers
+        if ("$($task.State)" -eq "Disabled") { throw "Disabled: '$TaskName' (enable it in the Task Scheduler, or: .\scripts\backup-task.ps1 install)" }
         $task | Start-ScheduledTask -ErrorAction Stop
         Write-Output "Started: '$TaskName' (result: store\backups\backup-status.json)."
     }

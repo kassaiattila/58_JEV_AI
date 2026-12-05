@@ -176,6 +176,26 @@
    "why": "a run while it runs starts nothing"
   },
   {
+   "id": "backup-disabled-refused",
+   "file": "scripts/backup-task.ps1",
+   "old": "if (\"$($task.State)\" -eq \"Disabled\") { throw",
+   "new": "if (\"$($task.State)\" -eq \"Off\") { throw",
+   "tests": [
+    "tests/test_backup_task_315.py"
+   ],
+   "why": "a run of a disabled task is refused, not said started (315 review)"
+  },
+  {
+   "id": "autostart-disabled-refused",
+   "file": "scripts/autostart-task.ps1",
+   "old": "if (\"$($task.State)\" -eq \"Disabled\") { throw",
+   "new": "if (\"$($task.State)\" -eq \"Off\") { throw",
+   "tests": [
+    "tests/test_autostart_task_314.py"
+   ],
+   "why": "a run of a disabled task is refused, not said started (315 review)"
+  },
+  {
    "id": "backup-never-run",
    "file": "scripts/backup-task.ps1",
    "old": "if ($info.LastTaskResult -eq 267011) { \"never run\" }",
@@ -304,6 +324,16 @@
     "tests/test_golden_disputes_313.py"
    ],
    "why": "an estimate without the type step goes ahead"
+  },
+  {
+   "id": "estimate-check-not-case-list",
+   "file": "jav/evals/jev_estimate.py",
+   "old": "if any(step.partition(\":\")[0] == \"detect-golden\" for step in steps):",
+   "new": "if any(step.startswith(\"detect\") for step in steps):",
+   "tests": [
+    "tests/test_golden_disputes_313.py"
+   ],
+   "why": "a case-list estimate goes ahead (315 review)"
   },
   {
    "id": "disputes-pair-duplicate",

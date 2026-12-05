@@ -174,6 +174,8 @@ def test_remove_and_run_act_only_on_an_installed_task(tmp_path) -> None:
     # review round 2: a run while the task still runs would be dropped by the Task Scheduler (IgnoreNew); it is said
     busy = _run(tmp_path, root, "run", STANDIN_TASK=str(root), STANDIN_STATE="Running")
     assert busy["calls"] == ["get"] and busy["out"] == [f"Already running: '{NAME}' (log: {root / 'runs' / 'dev' / 'autostart.log'})."]
+    disabled = _run(tmp_path, root, "run", STANDIN_TASK=str(root), STANDIN_STATE="Disabled")  # 315 review: no false "Started"
+    assert disabled["calls"] == ["get"] and disabled["out"][-1].startswith(f"ERROR: Disabled: '{NAME}'")
 
 
 @windows_powershell

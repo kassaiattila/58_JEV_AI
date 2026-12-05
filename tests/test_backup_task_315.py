@@ -120,6 +120,8 @@ def test_remove_and_run_act_on_the_found_task_only(tmp_path) -> None:
     assert started["calls"] == ["get", f"start:\\{NAME}"] and started["out"] == [f"Started: '{NAME}' ({RESULT})."]
     busy = _run(tmp_path, root, "run", STANDIN_TASK=str(root), STANDIN_STATE="Running")
     assert busy["calls"] == ["get"] and busy["out"] == [f"Already running: '{NAME}' ({RESULT})."]
+    disabled = _run(tmp_path, root, "run", STANDIN_TASK=str(root), STANDIN_STATE="Disabled")  # review: no false "Started"
+    assert disabled["calls"] == ["get"] and disabled["out"][-1].startswith(f"ERROR: Disabled: '{NAME}'")
 
 
 def test_the_script_is_ascii_for_windows_powershell() -> None:

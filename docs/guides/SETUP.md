@@ -55,7 +55,7 @@ limit. Install it from the folder the live service runs from (a linked worktree 
 
 ```powershell
 .\scripts\autostart-task.ps1 install   # at the signed-in user's logon; a service already running is left as it is
-.\scripts\autostart-task.ps1 status    # its state, last run, result code and the folder it starts (dev.ps1 status says it too)
+.\scripts\autostart-task.ps1 status    # its state, last run and result code ("never run" before its first run), the folder it starts (dev.ps1 status says it too)
 .\scripts\autostart-task.ps1 run       # run it now, for a test
 .\scripts\autostart-task.ps1 remove    # delete the task
 ```

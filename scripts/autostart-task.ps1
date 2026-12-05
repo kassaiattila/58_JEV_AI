@@ -1,7 +1,7 @@
 # The local service and its workers started at the user's logon, by the Windows Task Scheduler (314, the owner's request
 # of 2026-12-05: after a restart of the machine nothing ran until someone started it by hand).
 #   .\scripts\autostart-task.ps1 install   # at the signed-in user's logon (after a short wait), hidden: dev.ps1 start
-#   .\scripts\autostart-task.ps1 status    # the task's state, last run, result code and the folder it starts
+#   .\scripts\autostart-task.ps1 status    # the task's state, last run, result code (or: never run), the folder it starts
 #   .\scripts\autostart-task.ps1 run       # run it now through the Task Scheduler (to try it; a running service stays)
 #   .\scripts\autostart-task.ps1 remove    # delete the task
 #   .\scripts\autostart-task.ps1 logon     # what the task runs: dev.ps1 start, its output and any error into the log
@@ -30,6 +30,7 @@ $Log = Join-Path $Root "runs\dev\autostart.log"
 # failed lookup (the service down, access denied, the command itself missing, whose error is "not found" too) stops
 # with its error instead of reading as "not installed". The Task Scheduler's commands come from a module that does
 # not see this script's error preference, so each call says -ErrorAction Stop itself.
+# 315: scripts\backup-task.ps1 holds the same lookup and the same "never run" line; change them together.
 function Get-Task {
     try { Get-ScheduledTask -TaskName $TaskName -TaskPath "\" -ErrorAction Stop }
     catch { if ($_.FullyQualifiedErrorId -like "CmdletizationQuery_NotFound*") { return $null }; throw }
@@ -86,6 +87,8 @@ switch ($Action) {
         if ($null -eq $task) { throw "Not installed: '$TaskName' (run: .\scripts\autostart-task.ps1 install)" }
         # review: while it still runs, the Task Scheduler drops a new run without an error (IgnoreNew)
         if ("$($task.State)" -eq "Running") { Write-Output "Already running: '$TaskName' (log: $Log)."; return }
+        # 315 review: a disabled task would not run, whatever the start answers
+        if ("$($task.State)" -eq "Disabled") { throw "Disabled: '$TaskName' (enable it in the Task Scheduler, or: .\scripts\autostart-task.ps1 install)" }
         $task | Start-ScheduledTask -ErrorAction Stop
         Write-Output "Started: '$TaskName' (log: $Log; then: .\scripts\dev.ps1 status)."
     }
