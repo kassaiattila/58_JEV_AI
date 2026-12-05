@@ -1,0 +1,79 @@
+{
+ "meta": {
+  "stage": "317",
+  "branch": "bundle-317",
+  "note": "The backup card's mixed case and failed Back up now; its agreement with the service."
+ },
+ "breakages": [
+  {
+   "id": "mixed-case-unset-said",
+   "file": "ui/src/views/settings/BackupPanel.tsx",
+   "old": "    + (unset ? ` ${t(\"{{n}} more it left out are not set",
+   "new": "    + (false ? ` ${t(\"{{n}} more it left out are not set",
+   "tests": [
+    "ui/src/backupCard317.test.tsx"
+   ],
+   "why": "a mixed case says the folders no longer set"
+  },
+  {
+   "id": "mixed-case-unset-said-312",
+   "file": "ui/src/views/settings/BackupPanel.tsx",
+   "old": "    + (unset ? ` ${t(\"{{n}} more it left out are not set",
+   "new": "    + (false ? ` ${t(\"{{n}} more it left out are not set",
+   "tests": [
+    "ui/src/visibleBundle312.test.tsx"
+   ],
+   "why": "the 312 mixed case follows"
+  },
+  {
+   "id": "failed-backup-says-failed",
+   "file": "ui/src/views/settings/BackupPanel.tsx",
+   "old": "      const head = !m.ok ? t(\"The backup failed: {{error}}\"",
+   "new": "      const head = false ? t(\"The backup failed: {{error}}\"",
+   "tests": [
+    "ui/src/backupCard317.test.tsx"
+   ],
+   "why": "a failed Back up now is said as failed"
+  },
+  {
+   "id": "copy-failure-named",
+   "file": "ui/src/views/settings/BackupPanel.tsx",
+   "old": "(copyFailed ? ` ${t(\"The copy to the second location failed: {{error}}\"",
+   "new": "(false ? ` ${t(\"The copy to the second location failed: {{error}}\"",
+   "tests": [
+    "ui/src/backupCard317.test.tsx"
+   ],
+   "why": "a failed copy is named after the backup"
+  },
+  {
+   "id": "failure-shown-as-error",
+   "file": "ui/src/views/settings/BackupPanel.tsx",
+   "old": "      setMsg({ error: !m.ok || copyFailed,",
+   "new": "      setMsg({ error: !m.ok,",
+   "tests": [
+    "ui/src/backupCard317.test.tsx"
+   ],
+   "why": "a failed copy is shown as an error"
+  },
+  {
+   "id": "copy-failure-error-text",
+   "file": "ui/src/views/settings/BackupPanel.tsx",
+   "old": "{ error: m.copy?.error ?? \"\" }",
+   "new": "{ error: \"\" }",
+   "tests": [
+    "ui/src/backupCard317.test.tsx"
+   ],
+   "why": "the copy's error is quoted"
+  },
+  {
+   "id": "part-is-the-service-s",
+   "file": "jav/runtime/backup.py",
+   "old": "PART = \".part\"",
+   "new": "PART = \".partial\"",
+   "tests": [
+    "tests/test_visible_bundle_312.py"
+   ],
+   "why": "the card's leftover suffix is the service's"
+  }
+ ]
+}
