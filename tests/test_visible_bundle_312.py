@@ -97,7 +97,8 @@ def test_the_command_claims_nothing_when_it_did_not_look(monkeypatch, capsys) ->
 
 
 def test_the_card_names_the_archives_the_service_names() -> None:
-    """Review (rules F1): the card tells which archive to unpack; its names are the service's."""
+    """Review (rules F1): the card tells which archive to unpack; its names are the service's. 317 (the 312 review):
+    an agreement check - the card cannot import the service's constants, so its source line is read and matched."""
     line = next(x for x in CARD.read_text(encoding="utf-8").splitlines() if "kind.startsWith(" in x)
     assert re.search(r'kind\.startsWith\("([^"]+)"\) \? "([^"]+)" : "([^"]+)"', line).groups() == (
         backup.NATIVE_KIND_PREFIX, backup.NATIVE_ANSWERS_ARCHIVE, backup.ANSWERS_ARCHIVE)
@@ -105,6 +106,7 @@ def test_the_card_names_the_archives_the_service_names() -> None:
 
 
 def test_the_card_tells_a_leftover_by_the_service_s_suffix() -> None:
-    """Review (rules F1): a stopped backup's leftover is named as the service renames it before removing it."""
+    """Review (rules F1): a stopped backup's leftover is named as the service names it: a removal's rename and a
+    copy's working name. 317 (the 312 review): an agreement check, both suffixes the service's own constants."""
     line = next(x for x in CARD.read_text(encoding="utf-8").splitlines() if "const leftover = " in x)
-    assert f'name.endsWith("{backup.REMOVING}")' in line and 'name.endsWith(".part")' in line
+    assert f'name.endsWith("{backup.REMOVING}")' in line and f'name.endsWith("{backup.PART}")' in line

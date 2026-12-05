@@ -45,11 +45,30 @@ describe("the backup card in a mixed case", () => {
   });
 });
 
+describe("the headline's order (the 312 review, 5th round)", () => {
+  const lost = { answers_lost: { jev: "20261204-120000" }, answers_unsure: ["20261202-120000"] };
+
+  it("puts a backup too old before the saved answers gone or unreadable", () => {
+    const old = "2026-12-03T12:00:00";
+    expect(backupState(info({ created_at: old, ...lost }), NOW).text).toBe(
+      "The last successful backup was made 48 hours ago; the daily backup is probably not running.");
+  });
+
+  it("puts a failed copy to the second location before the saved answers gone or unreadable", () => {
+    const failed = { dir: "N:\\Invented\\nas\\20261205-120000", ok: false, verified: false, error: "not reachable" };
+    expect(backupState(info({ copy: failed, ...lost }), NOW).text).toBe(
+      `The local backup is fine (${when(AT)}), but the copy to the second location failed: not reachable`);
+  });
+});
+
+// a failed backup's copy as the service sends it: skipped, without a folder (backup.scheduled)
+const SKIPPED = { dir: null, ok: false, verified: false, skipped: true, error: "skipped: the local backup failed its integrity check" };
+
 describe("Back up now", () => {
   it("says a failed backup as failed, with its error", async () => {
     vi.spyOn(api, "backupStatus").mockResolvedValue(info());
     vi.spyOn(api, "backupNow").mockResolvedValue({ created_at: AT, ok: false, error: "integrity check failed: jav.sqlite",
-      dir: "store\\backups\\20261205-123000", copy: null });
+      dir: "store\\backups\\20261205-123000", copy: SKIPPED });
     render(<BackupPanel />);
     fireEvent.click(await screen.findByRole("button", { name: "Back up now" }));
     const said = await screen.findByText("The backup failed: integrity check failed: jav.sqlite");
