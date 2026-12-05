@@ -495,7 +495,8 @@ def cmd_backup(args: argparse.Namespace) -> int:
     if copy:
         print(f"Copy: {copy['dir']} - " + ("checked" if copy["ok"] else f"ERROR: {copy.get('error')}"))
     for w in m.get("warnings", []):  # 286: a further folder left out is said, with where its last good copy is
-        kept = f"; its newest good copy stays in {w['last_good']}" if w.get("last_good") else ""
+        kept = (f"; its newest good copy stays in {w['last_good']}" if w.get("last_good")
+                else "; no earlier backup holds a copy of it")  # 312: said either way
         print(f"warning: {w['folder']} was left out: {w['detail']}{kept}")
     if m.get("warnings"):
         print(backup.EXTRA_DOCS_FIX)

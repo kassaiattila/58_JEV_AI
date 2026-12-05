@@ -595,7 +595,8 @@ def test_a_failed_copy_or_backup_outranks_a_warning_in_the_exit_code(db, monkeyp
     blocked.write_text("a file where the second location should be", encoding="utf-8")
     assert main(["backup", "--out", str(db / "local"), "--with-docs", "--copy-to", str(blocked)]) == 2
     lines = capsys.readouterr().out.splitlines()
-    assert f"warning: {db / 'gone'} was left out: the folder is missing" in lines  # no kept copy to name
+    assert (f"warning: {db / 'gone'} was left out: the folder is missing; no earlier backup holds a copy of it"
+            in lines)  # 312: no kept copy, and the line says so
     monkeypatch.setattr(backup, "_integrity", lambda conn: "*** in database main ***")
     assert main(["backup", "--out", str(db / "local"), "--with-docs"]) == 1
 

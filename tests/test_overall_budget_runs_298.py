@@ -159,16 +159,16 @@ def test_two_budgets_opened_at_the_same_moment_are_checked_one_after_the_other(w
     with store.connect(store.STORE_PATH) as c:
         _run(c, wp, "run-x", "queued")
         _run(c, wp, "run-y", "queued")
-    real, first_read = ob.left, threading.Event()
+    real, first_read = ob.room, threading.Event()  # 312: the check reads what is left and what the runs hold
 
-    def slow_left(budget):
+    def slow_room(budget):
         room = real(budget)
         if not first_read.is_set():
             first_read.set()
             time.sleep(0.5)  # the second opening starts meanwhile
         return room
 
-    monkeypatch.setattr(ob, "left", slow_left)
+    monkeypatch.setattr(ob, "room", slow_room)
     outcome: dict[str, str] = {}
 
     def open_one(scope: str) -> None:

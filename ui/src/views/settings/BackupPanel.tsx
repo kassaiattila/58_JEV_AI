@@ -2,9 +2,11 @@
 // the latest backup, the copy made to the second location (NAS), a warning if the latest successful backup is too old,
 // and „Mentés most” (Back up now). The daily backup is started by Windows Task Scheduler (scripts\backup-task.ps1);
 // a failure does not stay silent here. 286 (the owner's request of 2026-12-01): a further folder the backup leaves out
-// (a wrongly typed path, say) is a warning with its reason and the fix, checked before the next backup too.
+// (a wrongly typed path, say) is a warning with its reason and the fix, checked before the next backup too. 312 (the
+// owner's decision of 2026-12-05): a kind of saved answer gone (and the backup kept for it), an old backup that could
+// not be removed and a local settings file that cannot be read are shown here too.
 import { useState } from "react";
-import { api, ApiError, type BackupInfo, type FolderProblem } from "../../api";
+import { api, ApiError, type BackupInfo, type BackupKept, type FolderProblem } from "../../api";
 import { Icon } from "../../components/Icon";
 import { useLoad } from "../../hooks";
 import { t, useLocale } from "../../i18n";
@@ -19,12 +21,41 @@ export function backupState(info: BackupInfo, now: Date = new Date()): { level: 
   const maxAge = info.config.max_age_hours ?? 36;
   if (ageH > maxAge) return { level: "warn", text: t("The last successful backup was made {{hours}} hours ago; the daily backup is probably not running.", { hours: Math.floor(ageH) }) };
   if (s.copy && !s.copy.ok) return { level: "warn", text: t("The local backup is fine ({{when}}), but the copy to the second location failed: {{error}}", { when: when(s.created_at), error: s.copy.error ?? "" }) };
-  const failing = furtherFolders(info).filter((f) => !f.ok).length;
+  const lost = lostAnswers(info).length;  // 312: a kind of saved answer gone, here or at the second location
+  if (lost) return { level: "warn", text: t("The backup is done ({{when}}), but {{n}} kind(s) of saved answers are gone; below is which backup still holds them.", { when: when(s.created_at), n: lost }) };
+  const further = furtherFolders(info);
+  const failing = further.filter((f) => !f.ok).length;
   const left = s.warnings?.length ?? 0;
   if (left && failing) return { level: "warn", text: t("The backup is done ({{when}}), but it left out {{n}} further folder(s); below is how to fix it.", { when: when(s.created_at), n: left }) };
-  if (left) return { level: "warn", text: t("The last backup ({{when}}) left out {{n}} further folder(s); the setting is right now, so the next backup will take them.", { when: when(s.created_at), n: left }) };
+  // 312 (T-mentes-kartya-szoveg-286): a left-out folder no longer set (or no further folder backed up now) is not
+  // taken by the next backup either; an older service without the check is read as before
+  const unset = info.extra_docs ? (s.warnings ?? []).filter((w) => !further.some((f) => f.folder === w.folder)).length : 0;
+  if (left && unset === left) return { level: "warn", text: t("The last backup ({{when}}) left out {{n}} further folder(s); they are not set to be backed up now, so the next backup will not take them.", { when: when(s.created_at), n: left }) };
+  if (left) return { level: "warn", text: t("The last backup ({{when}}) left out {{n}} further folder(s); the setting is right now, so the next backup will take them.", { when: when(s.created_at), n: left - unset }) };
   if (failing) return { level: "warn", text: t("The last backup is fine ({{when}}), but the next one will leave out {{n}} further folder(s); below is how to fix it.", { when: when(s.created_at), n: failing }) };
   return { level: "ok", text: t("Last backup: {{when}}", { when: when(s.created_at) }) };
+}
+
+/** 312: a kind of saved answer gone, with the backup still holding it, here or at the second location. */
+export interface LostAnswer { kind: string; holder: string; second: boolean }
+
+/** 312: the kinds of saved answer the latest backup found gone (292, 305: the native reading's under `native/`). */
+export function lostAnswers(info: BackupInfo): LostAnswer[] {
+  const s = info.status;
+  const of = (kept: BackupKept | null | undefined, second: boolean) =>
+    Object.entries(kept?.answers_lost ?? {}).map(([kind, holder]) => ({ kind, holder, second }));
+  return s?.ok ? [...of(s, false), ...of(s.copy, true)] : [];
+}
+
+/** 312: the backup archive that holds a kind of saved answer, as the service names it (`backup.archive_of_kind`). */
+export function archiveOf(kind: string): string {
+  return kind.startsWith("native/") ? "native-answers.zip" : "answer-cache.zip";
+}
+
+/** 312: a backup's name in code type, on one line, inside a translated sentence with one {{dir}}. */
+function WithDir({ text, dir }: { text: string; dir: string }) {
+  const [before, after] = text.split("{{dir}}");
+  return <>{before}<span className="mono nowrap">{dir}</span>{after}</>;
 }
 
 /** 286: one further folder as the card shows it. */
@@ -77,8 +108,10 @@ export function BackupPanel() {
     try {
       const m = await api.backupNow();
       const left = m.warnings?.length ?? 0;  // 286: done, with a further folder left out
+      const gone = Object.keys(m.answers_lost ?? {}).length + Object.keys(m.copy?.answers_lost ?? {}).length;  // 312
       setMsg({ error: !m.ok || (m.copy != null && !m.copy.ok),
-        text: t("Backup done: {{dir}}", { dir: m.dir }) + (left ? ` ${t("{{n}} further folder(s) were left out.", { n: left })}` : "") });
+        text: t("Backup done: {{dir}}", { dir: m.dir }) + (left ? ` ${t("{{n}} further folder(s) were left out.", { n: left })}` : "")
+          + (gone ? ` ${t("{{n}} kind(s) of saved answers are gone; see below.", { n: gone })}` : "") });
     } catch (e) {
       setMsg({ error: true, text: (e as ApiError).message });
     } finally {
@@ -92,7 +125,14 @@ export function BackupPanel() {
   const size = s?.files?.reduce((sum, f) => sum + f.bytes, 0) ?? 0;
   const conf = b.data?.config;
   const further = b.data ? furtherFolders(b.data) : [];
-  const [fixBefore, fixAfter] = t("To fix it, correct the {{key}} line in the local settings file (.env): each folder must exist and be readable whole, the folders separated by a semicolon (;). Check it at once, without a restart, with {{cmd}}. Until then the backup leaves the folder out and keeps its newest good copy.").split("{{key}}");
+  // 312 (T-mentes-kartya-szoveg-286): "keeps its newest good copy" only where an earlier backup holds one
+  const keptCopy = further.some((f) => !f.ok && f.lastGood);
+  const [fixBefore, fixAfter] = (keptCopy
+    ? t("To fix it, correct the {{key}} line in the local settings file (.env): each folder must exist and be readable whole, the folders separated by a semicolon (;). Check it at once, without a restart, with {{cmd}}. Until then the backup leaves the folder out and keeps its newest good copy.")
+    : t("To fix it, correct the {{key}} line in the local settings file (.env): each folder must exist and be readable whole, the folders separated by a semicolon (;). Check it at once, without a restart, with {{cmd}}. Until then the backup leaves the folder out; no earlier backup holds a copy of it.")).split("{{key}}");
+  const lost = b.data ? lostAnswers(b.data) : [];
+  const unsure = s?.ok ? [...(s.answers_unsure ?? []).map((n) => ({ name: n, second: false })), ...(s.copy?.answers_unsure ?? []).map((n) => ({ name: n, second: true }))] : [];
+  const stuck = s?.ok ? [...(s.not_removed ?? []).map((n) => ({ name: n, second: false })), ...(s.copy?.not_removed ?? []).map((n) => ({ name: n, second: true }))] : [];
   const [cmdBefore, cmdAfter] = (fixAfter ?? "").split("{{cmd}}");
   return (
     <section className="card wide" aria-label={t("Database backup")}>
@@ -103,6 +143,12 @@ export function BackupPanel() {
         </button>
       </div>
       {b.error ? <p className="notice error">{b.error.message}</p> : null}
+      {b.data?.settings_error ? (
+        <p className="notice error">
+          <span className="status s-failed">{t("Error")}</span>{" "}
+          {t("The local settings file cannot be read, so the next daily backup will not start: {{error}}", { error: b.data.settings_error })}
+        </p>
+      ) : null}
       {state ? (
         <p role="status" className={state.level === "ok" ? "" : state.level === "error" ? "notice error" : "notice"}>
           <span className={`status ${state.level === "ok" ? "s-done" : state.level === "error" ? "s-failed" : "s-warn"}`}>
@@ -118,6 +164,43 @@ export function BackupPanel() {
               <dt>{t("Copy")}</dt>
               <dd className="mono small">{s.copy ? `${s.copy.dir} — ${s.copy.ok ? t("verified") : t("did not succeed")}` : t("not configured")}</dd>
               <dt>{t("Internal documents")}</dt><dd className="small">{b.data ? docsLine(b.data) : ""}</dd>
+            </>
+          ) : null}
+          {lost.length || unsure.length ? (
+            <>
+              <dt>{t("Saved answers")}</dt>
+              <dd className="small">
+                {lost.map((l) => (
+                  <div key={`${l.second}-${l.kind}`} className="further-folder">
+                    <span className="status s-warn">{t("Gone")}</span>{" "}
+                    <span className="mono">{l.kind}</span>{" — "}
+                    <WithDir dir={l.holder} text={l.second
+                      ? t("at the second location, the backup {{dir}} still holds them and is kept from pruning; unpack its {{archive}} into the answers' folder.", { archive: archiveOf(l.kind) })
+                      : t("the backup {{dir}} still holds them and is kept from pruning; unpack its {{archive}} into the answers' folder.", { archive: archiveOf(l.kind) })} />
+                  </div>
+                ))}
+                {unsure.map((u) => (
+                  <div key={`${u.second}-${u.name}`} className="further-folder">
+                    <span className="status s-warn">{t("Cannot be read now")}</span>{" "}
+                    <WithDir dir={u.name} text={u.second
+                      ? t("The saved answers of the backup {{dir}} at the second location could not be read now; it is kept from pruning while it cannot be read.")
+                      : t("The saved answers of the backup {{dir}} could not be read now; it is kept from pruning while it cannot be read.")} />
+                  </div>
+                ))}
+              </dd>
+            </>
+          ) : null}
+          {stuck.length ? (
+            <>
+              <dt>{t("Not removed")}</dt>
+              <dd className="small">
+                {stuck.map((n) => (
+                  <div key={`${n.second}-${n.name}`}>
+                    <span className="mono nowrap">{n.name}</span>{" "}
+                    <span className="muted">— {n.second ? t("at the second location; a file in it is open, a later backup tries again") : t("a file in it is open; a later backup tries again")}</span>
+                  </div>
+                ))}
+              </dd>
             </>
           ) : null}
           <dt>{t("Further folders")}</dt>

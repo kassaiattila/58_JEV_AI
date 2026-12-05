@@ -408,6 +408,13 @@ def _row(budget_id: str, active: Any, spent: dict[tuple[str, bool], Decimal], el
 def left(budget_id: str) -> Decimal | None:
     """What is left of the budget's overall budget; None when none is set, when checks do not apply now
     (`not_counted`, no work store), or for a name the registry does not know as a budget."""
+    return room(budget_id)[0]
+
+
+def room(budget_id: str) -> tuple[Decimal | None, Decimal]:
+    """312 (T-keret-uto-299): what is left (as `left`) and what the queued and running runs hold of the overall budget
+    (their budgets not spent yet, already taken from what is left), so a refusal can say that part frees up."""
     if not counted() or budget_id not in budget_ids():
-        return None
-    return status(budget_id)[0]["left_usd"]
+        return None, Decimal(0)
+    row = status(budget_id)[0]
+    return row["left_usd"], row["reserved_for_runs_usd"]
