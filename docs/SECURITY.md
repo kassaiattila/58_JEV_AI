@@ -179,7 +179,7 @@ The repository is private and has a single maintainer. Report security issues di
 | Protection | Code | Setting | Test |
 |---|---|---|---|
 | email receiver | `jav/domains/email/ingest_server.py`: `_authorized()` (`Authorization: Bearer`, `hmac.compare_digest`), `_from_browser()`, `_read()` (`Content-Length` required, `MAX_BODY_BYTES` = 2 MB), `validate_payload()`, `safe_mailbox_dir()`, `host_path()` (an attachment path is refused by its text, before anything resolves it, unless the rest after `/data/` is a plain relative path; `jav/core/path_text.py`, whose network-path rule the email loader's `_allowed_attachment()` shares, so neither can start an outgoing SMB connection); `make_server()` binds only to `127.0.0.1` | `JAV_INGEST_TOKEN` or `--token`, otherwise `new_key()` (`secrets.token_hex(24)`; a configured key beginning with a dash is refused at start-up, `IngestKeyError`) | `tests/test_ingest_security.py`, `tests/test_container_path_167.py`, `tests/test_attachment_unc_153.py`, `tests/test_ingest_key_284.py` |
-| mailbox download | `jav/domains/email/mailbox.py` `fetch()`: one-time key, temporary receiver on a free port; `MailboxRequest` (`_ACCOUNT`, `_FOLDER` patterns, `extra="forbid"`) | – | `tests/test_mailbox.py` |
+| mailbox download | `jav/domains/email/mailbox.py` `fetch()`: one-time key, temporary receiver on a free port held for itself alone on Windows (exclusive port use: another local socket cannot bind it and take the key); `MailboxRequest` (`_ACCOUNT`, `_FOLDER` patterns, `extra="forbid"`) | – | `tests/test_mailbox.py`, `tests/test_ingest_own_port_316.py` |
 
 **GitHub and backup:**
 
