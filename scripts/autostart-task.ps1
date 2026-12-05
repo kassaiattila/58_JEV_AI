@@ -76,7 +76,9 @@ switch ($Action) {
         if ($null -eq $task) { Write-Output "Not installed: '$TaskName' (install: .\scripts\autostart-task.ps1 install)."; return }
         $info = $task | Get-ScheduledTaskInfo -ErrorAction Stop
         $folder = Get-StartFolder $task
-        Write-Output ("{0}: {1}; last run {2} (result {3}); starts {4}" -f $TaskName, $task.State, $info.LastRunTime, $info.LastTaskResult, $folder)
+        # 315: the Task Scheduler's "has not run yet" (0x41303) with its placeholder time is said as such
+        $last = if ($info.LastTaskResult -eq 267011) { "never run" } else { "last run {0} (result {1})" -f $info.LastRunTime, $info.LastTaskResult }
+        Write-Output ("{0}: {1}; {2}; starts {3}" -f $TaskName, $task.State, $last, $folder)
         if ($folder -ne $Root) { Write-Output "warning: it starts $folder, not this folder ($Root)" }
     }
     "run" {

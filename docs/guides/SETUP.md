@@ -191,14 +191,14 @@ the backup. Without a second location, the backup stays local; if the location i
 
 ```powershell
 .\scripts\backup-task.ps1 install   # entry in Windows Task Scheduler (daily at 12:00; a missed run starts at the next logon or start-up)
-.\scripts\backup-task.ps1 status    # last and next run, result code
-.\scripts\backup-task.ps1 run       # run it now, for a test
+.\scripts\backup-task.ps1 status    # last and next run, result code ("never run" before its first run)
+.\scripts\backup-task.ps1 run       # run it now, for a test (a backup still running is said, not started again)
 .\scripts\backup-task.ps1 remove    # delete the scheduled task
 python -m jav.cli backup --scheduled # the same by hand: local backup + verified copy to the second location
 python -m jav.cli backup --copy-to D:\Backup   # a one-off backup to any second location
 ```
 
-The result code is 0 if everything is fine, 1 if the local backup failed, and 2 if the local backup is fine but the copy failed (for example, the second location is not reachable). The result of every run goes to `store\backups\backup-status.json`; the user interface shows the state from this file and warns if the last successful backup is older than 36 hours. The task runs as the logged-in user, without a window. If the integrity check of a backup fails, no older backup is deleted and nothing is copied to the second location; the folder of the failed backup is kept for inspection and does not count towards the retention.
+The result code is 0 if everything is fine, 1 if the local backup failed, and 2 if the local backup is fine but the copy failed (for example, the second location is not reachable). The result of every run goes to `store\backups\backup-status.json`; the user interface shows the state from this file and warns if the last successful backup is older than 36 hours. The task runs as the logged-in user, without a window. The script reads only the Task Scheduler's own "not found" as "not installed": another failed call (the Task Scheduler service not running, access denied) stops with its error. If the integrity check of a backup fails, no older backup is deleted and nothing is copied to the second location; the folder of the failed backup is kept for inspection and does not count towards the retention.
 
 **Flow-state store:** the worker saves the flow state after every step (`store\burr_state.sqlite`). For a finished item only the last state is kept, because only that is needed to resume. A store that still holds the states of every step can be thinned and compacted once:
 
