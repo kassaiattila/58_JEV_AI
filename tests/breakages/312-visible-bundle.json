@@ -28,7 +28,7 @@
   {
    "id": "card-lost-headline",
    "file": "ui/src/views/settings/BackupPanel.tsx",
-   "old": "  const lost = new Set(lostAnswers(info).map((l) => l.kind)).size;\n",
+   "old": "  const lost = kept.goneKinds;\n",
    "new": "  const lost = 0;\n",
    "tests": [
     "ui/src/visibleBundle312.test.tsx"
@@ -58,8 +58,8 @@
   {
    "id": "card-unsure-rows",
    "file": "ui/src/views/settings/BackupPanel.tsx",
-   "old": "[...(s.answers_unsure ?? []).map((n) => ({ name: n, second: false }))",
-   "new": "[...([] as string[]).map((n) => ({ name: n, second: false }))",
+   "old": "unsure: names((p) => p.answers_unsure)",
+   "new": "unsure: names(() => [])",
    "tests": [
     "ui/src/visibleBundle312.test.tsx"
    ],
@@ -68,8 +68,8 @@
   {
    "id": "card-not-removed-rows",
    "file": "ui/src/views/settings/BackupPanel.tsx",
-   "old": "[...(s.not_removed ?? []).map((n) => ({ name: n, second: false }))",
-   "new": "[...([] as string[]).map((n) => ({ name: n, second: false }))",
+   "old": "stuck: names((p) => p.not_removed)",
+   "new": "stuck: names(() => [])",
    "tests": [
     "ui/src/visibleBundle312.test.tsx"
    ],
@@ -128,32 +128,12 @@
   {
    "id": "card-lost-second-location",
    "file": "ui/src/views/settings/BackupPanel.tsx",
-   "old": "[...of(s, false), ...of(s.copy, true)]",
-   "new": "[...of(s, false)]",
+   "old": "= [[run, false], [run.copy, true]];",
+   "new": "= [[run, false]];",
    "tests": [
     "ui/src/visibleBundle312.test.tsx"
    ],
-   "why": "the kinds of saved answers gone at the second location are counted"
-  },
-  {
-   "id": "card-failed-backup-answers",
-   "file": "ui/src/views/settings/BackupPanel.tsx",
-   "old": "  return s ? [...of(s, false)",
-   "new": "  return s?.ok ? [...of(s, false)",
-   "tests": [
-    "ui/src/visibleBundle312.test.tsx"
-   ],
-   "why": "a failed backup's gone saved answers are shown"
-  },
-  {
-   "id": "card-failed-backup-stuck",
-   "file": "ui/src/views/settings/BackupPanel.tsx",
-   "old": "  const stuck = s ? [",
-   "new": "  const stuck = s?.ok ? [",
-   "tests": [
-    "ui/src/visibleBundle312.test.tsx"
-   ],
-   "why": "a failed backup's old backups not removed are shown"
+   "why": "what the second location recorded is read (gone and unreadable answers, backups not removed)"
   },
   {
    "id": "card-latest-took-folder",
@@ -208,8 +188,8 @@
   {
    "id": "back-up-now-second-location",
    "file": "ui/src/views/settings/BackupPanel.tsx",
-   "old": ", ...Object.keys(m.copy?.answers_lost ?? {})]).size;",
-   "new": "]).size;",
+   "old": "      const gone = kept.goneKinds;",
+   "new": "      const gone = kept.lost.filter((l) => !l.second).length;",
    "tests": [
     "ui/src/visibleBundle312.test.tsx"
    ],
@@ -298,8 +278,8 @@
   {
    "id": "card-unread-headline",
    "file": "ui/src/views/settings/BackupPanel.tsx",
-   "old": "  const unread = (s.answers_unsure?.length ?? 0) + (s.copy?.answers_unsure?.length ?? 0);",
-   "new": "  const unread = s.answers_unsure?.length ?? 0;",
+   "old": "  const unread = kept.unsure.length;\n  if (unread)",
+   "new": "  const unread = 0;\n  if (unread)",
    "tests": [
     "ui/src/visibleBundle312.test.tsx"
    ],
@@ -318,22 +298,12 @@
   {
    "id": "back-up-now-unread",
    "file": "ui/src/views/settings/BackupPanel.tsx",
-   "old": "      const unread = (m.answers_unsure?.length ?? 0) + (m.copy?.answers_unsure?.length ?? 0);",
+   "old": "      const unread = kept.unsure.length;",
    "new": "      const unread = 0;",
    "tests": [
     "ui/src/visibleBundle312.test.tsx"
    ],
    "why": "Back up now says the backups whose saved answers could not be read"
-  },
-  {
-   "id": "card-failed-backup-unsure",
-   "file": "ui/src/views/settings/BackupPanel.tsx",
-   "old": "  const unsure = s ? [",
-   "new": "  const unsure = s?.ok ? [",
-   "tests": [
-    "ui/src/visibleBundle312.test.tsx"
-   ],
-   "why": "a failed backup's unreadable saved answers are shown"
   },
   {
    "id": "card-list-on-lost-alone",
@@ -368,12 +338,22 @@
   {
    "id": "card-one-kind-counted-once",
    "file": "ui/src/views/settings/BackupPanel.tsx",
-   "old": "  const lost = new Set(lostAnswers(info).map((l) => l.kind)).size;",
-   "new": "  const lost = lostAnswers(info).length;",
+   "old": "goneKinds: new Set(lost.map((l) => l.kind)).size",
+   "new": "goneKinds: lost.length",
    "tests": [
     "ui/src/visibleBundle312.test.tsx"
    ],
    "why": "one kind gone in both places is counted once"
+  },
+  {
+   "id": "card-failed-backup-rows",
+   "file": "ui/src/views/settings/BackupPanel.tsx",
+   "old": "  const { lost, unsure, stuck } = s ? keptOf(s)",
+   "new": "  const { lost, unsure, stuck } = s?.ok ? keptOf(s)",
+   "tests": [
+    "ui/src/visibleBundle312.test.tsx"
+   ],
+   "why": "a failed backup's recorded rows are shown"
   }
  ]
 }

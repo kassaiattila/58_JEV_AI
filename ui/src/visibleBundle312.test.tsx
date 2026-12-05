@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api, setActor, type BackupInfo, type OverallBudget } from "./api";
 import { setLanguage } from "./i18n";
 import { when } from "./labels";
-import { archiveOf, BackupPanel, backupState, furtherFolders, lostAnswers, notRemoved } from "./views/settings/BackupPanel";
+import { archiveOf, BackupPanel, backupState, furtherFolders, keptOf, notRemoved } from "./views/settings/BackupPanel";
 import { OverallBudgetPanel } from "./views/settings/OverallBudgetPanel";
 
 beforeEach(async () => { await setLanguage("en"); setActor("Synthetic owner"); });
@@ -28,7 +28,7 @@ describe("the backup card's state", () => {
   it("names the kinds of saved answers gone, here and at the second location", () => {
     const i = info({ answers_lost: { jev: "20261204-120000" },
       copy: { dir: "N:\\nas\\20261205-120000", ok: true, verified: true, answers_lost: { "native/jev": "20261203-120000" } } });
-    expect(lostAnswers(i)).toEqual([{ kind: "jev", holder: "20261204-120000", second: false },
+    expect(keptOf(i.status!).lost).toEqual([{ kind: "jev", holder: "20261204-120000", second: false },
       { kind: "native/jev", holder: "20261203-120000", second: true }]);
     expect(backupState(i, NOW)).toEqual({ level: "warn",
       text: `The backup is done (${when(AT)}), but 2 kind(s) of saved answers are gone; below is which backup still holds them.` });
@@ -37,7 +37,7 @@ describe("the backup card's state", () => {
   it("counts one kind gone here and at the second location once (review)", () => {
     const i = info({ answers_lost: { jev: "20261204-120000" },
       copy: { dir: "N:\\nas\\x", ok: true, verified: true, answers_lost: { jev: "20261204-120000" } } });
-    expect(lostAnswers(i)).toHaveLength(2);  // both rows stay
+    expect(keptOf(i.status!).lost).toHaveLength(2);  // both rows stay
     expect(backupState(i, NOW).text).toBe(
       `The backup is done (${when(AT)}), but 1 kind(s) of saved answers are gone; below is which backup still holds them.`);
   });
@@ -196,6 +196,16 @@ describe("the backup card", () => {
     render(<BackupPanel />);
     fireEvent.click(await screen.findByRole("button", { name: "Back up now" }));
     expect(await screen.findByText("Backup done: store\\backups\\20261205-123000 The saved answers of 2 backup(s) could not be read now; see below.")).toBeTruthy();
+  });
+
+  it("counts one kind gone here and at the second location once after Back up now (review)", async () => {
+    vi.spyOn(api, "backupStatus").mockResolvedValue(info());
+    vi.spyOn(api, "backupNow").mockResolvedValue({ created_at: AT, ok: true, dir: "store\\backups\\20261205-123000",
+      answers_lost: { jev: "20261204-120000" },
+      copy: { dir: "N:\\nas\\20261205-123000", ok: true, verified: true, answers_lost: { jev: "20261204-120000" } } });
+    render(<BackupPanel />);
+    fireEvent.click(await screen.findByRole("button", { name: "Back up now" }));
+    expect(await screen.findByText("Backup done: store\\backups\\20261205-123000 1 kind(s) of saved answers are gone; see below.")).toBeTruthy();
   });
 
   it("counts the kinds gone at the second location after Back up now too (review)", async () => {

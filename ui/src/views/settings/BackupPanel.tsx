@@ -10,7 +10,7 @@ import { api, ApiError, type BackupInfo, type BackupKept, type FolderProblem } f
 import { Icon } from "../../components/Icon";
 import { useLoad } from "../../hooks";
 import { t, useLocale } from "../../i18n";
-import { when } from "../../labels";
+import { fileName, when } from "../../labels";
 
 /** The backup status in one sentence and the warning level (logic shared by the display and the test). */
 export function backupState(info: BackupInfo, now: Date = new Date()): { level: "ok" | "warn" | "error"; text: string } {
@@ -21,11 +21,11 @@ export function backupState(info: BackupInfo, now: Date = new Date()): { level: 
   const maxAge = info.config.max_age_hours ?? 36;
   if (ageH > maxAge) return { level: "warn", text: t("The last successful backup was made {{hours}} hours ago; the daily backup is probably not running.", { hours: Math.floor(ageH) }) };
   if (s.copy && !s.copy.ok) return { level: "warn", text: t("The local backup is fine ({{when}}), but the copy to the second location failed: {{error}}", { when: when(s.created_at), error: s.copy.error ?? "" }) };
-  // 312: a kind of saved answer gone, here or at the second location (review: one kind gone in both places is one)
-  const lost = new Set(lostAnswers(info).map((l) => l.kind)).size;
+  const kept = keptOf(s);  // 312: what the backup recorded, here and at the second location
+  const lost = kept.goneKinds;
   if (lost) return { level: "warn", text: t("The backup is done ({{when}}), but {{n}} kind(s) of saved answers are gone; below is which backup still holds them.", { when: when(s.created_at), n: lost }) };
   // 312 (review): a backup that may hold saved answers but cannot be read now is a warning, as the command says it
-  const unread = (s.answers_unsure?.length ?? 0) + (s.copy?.answers_unsure?.length ?? 0);
+  const unread = kept.unsure.length;
   if (unread) return { level: "warn", text: t("The backup is done ({{when}}), but the saved answers of {{n}} backup(s) could not be read now; below is which.", { when: when(s.created_at), n: unread }) };
   const further = furtherFolders(info);
   const failing = further.filter((f) => !f.ok).length;
@@ -43,12 +43,19 @@ export function backupState(info: BackupInfo, now: Date = new Date()): { level: 
 /** 312: a kind of saved answer gone, with the backup still holding it, here or at the second location. */
 export interface LostAnswer { kind: string; holder: string; second: boolean }
 
-/** 312: the kinds of saved answer the latest backup found gone (292, 305: the native reading's under `native/`). */
-export function lostAnswers(info: BackupInfo): LostAnswer[] {
-  const s = info.status;
-  const of = (kept: BackupKept | null | undefined, second: boolean) =>
-    Object.entries(kept?.answers_lost ?? {}).map(([kind, holder]) => ({ kind, holder, second }));
-  return s ? [...of(s, false), ...of(s.copy, true)] : [];  // 312 (review): a failed backup records them too
+/** 312: a backup's name the card names, here or at the second location. */
+export interface KeptName { name: string; second: boolean }
+
+/** 312 (review): what a backup recorded, here and at the second location, read once for the headline, "Back up now"
+ *  and the rows: the kinds of saved answer gone with their holder (292, 305: the native reading's under `native/`),
+ *  the backups whose saved answers cannot be read now (293) and those not removed (286); `goneKinds` counts a kind
+ *  gone in both places once (both rows stay). */
+export function keptOf(run: BackupKept & { copy?: BackupKept | null }): { lost: LostAnswer[]; goneKinds: number; unsure: KeptName[]; stuck: KeptName[] } {
+  const places: [BackupKept | null | undefined, boolean][] = [[run, false], [run.copy, true]];
+  const lost = places.flatMap(([p, second]) => Object.entries(p?.answers_lost ?? {}).map(([kind, holder]) => ({ kind, holder, second })));
+  const names = (pick: (p: BackupKept) => string[] | undefined) =>
+    places.flatMap(([p, second]) => (p ? pick(p) ?? [] : []).map((name) => ({ name, second })));
+  return { lost, goneKinds: new Set(lost.map((l) => l.kind)).size, unsure: names((p) => p.answers_unsure), stuck: names((p) => p.not_removed) };
 }
 
 /** 312: the backup archive that holds a kind of saved answer, as the service names it (`backup.archive_of_kind`). */
@@ -84,7 +91,7 @@ export function furtherFolders(info: BackupInfo): FurtherFolder[] {
   const s = info.status;
   const warnings = s?.warnings ?? [];
   // 312 (review): a folder the latest good backup took whole has its newest good copy there
-  const latest = s?.ok && s.dir ? s.dir.split(/[\\/]/).pop() ?? null : null;
+  const latest = s?.ok && s.dir ? fileName(s.dir) : null;
   const took = (folder: string) => Boolean(latest && s?.files?.some((f) => f.folder === folder && f.integrity === "ok"));
   const lastGood = (folder: string) => warnings.find((w) => w.folder === folder)?.last_good ?? (took(folder) ? latest : null);
   if (info.extra_docs) return info.extra_docs.map((c) => ({ folder: c.folder, ok: c.ok, code: c.code, files: c.files, lastGood: c.ok ? null : lastGood(c.folder) }));
@@ -127,8 +134,9 @@ export function BackupPanel() {
     try {
       const m = await api.backupNow();
       const left = m.warnings?.length ?? 0;  // 286: done, with a further folder left out
-      const gone = new Set([...Object.keys(m.answers_lost ?? {}), ...Object.keys(m.copy?.answers_lost ?? {})]).size;  // 312
-      const unread = (m.answers_unsure?.length ?? 0) + (m.copy?.answers_unsure?.length ?? 0);
+      const kept = keptOf(m);  // 312: counted as the headline counts it
+      const gone = kept.goneKinds;
+      const unread = kept.unsure.length;
       setMsg({ error: !m.ok || (m.copy != null && !m.copy.ok),
         text: t("Backup done: {{dir}}", { dir: m.dir }) + (left ? ` ${t("{{n}} further folder(s) were left out.", { n: left })}` : "")
           + (gone ? ` ${t("{{n}} kind(s) of saved answers are gone; see below.", { n: gone })}` : "")
@@ -152,9 +160,7 @@ export function BackupPanel() {
   const [fixBefore, fixAfter] = (keptCopy
     ? t("To fix it, correct the {{key}} line in the local settings file (.env): each folder must exist and be readable whole, the folders separated by a semicolon (;). Check it at once, without a restart, with {{cmd}}. Until then the backup leaves the folder out and keeps its newest good copy.")
     : t("To fix it, correct the {{key}} line in the local settings file (.env): each folder must exist and be readable whole, the folders separated by a semicolon (;). Check it at once, without a restart, with {{cmd}}. Until then the backup leaves the folder out.")).split("{{key}}");
-  const lost = b.data ? lostAnswers(b.data) : [];
-  const unsure = s ? [...(s.answers_unsure ?? []).map((n) => ({ name: n, second: false })), ...(s.copy?.answers_unsure ?? []).map((n) => ({ name: n, second: true }))] : [];
-  const stuck = s ? [...(s.not_removed ?? []).map((n) => ({ name: n, second: false })), ...(s.copy?.not_removed ?? []).map((n) => ({ name: n, second: true }))] : [];
+  const { lost, unsure, stuck } = s ? keptOf(s) : { lost: [], unsure: [], stuck: [] };  // 312: a failed backup's too
   const [cmdBefore, cmdAfter] = (fixAfter ?? "").split("{{cmd}}");
   return (
     <section className="card wide" aria-label={t("Database backup")}>
