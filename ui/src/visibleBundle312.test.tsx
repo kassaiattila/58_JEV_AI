@@ -65,6 +65,16 @@ describe("the backup card", () => {
     expect(stuck.textContent).toContain("20261121-120000 — at the second location; a file in it is open, a later backup tries again");
   });
 
+  it("says which saved answers are gone or unreadable at the second location", async () => {
+    vi.spyOn(api, "backupStatus").mockResolvedValue(info({
+      copy: { dir: "N:\\nas\\20261205-120000", ok: true, verified: true, answers_lost: { jev: "20261203-120000" }, answers_unsure: ["20261201-120000"] },
+    }));
+    render(<BackupPanel />);
+    const answers = (await screen.findByText("Saved answers")).nextElementSibling as HTMLElement;
+    expect(answers.textContent).toContain("jev — at the second location, the backup 20261203-120000 still holds them and is kept from pruning; unpack its answer-cache.zip into the answers' folder.");
+    expect(answers.textContent).toContain("The saved answers of the backup 20261201-120000 at the second location could not be read now; it is kept from pruning while it cannot be read.");
+  });
+
   it("shows no answers or removal row when there is nothing to say", async () => {
     vi.spyOn(api, "backupStatus").mockResolvedValue(info());
     render(<BackupPanel />);

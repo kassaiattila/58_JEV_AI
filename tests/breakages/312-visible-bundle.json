@@ -1,0 +1,159 @@
+{
+ "meta": {
+  "stage": "312",
+  "branch": "ui-bundle-312",
+  "note": "The visible bundle: the backup card, the overall budget's save and refusal messages."
+ },
+ "breakages": [
+  {
+   "id": "refusal-names-runs",
+   "file": "jav/core/calls.py",
+   "old": "        if runs > 0:  # 312 (T-keret-uto-299): the part the runs hold frees up as they finish\n",
+   "new": "        if runs < 0:  # 312 (T-keret-uto-299): the part the runs hold frees up as they finish\n",
+   "tests": [
+    "tests/test_visible_bundle_312.py"
+   ],
+   "why": "the overall budget refusal names what the queued and running runs hold"
+  },
+  {
+   "id": "room-reads-runs",
+   "file": "jav/core/overall_budget.py",
+   "old": "    return row[\"left_usd\"], row[\"reserved_for_runs_usd\"]",
+   "new": "    return row[\"left_usd\"], Decimal(0)",
+   "tests": [
+    "tests/test_visible_bundle_312.py"
+   ],
+   "why": "the check reads what the runs hold beside what is left"
+  },
+  {
+   "id": "command-says-no-kept-copy",
+   "file": "jav/cli/maintenance_cli.py",
+   "old": "                else \"; no earlier backup holds a copy of it\")  # 312: said either way",
+   "new": "                else \"\")  # 312: said either way",
+   "tests": [
+    "tests/test_backup_extra_286.py"
+   ],
+   "why": "the command says when no earlier backup holds a copy of a left-out folder"
+  },
+  {
+   "id": "card-lost-second-location",
+   "file": "ui/src/views/settings/BackupPanel.tsx",
+   "old": "  return s?.ok ? [...of(s, false), ...of(s.copy, true)] : [];",
+   "new": "  return s?.ok ? [...of(s, false)] : [];",
+   "tests": [
+    "ui/src/visibleBundle312.test.tsx"
+   ],
+   "why": "the kinds of saved answers gone at the second location are counted"
+  },
+  {
+   "id": "card-lost-headline",
+   "file": "ui/src/views/settings/BackupPanel.tsx",
+   "old": "  const lost = lostAnswers(info).length;  // 312: a kind of saved answer gone, here or at the second location\n",
+   "new": "  const lost = 0;  // 312: a kind of saved answer gone, here or at the second location\n",
+   "tests": [
+    "ui/src/visibleBundle312.test.tsx"
+   ],
+   "why": "the card's headline says the kinds of saved answers gone"
+  },
+  {
+   "id": "card-unset-folder-not-promised",
+   "file": "ui/src/views/settings/BackupPanel.tsx",
+   "old": "  if (left && unset === left) return",
+   "new": "  if (left && unset < 0) return",
+   "tests": [
+    "ui/src/visibleBundle312.test.tsx"
+   ],
+   "why": "a left-out folder no longer set is not promised to the next backup"
+  },
+  {
+   "id": "card-kept-copy-only-where-one",
+   "file": "ui/src/views/settings/BackupPanel.tsx",
+   "old": "  const keptCopy = further.some((f) => !f.ok && f.lastGood);",
+   "new": "  const keptCopy = true;",
+   "tests": [
+    "ui/src/visibleBundle312.test.tsx"
+   ],
+   "why": "the fix line promises a kept copy only where an earlier backup holds one"
+  },
+  {
+   "id": "card-settings-error",
+   "file": "ui/src/views/settings/BackupPanel.tsx",
+   "old": "      {b.data?.settings_error ? (",
+   "new": "      {b.data?.settings_error === 1 ? (",
+   "tests": [
+    "ui/src/visibleBundle312.test.tsx"
+   ],
+   "why": "an unreadable local settings file is shown"
+  },
+  {
+   "id": "card-unsure-rows",
+   "file": "ui/src/views/settings/BackupPanel.tsx",
+   "old": "[...(s.answers_unsure ?? []).map((n) => ({ name: n, second: false }))",
+   "new": "[...([] as string[]).map((n) => ({ name: n, second: false }))",
+   "tests": [
+    "ui/src/visibleBundle312.test.tsx"
+   ],
+   "why": "a backup whose saved answers cannot be read now is shown"
+  },
+  {
+   "id": "card-not-removed-rows",
+   "file": "ui/src/views/settings/BackupPanel.tsx",
+   "old": "[...(s.not_removed ?? []).map((n) => ({ name: n, second: false }))",
+   "new": "[...([] as string[]).map((n) => ({ name: n, second: false }))",
+   "tests": [
+    "ui/src/visibleBundle312.test.tsx"
+   ],
+   "why": "an old backup that could not be removed is shown"
+  },
+  {
+   "id": "card-second-location-said",
+   "file": "ui/src/views/settings/BackupPanel.tsx",
+   "old": "                    <WithDir dir={l.holder} text={l.second\n",
+   "new": "                    <WithDir dir={l.holder} text={!l.second\n",
+   "tests": [
+    "ui/src/visibleBundle312.test.tsx"
+   ],
+   "why": "the backup holding a kind at the second location is said to be there"
+  },
+  {
+   "id": "back-up-now-says-gone",
+   "file": "ui/src/views/settings/BackupPanel.tsx",
+   "old": "          + (gone ? ` ${t(",
+   "new": "          + (gone < 0 ? ` ${t(",
+   "tests": [
+    "ui/src/visibleBundle312.test.tsx"
+   ],
+   "why": "Back up now says the kinds of saved answers gone"
+  },
+  {
+   "id": "budget-save-warns",
+   "file": "ui/src/views/settings/OverallBudgetPanel.tsx",
+   "old": "warn: Boolean(res.budget.status_error)",
+   "new": "warn: false",
+   "tests": [
+    "ui/src/visibleBundle312.test.tsx"
+   ],
+   "why": "a save whose status could not be read is an amber line"
+  },
+  {
+   "id": "budget-save-says-why",
+   "file": "ui/src/views/settings/OverallBudgetPanel.tsx",
+   "old": "              (row) => row.status_error\n                ? t(\"Saved: the overall budget is {{total}}; what",
+   "new": "              (row) => !row\n                ? t(\"Saved: the overall budget is {{total}}; what",
+   "tests": [
+    "ui/src/visibleBundle312.test.tsx"
+   ],
+   "why": "the save says why what is left cannot be read now"
+  },
+  {
+   "id": "budget-correction-says-why",
+   "file": "ui/src/views/settings/OverallBudgetPanel.tsx",
+   "old": "              (row) => row.status_error\n                ? t(\"Correction recorded; what",
+   "new": "              (row) => !row\n                ? t(\"Correction recorded; what",
+   "tests": [
+    "ui/src/visibleBundle312.test.tsx"
+   ],
+   "why": "the correction says why what is left cannot be read now"
+  }
+ ]
+}
