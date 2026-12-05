@@ -15,9 +15,10 @@ The backup card and the cost budget's messages say what they left unsaid (the ow
 - **Backup card:** a local settings file that cannot be read (so the next daily backup would not start) is a red line;
   a kind of saved answer that is gone is named with the backup still holding it, here or at the second location, and
   how to put it back; a backup whose saved answers cannot be read now and an old backup that could not be removed have
-  rows of their own; "Back up now" says the kinds gone too.
-- **Left-out further folders:** a folder no longer set to be backed up is not promised to the next backup, and the fix
-  line says a newest good copy is kept only where an earlier backup holds one; the command says when none does.
+  rows of their own, after a failed backup too; "Back up now" says the kinds gone too.
+- **Left-out further folders:** a folder no longer set to be backed up is not promised to the next backup, the fix
+  line says a newest good copy is kept only when every left-out folder has one, and a folder the latest backup took
+  whole shows that backup as its newest copy; the command says when no earlier good backup of the same kind holds one.
 - **Overall budget:** a save or a correction whose status cannot be read just then says why, in an amber line; a paid
   start refused for the overall budget names the part the queued and running runs hold, which frees up as they finish.
 - **Correction to v1.93.1:** "the backup ends with a warning" there means the command and the daily task, which end

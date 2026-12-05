@@ -44,7 +44,7 @@ export function lostAnswers(info: BackupInfo): LostAnswer[] {
   const s = info.status;
   const of = (kept: BackupKept | null | undefined, second: boolean) =>
     Object.entries(kept?.answers_lost ?? {}).map(([kind, holder]) => ({ kind, holder, second }));
-  return s?.ok ? [...of(s, false), ...of(s.copy, true)] : [];
+  return s ? [...of(s, false), ...of(s.copy, true)] : [];  // 312 (review): a failed backup records them too
 }
 
 /** 312: the backup archive that holds a kind of saved answer, as the service names it (`backup.archive_of_kind`). */
@@ -58,6 +58,17 @@ function WithDir({ text, dir }: { text: string; dir: string }) {
   return <>{before}<span className="mono nowrap">{dir}</span>{after}</>;
 }
 
+/** 312 (review): why a backup or a leftover stays, as far as the backup knows (as the command says it). */
+export function notRemoved(name: string, second: boolean): string {
+  const leftover = name.endsWith(".removing") || name.endsWith(".part");
+  if (leftover) return second
+    ? t("at the second location; a leftover of a stopped backup, a later backup tries to remove it again")
+    : t("a leftover of a stopped backup; a later backup tries to remove it again");
+  return second
+    ? t("at the second location; it could not be removed (a file open in it, or it could not be looked at), a later backup tries again")
+    : t("it could not be removed (a file open in it, or it could not be looked at); a later backup tries again");
+}
+
 /** 286: one further folder as the card shows it. */
 export interface FurtherFolder { folder: string; ok: boolean; code: FolderProblem | null; files: number | null; lastGood: string | null }
 
@@ -65,16 +76,19 @@ export interface FurtherFolder { folder: string; ok: boolean; code: FolderProble
  *  now), each with where its newest good copy is kept when the latest backup left it out; an older service without the
  *  check gives the latest backup's warnings. */
 export function furtherFolders(info: BackupInfo): FurtherFolder[] {
-  const warnings = info.status?.warnings ?? [];
-  const lastGood = (folder: string) => warnings.find((w) => w.folder === folder)?.last_good ?? null;
+  const s = info.status;
+  const warnings = s?.warnings ?? [];
+  // 312 (review): a folder the latest good backup took whole has its newest good copy there
+  const latest = s?.ok && s.dir ? s.dir.split(/[\\/]/).pop() ?? null : null;
+  const took = (folder: string) => Boolean(latest && s?.files?.some((f) => f.folder === folder && f.integrity === "ok"));
+  const lastGood = (folder: string) => warnings.find((w) => w.folder === folder)?.last_good ?? (took(folder) ? latest : null);
   if (info.extra_docs) return info.extra_docs.map((c) => ({ folder: c.folder, ok: c.ok, code: c.code, files: c.files, lastGood: c.ok ? null : lastGood(c.folder) }));
   return warnings.map((w) => ({ folder: w.folder, ok: false, code: w.code, files: null, lastGood: w.last_good ?? null }));
 }
 
 /** 286: where the newest good copy of a left-out folder is kept; the backup's name in code type, on one line. */
 function KeptIn({ dir }: { dir: string }) {
-  const [before, after] = t("its newest good copy is kept in the backup {{dir}}.").split("{{dir}}");
-  return <>; {before}<span className="mono nowrap">{dir}</span>{after}</>;
+  return <>; <WithDir dir={dir} text={t("its newest good copy is kept in the backup {{dir}}.")} /></>;
 }
 
 /** 286: why a further folder is left out, in plain words. */
@@ -125,14 +139,15 @@ export function BackupPanel() {
   const size = s?.files?.reduce((sum, f) => sum + f.bytes, 0) ?? 0;
   const conf = b.data?.config;
   const further = b.data ? furtherFolders(b.data) : [];
-  // 312 (T-mentes-kartya-szoveg-286): "keeps its newest good copy" only where an earlier backup holds one
-  const keptCopy = further.some((f) => !f.ok && f.lastGood);
+  // 312 (T-mentes-kartya-szoveg-286; review): "keeps its newest good copy" only when every left-out folder has a
+  // known one; otherwise no claim either way (each folder's row names the copy it has)
+  const keptCopy = further.filter((f) => !f.ok).every((f) => f.lastGood);
   const [fixBefore, fixAfter] = (keptCopy
     ? t("To fix it, correct the {{key}} line in the local settings file (.env): each folder must exist and be readable whole, the folders separated by a semicolon (;). Check it at once, without a restart, with {{cmd}}. Until then the backup leaves the folder out and keeps its newest good copy.")
-    : t("To fix it, correct the {{key}} line in the local settings file (.env): each folder must exist and be readable whole, the folders separated by a semicolon (;). Check it at once, without a restart, with {{cmd}}. Until then the backup leaves the folder out; no earlier backup holds a copy of it.")).split("{{key}}");
+    : t("To fix it, correct the {{key}} line in the local settings file (.env): each folder must exist and be readable whole, the folders separated by a semicolon (;). Check it at once, without a restart, with {{cmd}}. Until then the backup leaves the folder out.")).split("{{key}}");
   const lost = b.data ? lostAnswers(b.data) : [];
-  const unsure = s?.ok ? [...(s.answers_unsure ?? []).map((n) => ({ name: n, second: false })), ...(s.copy?.answers_unsure ?? []).map((n) => ({ name: n, second: true }))] : [];
-  const stuck = s?.ok ? [...(s.not_removed ?? []).map((n) => ({ name: n, second: false })), ...(s.copy?.not_removed ?? []).map((n) => ({ name: n, second: true }))] : [];
+  const unsure = s ? [...(s.answers_unsure ?? []).map((n) => ({ name: n, second: false })), ...(s.copy?.answers_unsure ?? []).map((n) => ({ name: n, second: true }))] : [];
+  const stuck = s ? [...(s.not_removed ?? []).map((n) => ({ name: n, second: false })), ...(s.copy?.not_removed ?? []).map((n) => ({ name: n, second: true }))] : [];
   const [cmdBefore, cmdAfter] = (fixAfter ?? "").split("{{cmd}}");
   return (
     <section className="card wide" aria-label={t("Database backup")}>
@@ -156,7 +171,7 @@ export function BackupPanel() {
           </span>{" "}{state.text}
         </p>
       ) : null}
-      {s?.ok || further.length ? (
+      {s?.ok || further.length || lost.length || unsure.length || stuck.length ? (
         <dl className="kv">
           {s?.ok ? (
             <>
@@ -197,7 +212,7 @@ export function BackupPanel() {
                 {stuck.map((n) => (
                   <div key={`${n.second}-${n.name}`}>
                     <span className="mono nowrap">{n.name}</span>{" "}
-                    <span className="muted">— {n.second ? t("at the second location; a file in it is open, a later backup tries again") : t("a file in it is open; a later backup tries again")}</span>
+                    <span className="muted">— {notRemoved(n.name, n.second)}</span>
                   </div>
                 ))}
               </dd>

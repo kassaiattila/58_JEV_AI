@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api, setActor, type BackupInfo, type OverallBudget } from "./api";
 import { setLanguage } from "./i18n";
 import { when } from "./labels";
-import { archiveOf, BackupPanel, backupState, lostAnswers } from "./views/settings/BackupPanel";
+import { archiveOf, BackupPanel, backupState, furtherFolders, lostAnswers, notRemoved } from "./views/settings/BackupPanel";
 import { OverallBudgetPanel } from "./views/settings/OverallBudgetPanel";
 
 beforeEach(async () => { await setLanguage("en"); setActor("Synthetic owner"); });
@@ -47,6 +47,35 @@ describe("the backup card's state", () => {
     expect(backupState(info({ warnings: left }, { extra_docs: [{ folder: GONE, ok: true, code: null, detail: null, files: 3 }] }), NOW).text).toBe(
       `The last backup (${when(AT)}) left out 1 further folder(s); the setting is right now, so the next backup will take them.`);
   });
+
+  it("promises the next backup only the left-out folders still set (review)", () => {
+    const two = [{ file: "extra-docs-1.zip", folder: GONE, code: "missing" as const, detail: "missing", last_good: null },
+      { file: "extra-docs-2.zip", folder: "D:\\Invented\\fixed", code: "missing" as const, detail: "missing", last_good: null }];
+    expect(backupState(info({ warnings: two }, { extra_docs: [{ folder: "D:\\Invented\\fixed", ok: true, code: null, detail: null, files: 2 }] }), NOW).text).toBe(
+      `The last backup (${when(AT)}) left out 1 further folder(s); the setting is right now, so the next backup will take them.`);
+  });
+
+  it("puts the gone saved answers before a left-out folder in the headline (review)", () => {
+    const i = info({ answers_lost: { jev: "20261204-120000" } }, { extra_docs: [{ folder: GONE, ok: false, code: "missing", detail: "missing", files: null }] });
+    expect(backupState(i, NOW).text).toBe(
+      `The backup is done (${when(AT)}), but 1 kind(s) of saved answers are gone; below is which backup still holds them.`);
+  });
+
+  it("names the latest good backup as the newest copy of a folder it took whole (review)", () => {
+    const took = info({ files: [{ file: "extra-docs-1.zip", bytes: 10, integrity: "ok", folder: GONE }] },
+      { extra_docs: [{ folder: GONE, ok: false, code: "missing", detail: "missing", files: null }] });
+    expect(furtherFolders(took)[0].lastGood).toBe("20261205-120000");
+    const failedArchive = info({ files: [{ file: "extra-docs-1.zip", bytes: 0, integrity: "missing", folder: GONE }] },
+      { extra_docs: [{ folder: GONE, ok: false, code: "missing", detail: "missing", files: null }] });
+    expect(furtherFolders(failedArchive)[0].lastGood).toBeNull();
+  });
+
+  it("tells a stopped backup's leftover from an old backup, and claims no cause it does not know (review)", () => {
+    expect(notRemoved("20261120-120000.removing", false)).toBe("a leftover of a stopped backup; a later backup tries to remove it again");
+    expect(notRemoved("20261120-120000.part", true)).toBe("at the second location; a leftover of a stopped backup, a later backup tries to remove it again");
+    expect(notRemoved("20261120-120000", false)).toBe("it could not be removed (a file open in it, or it could not be looked at); a later backup tries again");
+    expect(notRemoved("20261120-120000", true)).toBe("at the second location; it could not be removed (a file open in it, or it could not be looked at), a later backup tries again");
+  });
 });
 
 describe("the backup card", () => {
@@ -62,7 +91,7 @@ describe("the backup card", () => {
     expect(answers.textContent).toContain("The saved answers of the backup 20261202-120000 could not be read now; it is kept from pruning while it cannot be read.");
     const stuck = screen.getByText("Not removed").nextElementSibling as HTMLElement;
     expect(within(stuck).getByText("20261120-120000.removing")).toBeTruthy();
-    expect(stuck.textContent).toContain("20261121-120000 — at the second location; a file in it is open, a later backup tries again");
+    expect(stuck.textContent).toContain("20261121-120000 — at the second location; it could not be removed (a file open in it, or it could not be looked at), a later backup tries again");
   });
 
   it("says which saved answers are gone or unreadable at the second location", async () => {
@@ -83,11 +112,25 @@ describe("the backup card", () => {
     expect(screen.queryByText("Not removed")).toBeNull();
   });
 
-  it("promises a kept copy in the fix line only where an earlier backup holds one", async () => {
-    vi.spyOn(api, "backupStatus").mockResolvedValue(info({}, { extra_docs: [{ folder: GONE, ok: false, code: "missing", detail: "missing", files: null }] }));
+  it("promises a kept copy in the fix line only when every left-out folder has one (review)", async () => {
+    const other = "D:\\Invented\\other";
+    vi.spyOn(api, "backupStatus").mockResolvedValue(info(
+      { warnings: [{ file: "extra-docs-2.zip", folder: other, code: "missing", detail: "missing", last_good: "20261201-120000" }] },
+      { extra_docs: [{ folder: GONE, ok: false, code: "missing", detail: "missing", files: null }, { folder: other, ok: false, code: "missing", detail: "missing", files: null }] }));
     render(<BackupPanel />);
-    expect(await screen.findByText(/Until then the backup leaves the folder out; no earlier backup holds a copy of it\./)).toBeTruthy();
+    expect(await screen.findByText(/Until then the backup leaves the folder out\.$/)).toBeTruthy();
     expect(screen.queryByText(/keeps its newest good copy/)).toBeNull();
+    expect(screen.queryByText(/no earlier backup/)).toBeNull();
+  });
+
+  it("shows what a failed backup recorded: the saved answers gone and the backups not removed (review)", async () => {
+    vi.spyOn(api, "backupStatus").mockResolvedValue({ config: CONFIG, extra_docs: [],
+      status: { created_at: AT, ok: false, error: "IntegrityError: invented", not_removed: ["20261120-120000"],
+        copy: { dir: "N:\\nas\\x", ok: true, verified: true, answers_lost: { jev: "20261203-120000" } } } });
+    render(<BackupPanel />);
+    expect(await screen.findByText(/The last backup failed/)).toBeTruthy();
+    expect((screen.getByText("Saved answers").nextElementSibling as HTMLElement).textContent).toContain("jev — at the second location, the backup 20261203-120000 still holds them");
+    expect(within(screen.getByText("Not removed").nextElementSibling as HTMLElement).getByText("20261120-120000")).toBeTruthy();
   });
 
   it("says the kinds of saved answers gone after Back up now", async () => {
@@ -97,6 +140,16 @@ describe("the backup card", () => {
     render(<BackupPanel />);
     fireEvent.click(await screen.findByRole("button", { name: "Back up now" }));
     expect(await screen.findByText("Backup done: store\\backups\\20261205-123000 1 kind(s) of saved answers are gone; see below.")).toBeTruthy();
+  });
+
+  it("counts the kinds gone at the second location after Back up now too (review)", async () => {
+    vi.spyOn(api, "backupStatus").mockResolvedValue(info());
+    vi.spyOn(api, "backupNow").mockResolvedValue({ created_at: AT, ok: true, dir: "store\\backups\\20261205-123000",
+      answers_lost: { jev: "20261204-120000" },
+      copy: { dir: "N:\\nas\\20261205-123000", ok: true, verified: true, answers_lost: { "native/jev": "20261203-120000" } } });
+    render(<BackupPanel />);
+    fireEvent.click(await screen.findByRole("button", { name: "Back up now" }));
+    expect(await screen.findByText("Backup done: store\\backups\\20261205-123000 2 kind(s) of saved answers are gone; see below.")).toBeTruthy();
   });
 });
 
@@ -119,6 +172,20 @@ describe("the overall budget's save", () => {
     fireEvent.click(screen.getAllByRole("button", { name: "Save" }).at(-1)!);
     const said = await screen.findByText("Saved: the overall budget is 12.00 USD; what is left cannot be read now (OperationalError: database is locked).");
     expect(said.className).toContain("notice warn");
+  });
+
+  it("keeps a plain save's line quiet (review)", async () => {
+    vi.spyOn(api, "overallBudget").mockResolvedValue({ budgets: [budget()] });
+    vi.spyOn(api, "setOverallBudget").mockResolvedValue({ budget: budget({ total_usd: "12", left_usd: "4.5", version: 3 }) });
+    render(<OverallBudgetPanel />);
+    fireEvent.click(await screen.findByRole("button", { name: "Change or correct" }));
+    const form = await screen.findByRole("form", { name: "Set the OpenAI overall budget" });
+    fireEvent.change(within(form).getByLabelText("Amount (USD)"), { target: { value: "12" } });
+    fireEvent.change(within(form).getByLabelText("Why it changes"), { target: { value: "raised by the owner" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Save" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "Save" }).at(-1)!);
+    const said = await screen.findByText("Saved: the overall budget is 12.00 USD, 4.50 USD is left.");
+    expect(said.className).toBe("muted small");
   });
 
   it("says a correction recorded and why what is left cannot be read now", async () => {

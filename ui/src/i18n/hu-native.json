@@ -5558,7 +5558,6 @@
   "the {{budget}} budget of {{amount}} USD is more than the {{left}} USD left of the overall budget; queued and running runs hold another {{runs}} USD of it until they finish": "A(z) {{budget}} {{amount}} USD-s kerete több, mint a teljes keretből maradt {{left}} USD; a várakozó és futó feldolgozások további {{runs}} USD-t kötnek le belőle, amíg be nem fejeződnek",
   "The backup is done ({{when}}), but {{n}} kind(s) of saved answers are gone; below is which backup still holds them.": "A mentés elkészült ({{when}}), de {{n}} fajta mentett válasz eltűnt; lent látod, melyik mentés őrzi még őket.",
   "The last backup ({{when}}) left out {{n}} further folder(s); they are not set to be backed up now, so the next backup will not take them.": "A legutóbbi mentés ({{when}}) {{n}} további mappát kihagyott; ezek most nincsenek mentésre beállítva, így a következő mentés sem viszi őket.",
-  "To fix it, correct the {{key}} line in the local settings file (.env): each folder must exist and be readable whole, the folders separated by a semicolon (;). Check it at once, without a restart, with {{cmd}}. Until then the backup leaves the folder out; no earlier backup holds a copy of it.": "Javítás: a helyi beállítások fájljában (.env) írd át a {{key}} sort: minden mappa létezzen és egészében olvasható legyen, a mappákat pontosvessző (;) választja el. Újraindítás nélkül, azonnal ellenőrizheted: {{cmd}}. Addig a mentés kihagyja a mappát; korábbi mentés sem őrzi a másolatát.",
   "The local settings file cannot be read, so the next daily backup will not start: {{error}}": "A helyi beállítások fájlja nem olvasható, ezért a következő napi mentés el sem indul: {{error}}",
   "Saved answers": "Mentett válaszok",
   "Gone": "Eltűnt",
@@ -5567,10 +5566,13 @@
   "The saved answers of the backup {{dir}} at the second location could not be read now; it is kept from pruning while it cannot be read.": "A második helyen a(z) {{dir}} mentés mentett válaszai most nem olvashatók; amíg így van, nem törlődik.",
   "The saved answers of the backup {{dir}} could not be read now; it is kept from pruning while it cannot be read.": "A(z) {{dir}} mentés mentett válaszai most nem olvashatók; amíg így van, nem törlődik.",
   "Not removed": "Nem törölhető",
-  "at the second location; a file in it is open, a later backup tries again": "a második helyen; egy fájlja nyitva van, egy későbbi mentés újra megpróbálja",
-  "a file in it is open; a later backup tries again": "egy fájlja nyitva van; egy későbbi mentés újra megpróbálja",
   "{{n}} kind(s) of saved answers are gone; see below.": "{{n}} fajta mentett válasz eltűnt; lásd lent.",
   "Saved: the overall budget is {{total}}; what is left cannot be read now ({{error}}).": "Mentve: a teljes keret {{total}}; a maradék most nem olvasható ({{error}}).",
   "Correction recorded; what is left cannot be read now ({{error}}).": "A korrekció rögzítve; a maradék most nem olvasható ({{error}}).",
-  "Cannot be read now": "Most nem olvasható"
+  "Cannot be read now": "Most nem olvasható",
+  "To fix it, correct the {{key}} line in the local settings file (.env): each folder must exist and be readable whole, the folders separated by a semicolon (;). Check it at once, without a restart, with {{cmd}}. Until then the backup leaves the folder out.": "Javítás: a helyi beállítások fájljában (.env) írd át a {{key}} sort: minden mappa létezzen és egészében olvasható legyen, a mappákat pontosvessző (;) választja el. Újraindítás nélkül, azonnal ellenőrizheted: {{cmd}}. Addig a mentés kihagyja a mappát.",
+  "at the second location; a leftover of a stopped backup, a later backup tries to remove it again": "a második helyen; egy leállt mentés maradéka, egy későbbi mentés újra megpróbálja törölni",
+  "a leftover of a stopped backup; a later backup tries to remove it again": "egy leállt mentés maradéka; egy későbbi mentés újra megpróbálja törölni",
+  "at the second location; it could not be removed (a file open in it, or it could not be looked at), a later backup tries again": "a második helyen; nem sikerült törölni (talán egy fájlja nyitva van, vagy nem volt megnézhető), egy későbbi mentés újra megpróbálja",
+  "it could not be removed (a file open in it, or it could not be looked at); a later backup tries again": "nem sikerült törölni (talán egy fájlja nyitva van, vagy nem volt megnézhető); egy későbbi mentés újra megpróbálja"
 }

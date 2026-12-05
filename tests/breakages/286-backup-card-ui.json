@@ -118,8 +118,8 @@
   {
    "id": "card-row-before-any-backup",
    "file": "ui/src/views/settings/BackupPanel.tsx",
-   "old": "      {s?.ok || further.length ? (",
-   "new": "      {s?.ok ? (",
+   "old": "      {s?.ok || further.length || lost.length",
+   "new": "      {s?.ok || lost.length",
    "tests": [
     "ui/src/backupFolders286.test.tsx",
     "ui/src/ops064.test.tsx"

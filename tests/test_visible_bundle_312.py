@@ -7,14 +7,20 @@ backup command says when no earlier backup holds a copy of a further folder it l
 
 from __future__ import annotations
 
+import re
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
 
 from jav.app import work
+from jav.cli import main
 from jav.core import calls, store
 from jav.core import overall_budget as ob
 from jav.core.user_messages import message_fields
+from jav.runtime import backup
+
+CARD = Path(__file__).resolve().parents[1] / "ui" / "src" / "views" / "settings" / "BackupPanel.tsx"
 
 WHEN = "2026-12-05T10:00:00+00:00"
 
@@ -66,3 +72,33 @@ def test_the_refusal_reaches_the_interface_as_a_template_it_translates(wp) -> No
     fields = message_fields(refused.value)
     assert fields["template"].endswith("queued and running runs hold another {{runs}} USD of it until they finish")
     assert fields["params"]["runs"] == "0.750000"
+
+
+def _manifest(kind: str, warning: dict) -> dict:
+    return {"files": [], "dir": "store/backups/20261205-120000", "ok": True, "kind": kind, "copy": None,
+            "warnings": [{"file": "extra-docs-1.zip", "folder": "D:/Invented/gone", "code": "missing",
+                          "detail": "the folder is missing", **warning}]}
+
+
+@pytest.mark.parametrize(("kind", "said"), [("manual", "manual"), ("scheduled", "daily")])
+def test_the_command_says_no_copy_of_the_same_kind_when_it_looked(monkeypatch, capsys, kind, said) -> None:
+    """Review (failures F2): the backup looks for a kept copy among the good backups of its own kind only."""
+    monkeypatch.setattr(backup, "backup", lambda **_: _manifest(kind, {"last_good": None}))
+    assert main(["backup"]) == 3
+    assert (f"warning: D:/Invented/gone was left out: the folder is missing; no earlier good {said} backup holds a "
+            "copy of it") in capsys.readouterr().out.splitlines()
+
+
+def test_the_command_claims_nothing_when_it_did_not_look(monkeypatch, capsys) -> None:
+    """Review (failures F2): a failed backup looks for no kept copy, so the line says nothing either way."""
+    monkeypatch.setattr(backup, "backup", lambda **_: {**_manifest("manual", {}), "ok": False})
+    assert main(["backup"]) == 1
+    assert "warning: D:/Invented/gone was left out: the folder is missing" in capsys.readouterr().out.splitlines()
+
+
+def test_the_card_names_the_archives_the_service_names() -> None:
+    """Review (rules F1): the card tells which archive to unpack; its names are the service's."""
+    line = next(x for x in CARD.read_text(encoding="utf-8").splitlines() if "kind.startsWith(" in x)
+    assert re.search(r'kind\.startsWith\("([^"]+)"\) \? "([^"]+)" : "([^"]+)"', line).groups() == (
+        backup.NATIVE_KIND_PREFIX, backup.NATIVE_ANSWERS_ARCHIVE, backup.ANSWERS_ARCHIVE)
+    assert backup.archive_of_kind("native/jev") == backup.NATIVE_ANSWERS_ARCHIVE
