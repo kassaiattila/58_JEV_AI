@@ -8,8 +8,8 @@
   {
    "id": "stale-build-loop-guard",
    "file": "ui/src/staleBuild.ts",
-   "old": "  if (store === null || last === null || now - last < RELOAD_WINDOW_MS) return false;",
-   "new": "  if (store === null || last === null) return false;",
+   "old": "  if (store === null || seen === null || now - seen.last < RELOAD_WINDOW_MS || (part !== \"\" && seen.parts.includes(part))) {",
+   "new": "  if (store === null || seen === null || (part !== \"\" && seen.parts.includes(part))) {",
    "tests": [
     "ui/src/staleBuild318.test.tsx"
    ],
@@ -18,8 +18,8 @@
   {
    "id": "stale-build-no-storage",
    "file": "ui/src/staleBuild.ts",
-   "old": "    return null; // a private window without storage",
-   "new": "    return 0; // a private window without storage",
+   "old": "    console.warn(\"the tab's own storage cannot be read, so a part that cannot be loaded does not reload the tab\", e);\n    return null;",
+   "new": "    console.warn(\"the tab's own storage cannot be read, so a part that cannot be loaded does not reload the tab\", e);\n    return { last: 0, parts: [] };",
    "tests": [
     "ui/src/staleBuild318.test.tsx"
    ],
@@ -48,8 +48,8 @@
   {
    "id": "stale-build-blocked-storage",
    "file": "ui/src/staleBuild.ts",
-   "old": "    return null; // the tab cannot tell a loop, so it does not reload by itself",
-   "new": "    return window.localStorage; // the tab cannot tell a loop, so it does not reload by itself",
+   "old": "    console.warn(\"the tab's own storage cannot be used, so a part that cannot be loaded does not reload the tab\", e);\n    return null;",
+   "new": "    console.warn(\"the tab's own storage cannot be used, so a part that cannot be loaded does not reload the tab\", e);\n    return window.localStorage;",
    "tests": [
     "ui/src/staleBuild318.test.tsx"
    ],
@@ -125,6 +125,26 @@
     "tests/test_select_keys_231.py"
    ],
    "why": "a G-only pack's golden case changes no S path pin"
+  },
+  {
+   "id": "stale-build-same-part-later",
+   "file": "ui/src/staleBuild.ts",
+   "old": "  if (store === null || seen === null || now - seen.last < RELOAD_WINDOW_MS || (part !== \"\" && seen.parts.includes(part))) {",
+   "new": "  if (store === null || seen === null || now - seen.last < RELOAD_WINDOW_MS) {",
+   "tests": [
+    "ui/src/staleBuild318.test.tsx"
+   ],
+   "why": "the same part failing again later does not reload the tab twice (319)"
+  },
+  {
+   "id": "stale-build-parts-kept",
+   "file": "ui/src/staleBuild.ts",
+   "old": "    store.setItem(PARTS_KEY, JSON.stringify([...seen.parts, part].slice(-PARTS_KEPT)));",
+   "new": "    store.setItem(PARTS_KEY, JSON.stringify([...seen.parts, part]));",
+   "tests": [
+    "ui/src/staleBuild318.test.tsx"
+   ],
+   "why": "only the latest parts are kept (319)"
   }
  ]
 }
