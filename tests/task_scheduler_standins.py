@@ -49,9 +49,10 @@ New-Module -Name JavTaskStandIns -ScriptBlock {
             $tasks += [pscustomobject]@{ TaskName = $env:STANDIN_NAME; TaskPath = "\"; State = $state;
                                          Actions = @([pscustomobject]@{ WorkingDirectory = $env:STANDIN_TASK }) } }
         $tasks }
+    # the real id names the property it filtered on (315 review: CmdletizationQuery_NotFound_TaskName, not the bare stem)
     function Write-NotFound([string]$Name) {
         Write-Error -Message "No MSFT_ScheduledTask objects found with property 'TaskName' equal to '$Name'." `
-            -Category ObjectNotFound -ErrorId "CmdletizationQuery_NotFound" }
+            -Category ObjectNotFound -ErrorId "CmdletizationQuery_NotFound_TaskName" }
     function Test-StandInFails([string]$Name) {
         if ($env:STANDIN_FAIL -ne $Name) { return $false }
         Write-Error -Message "access denied ($Name)" -Category PermissionDenied; return $true }
