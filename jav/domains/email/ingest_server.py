@@ -415,19 +415,28 @@ def make_server(port: int = DEFAULT_PORT, *, run_flow: bool = False, inbox_root:
                                             "inbox_root": Path(inbox_root), "token": key,
                                             "on_ingest": staticmethod(on_ingest) if on_ingest else None,
                                             "timeout": READ_TIMEOUT_S})
-    return (_OwnPortServer if port == 0 else ThreadingHTTPServer)(("127.0.0.1", port), handler)
+    return (_OwnPortServer if port == 0 else _UnsharedPortServer)(("127.0.0.1", port), handler)
 
 
-class _OwnPortServer(ThreadingHTTPServer):
-    """316 (R7-uto-281): a receiver on a free port (a mailbox download's) holds that port for itself alone. On Windows
-    the standard server's address reuse (SO_REUSEADDR) lets another local socket bind the same port and take its
-    requests, the key with them; exclusive use (SO_EXCLUSIVEADDRUSE) refuses that. A fixed port (`serve`) keeps the
-    standard reuse, so a restart is not held up by the closed connections of the one before."""
+_WINDOWS_SOCKETS = hasattr(socket, "SO_EXCLUSIVEADDRUSE")
 
-    allow_reuse_address = not hasattr(socket, "SO_EXCLUSIVEADDRUSE")  # both at once are refused on Windows
+
+class _UnsharedPortServer(ThreadingHTTPServer):
+    """317 (S-port-kizarolagos): a receiver on a fixed port (`serve`). On Windows the standard server's address reuse
+    (SO_REUSEADDR) lets another local socket bind the same port and take its requests, the key with them (shown on
+    this machine); without it, as the local service's own server binds, a socket of the same account is refused, and a
+    restart is not held up. Elsewhere the standard reuse stays (it does not share a listening port there)."""
+
+    allow_reuse_address = not _WINDOWS_SOCKETS
+
+
+class _OwnPortServer(_UnsharedPortServer):
+    """316 (R7-uto-281): a receiver on a free port (a mailbox download's) holds that port for itself alone: on Windows
+    with exclusive use (SO_EXCLUSIVEADDRUSE) too, which refuses every other socket, another account's as well. A fixed
+    port goes without it, as a closed connection of the one before could then hold up a restart."""
 
     def server_bind(self) -> None:
-        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+        if _WINDOWS_SOCKETS:
             self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
         super().server_bind()
 

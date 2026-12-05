@@ -62,14 +62,37 @@ def test_a_free_port_receiver_holds_its_port_for_itself(receiver) -> None:
 
 
 def test_only_a_free_port_receiver_is_exclusive(tmp_path) -> None:
-    """A fixed port keeps the standard reuse, so a restart is not held up by the closed connections before it."""
-    assert issubclass(ingest_server._OwnPortServer, ingest_server.ThreadingHTTPServer)
-    assert ingest_server._OwnPortServer.allow_reuse_address is (not EXCLUSIVE)
+    """A fixed port goes without exclusive use, so a restart is not held up by the closed connections before it; 317
+    (S-port-kizarolagos): it does not share its port either (no address reuse on Windows)."""
+    assert issubclass(ingest_server._OwnPortServer, ingest_server._UnsharedPortServer)
+    assert ingest_server._UnsharedPortServer.allow_reuse_address is (not EXCLUSIVE)
     fixed = ingest_server.make_server(_free_port(), inbox_root=tmp_path / "inbox", token=KEY)
     try:
-        assert type(fixed) is ingest_server.ThreadingHTTPServer
+        assert type(fixed) is ingest_server._UnsharedPortServer
+        if EXCLUSIVE:
+            assert fixed.socket.getsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE) == 0
+            other = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            try:
+                other.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                with pytest.raises(OSError):  # the standard server would let this bind, and take the requests
+                    other.bind(("127.0.0.1", fixed.server_address[1]))
+            finally:
+                other.close()
     finally:
         fixed.server_close()
+
+
+@pytest.mark.skipif(not EXCLUSIVE, reason="the restart case is about Windows sockets")
+def test_a_fixed_port_receiver_starts_again_at_once_after_a_request(tmp_path) -> None:
+    """317: a closed connection of the receiver before does not hold up a restart on the same port."""
+    port = _free_port()
+    first = ingest_server.make_server(port, inbox_root=tmp_path / "inbox", token=KEY)
+    threading.Thread(target=first.serve_forever, daemon=True).start()
+    assert _post(port, KEY) == 200
+    first.shutdown()
+    first.server_close()
+    again = ingest_server.make_server(port, inbox_root=tmp_path / "inbox", token=KEY)
+    again.server_close()
 
 
 @pytest.mark.parametrize(("auth", "said"), [(None, "no key sent"), ("Basic eDp5", "no key sent"),
