@@ -62,7 +62,8 @@ Types: `feat` (new capability), `fix` (bug), `refactor` (no behaviour change), `
   file's original (`runs/breakages/in-progress.json`) and removes it once the file is back, so a run the machine stops
   midway leaves the note: the next `run` or `check`, or `python -m jav.devtools.breakages restore`, puts the file back
   from it, but only when the file still holds exactly what the breakage made of it, or only the beginning of its
-  original (a put-back that stopped half way: the file is opened for writing first); otherwise, or when the file
+  original (a write that stopped half way, or a cut made by hand: the file is opened for writing first) while the
+  last commit still holds that original (so a cut committed since is not undone); otherwise, or when the file
   cannot be read or written, it refuses and says where the original is, and so does a run whose own put-back
   fails, naming what stopped the run. One breakage run at a time in a folder, and none beside another heavy run on
   the machine:
