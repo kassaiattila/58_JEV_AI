@@ -56,7 +56,7 @@ limit. Install it from the folder the live service runs from (a linked worktree 
 ```powershell
 .\scripts\autostart-task.ps1 install   # at the signed-in user's logon; a service already running is left as it is
 .\scripts\autostart-task.ps1 status    # its state, last run and result code ("never run" before its first run), the folder it starts (dev.ps1 status says it too)
-.\scripts\autostart-task.ps1 run       # run it now, for a test
+.\scripts\autostart-task.ps1 run       # run it now, for a test (a run in progress is said; a disabled task is refused by name)
 .\scripts\autostart-task.ps1 remove    # delete the task
 ```
 
@@ -192,7 +192,7 @@ the backup. Without a second location, the backup stays local; if the location i
 ```powershell
 .\scripts\backup-task.ps1 install   # entry in Windows Task Scheduler (daily at 12:00; a missed run starts at the next logon or start-up)
 .\scripts\backup-task.ps1 status    # last and next run, result code ("never run" before its first run)
-.\scripts\backup-task.ps1 run       # run it now, for a test (a backup still running is said, not started again)
+.\scripts\backup-task.ps1 run       # run it now, for a test (a backup still running is said, not started again; a disabled task is refused by name)
 .\scripts\backup-task.ps1 remove    # delete the scheduled task
 python -m jav.cli backup --scheduled # the same by hand: local backup + verified copy to the second location
 python -m jav.cli backup --copy-to D:\Backup   # a one-off backup to any second location

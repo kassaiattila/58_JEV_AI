@@ -1,7 +1,7 @@
 # The store's daily backup in the Windows Task Scheduler.
 #   .\scripts\backup-task.ps1 install   # daily (configs\service.json backup.schedule, 12:00); a missed run runs at the next start
 #   .\scripts\backup-task.ps1 status    # the task's state, its last and next run, its last result code (or: never run)
-#   .\scripts\backup-task.ps1 run       # run it now through the Task Scheduler (to try it; a run in progress is said)
+#   .\scripts\backup-task.ps1 run       # run it now through the Task Scheduler (to try it; a run in progress is said, a disabled task refused)
 #   .\scripts\backup-task.ps1 remove    # delete the task
 # The task runs as the signed-in user, without a password (only while signed in), and opens no window (pythonw).
 # What it does: python -m jav.cli backup --scheduled (a local backup and a checked copy to the second location).

@@ -37,6 +37,7 @@ import json
 import os
 import re
 import secrets
+import socket
 import threading
 import time
 import uuid
@@ -318,6 +319,10 @@ class _Handler(BaseHTTPRequestHandler):
         refused = (403, "browser requests are not accepted") if self._from_browser() else \
             (401, "unauthorized") if not self._authorized() else None
         if refused:
+            if refused[0] == 401:  # 316 (R7-uto-281): which receiver refused, and whether a key came at all (never the key)
+                sent = (self.headers.get("Authorization") or "").startswith("Bearer ")
+                what = "a key that is not this receiver's" if sent else "no key sent"
+                print(f"[refused] 401 on port {self.connection.getsockname()[1]}: {what}")
             try:  # drain a bounded body so that the client gets a proper response (not a connection reset)
                 n = int(self.headers.get("Content-Length") or 0)
                 if 0 < n <= MAX_BODY_BYTES:
@@ -410,7 +415,21 @@ def make_server(port: int = DEFAULT_PORT, *, run_flow: bool = False, inbox_root:
                                             "inbox_root": Path(inbox_root), "token": key,
                                             "on_ingest": staticmethod(on_ingest) if on_ingest else None,
                                             "timeout": READ_TIMEOUT_S})
-    return ThreadingHTTPServer(("127.0.0.1", port), handler)
+    return (_OwnPortServer if port == 0 else ThreadingHTTPServer)(("127.0.0.1", port), handler)
+
+
+class _OwnPortServer(ThreadingHTTPServer):
+    """316 (R7-uto-281): a receiver on a free port (a mailbox download's) holds that port for itself alone. On Windows
+    the standard server's address reuse (SO_REUSEADDR) lets another local socket bind the same port and take its
+    requests, the key with them; exclusive use (SO_EXCLUSIVEADDRUSE) refuses that. A fixed port (`serve`) keeps the
+    standard reuse, so a restart is not held up by the closed connections of the one before."""
+
+    allow_reuse_address = not hasattr(socket, "SO_EXCLUSIVEADDRUSE")  # both at once are refused on Windows
+
+    def server_bind(self) -> None:
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
 
 
 def serve(port: int = DEFAULT_PORT, *, run_flow: bool = False, inbox_root: Path = INBOX_ROOT, token: str | None = None) -> None:

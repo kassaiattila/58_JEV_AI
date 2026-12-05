@@ -40,8 +40,8 @@
   {
    "id": "cut-short-put-back",
    "file": "jav/devtools/breakages.py",
-   "old": "    if torn or (now is not None and original.startswith(now)):  # 311: a put-back that stopped half way (the file is\n",
-   "new": "    if False:  # 311: a put-back that stopped half way (the file is\n",
+   "old": "    if cut:\n        try:\n            committed = committed_text(root, file)\n",
+   "new": "    if False:\n        try:\n            committed = committed_text(root, file)\n",
    "tests": [
     "tests/test_breakages_ui_286.py::test_a_put_back_that_stopped_half_way_is_put_back_whole",
     "tests/test_breakages_ui_286.py::test_a_put_back_cut_inside_a_character_is_put_back_whole"
@@ -71,7 +71,7 @@
   {
    "id": "names-what-stopped",
    "file": "jav/devtools/breakages.py",
-   "old": "                during = f\", while {type(stopped).__name__} had stopped the run: {stopped}\" if stopped else \"\"\n",
+   "old": "                during = f\"; the run had been stopped by {stopped_by(stopped)}\" if stopped else \"\"\n",
    "new": "                during = \"\"\n",
    "tests": [
     "tests/test_breakages_ui_286.py::test_a_failed_write_back_names_what_stopped_the_run"
@@ -112,8 +112,8 @@
   {
    "id": "half-way-says-the-fact",
    "file": "jav/devtools/breakages.py",
-   "old": "        return (f\"{file} held only the beginning of its original after the breakage {left.get('id')} (a put-back that \"\n",
-   "new": "        return (f\"{file} put back: an earlier put-back of the breakage {left.get('id')} (a put-back that \"\n",
+   "old": "                return (f\"{file} held only the beginning of its original after the breakage {left.get('id')} (a write \"\n",
+   "new": "                return (f\"{file} put back: an earlier put-back of the breakage {left.get('id')} (a write \"\n",
    "tests": [
     "tests/test_breakages_ui_286.py::test_a_put_back_that_stopped_half_way_is_put_back_whole"
    ],
@@ -122,7 +122,7 @@
   {
    "id": "note-names-what-stopped",
    "file": "jav/devtools/breakages.py",
-   "old": "        why = f\" ({type(stopped).__name__} had stopped it: {stopped})\" if stopped else \"\"\n",
+   "old": "        why = f\" (stopped by {stopped_by(stopped)})\" if stopped else \"\"\n",
    "new": "        why = \"\"\n",
    "tests": [
     "tests/test_breakages_ui_286.py::test_a_run_s_note_refusal_names_what_stopped_the_run"
@@ -132,8 +132,8 @@
   {
    "id": "half-way-write-named",
    "file": "jav/devtools/breakages.py",
-   "old": "        _put_back(path, original, f\"{file} cannot be written to put back its original\", note)  # opened for writing first)\n",
-   "new": "        _put_back(path, original, f\"{file} cannot be written\", note)  # opened for writing first)\n",
+   "old": "                _put_back(path, original, f\"{file} cannot be written to put back its original\", note)\n",
+   "new": "                _put_back(path, original, f\"{file} cannot be written\", note)\n",
    "tests": [
     "tests/test_breakages_ui_286.py::test_a_cut_short_file_that_cannot_be_written_is_refused_by_name"
    ],

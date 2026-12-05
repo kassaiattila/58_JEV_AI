@@ -19,6 +19,8 @@ Layer: the email domain; it uses the mailbox bridge's runner contract and the em
 from __future__ import annotations
 
 import json
+import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -209,8 +211,12 @@ def _post(url: str, body: dict[str, Any], token: str) -> dict[str, Any]:
     request = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"), method="POST",
                                      headers={"Content-Type": "application/json", "Authorization": f"Bearer {token}"})
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # the receiver is on 127.0.0.1
-    with opener.open(request, timeout=30) as response:
-        return json.loads(response.read() or b"{}")
+    try:
+        with opener.open(request, timeout=30) as response:
+            return json.loads(response.read() or b"{}")
+    except urllib.error.HTTPError as exc:  # 316 (R7-uto-281): which port refused, and what it answered (an OSError
+        reply = exc.read(300).decode("utf-8", "replace").strip()  # still, as the download expects of a bridge)
+        raise OSError(f"the receiver at {urllib.parse.urlsplit(url).port} answered {exc.code} ({reply or exc.reason})") from exc
 
 
 def register() -> None:

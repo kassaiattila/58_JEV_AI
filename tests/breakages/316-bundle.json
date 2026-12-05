@@ -1,0 +1,229 @@
+{
+ "meta": {
+  "stage": "316",
+  "branch": "bundle-316",
+  "note": "The 315 and 311 follow-ups; a mailbox download's receiver holds its port for itself."
+ },
+ "breakages": [
+  {
+   "id": "backup-real-not-found-id",
+   "file": "scripts/backup-task.ps1",
+   "old": "-like \"CmdletizationQuery_NotFound*\"",
+   "new": "-like \"CmdletizationQuery_NotFound,*\"",
+   "tests": [
+    "tests/test_backup_task_315.py"
+   ],
+   "why": "the lookup reads the real 'not found' id, which names the property"
+  },
+  {
+   "id": "autostart-real-not-found-id",
+   "file": "scripts/autostart-task.ps1",
+   "old": "-like \"CmdletizationQuery_NotFound*\"",
+   "new": "-like \"CmdletizationQuery_NotFound,*\"",
+   "tests": [
+    "tests/test_autostart_task_314.py"
+   ],
+   "why": "the lookup reads the real 'not found' id, which names the property"
+  },
+  {
+   "id": "cut-short-only-while-committed",
+   "file": "jav/devtools/breakages.py",
+   "old": "            if committed.replace(\"\\r\\n\", \"\\n\") == original.replace(\"\\r\\n\", \"\\n\"):\n",
+   "new": "            if True:\n",
+   "tests": [
+    "tests/test_breakages_ui_286.py"
+   ],
+   "why": "a cut-short file is put back only while the commit holds the original"
+  },
+  {
+   "id": "cut-short-refusal-says-committed",
+   "file": "jav/devtools/breakages.py",
+   "old": "            since = \" (and its committed text is not the original now)\"\n",
+   "new": "            since = \"\"\n",
+   "tests": [
+    "tests/test_breakages_ui_286.py"
+   ],
+   "why": "the refusal says the committed text is not the original"
+  },
+  {
+   "id": "committed-text-is-head",
+   "file": "jav/devtools/breakages.py",
+   "old": "[\"git\", \"show\", f\"HEAD:{Path(file).as_posix()}\"]",
+   "new": "[\"git\", \"show\", f\"HEAD~1:{Path(file).as_posix()}\"]",
+   "tests": [
+    "tests/test_breakages_ui_286.py"
+   ],
+   "why": "the committed text is the last commit's"
+  },
+  {
+   "id": "committed-text-none-on-failure",
+   "file": "jav/devtools/breakages.py",
+   "old": "    if result.returncode != 0:\n        raise CommittedTextUnknown(",
+   "new": "    if False:\n        raise CommittedTextUnknown(",
+   "tests": [
+    "tests/test_breakages_ui_286.py"
+   ],
+   "why": "a file git cannot speak for gives None"
+  },
+  {
+   "id": "neutral-cause",
+   "file": "jav/devtools/breakages.py",
+   "old": "after the breakage {left.get('id')} (a write \"\n                        \"that stopped half way, or a cut made by hand)",
+   "new": "after the breakage {left.get('id')} (a put-back \"\n                        \"that stopped half way)",
+   "tests": [
+    "tests/test_breakages_ui_286.py"
+   ],
+   "why": "the cause is said neutrally"
+  },
+  {
+   "id": "stop-without-message",
+   "file": "jav/devtools/breakages.py",
+   "old": "return f\"{type(exc).__name__}: {message}\" if message else type(exc).__name__",
+   "new": "return f\"{type(exc).__name__}: {message}\"",
+   "tests": [
+    "tests/test_breakages_ui_286.py"
+   ],
+   "why": "a stop without a message has no dangling colon"
+  },
+  {
+   "id": "stop-message-stripped",
+   "file": "jav/devtools/breakages.py",
+   "old": "    message = str(exc).strip()\n",
+   "new": "    message = str(exc)\n",
+   "tests": [
+    "tests/test_breakages_ui_286.py"
+   ],
+   "why": "a blank message counts as none"
+  },
+  {
+   "id": "free-port-exclusive",
+   "file": "jav/domains/email/ingest_server.py",
+   "old": "    return (_OwnPortServer if port == 0 else ThreadingHTTPServer)((\"127.0.0.1\", port), handler)",
+   "new": "    return ThreadingHTTPServer((\"127.0.0.1\", port), handler)",
+   "tests": [
+    "tests/test_ingest_own_port_316.py"
+   ],
+   "why": "a free-port receiver holds its port for itself"
+  },
+  {
+   "id": "fixed-port-standard",
+   "file": "jav/domains/email/ingest_server.py",
+   "old": "    return (_OwnPortServer if port == 0 else ThreadingHTTPServer)((\"127.0.0.1\", port), handler)",
+   "new": "    return _OwnPortServer((\"127.0.0.1\", port), handler)",
+   "tests": [
+    "tests/test_ingest_own_port_316.py"
+   ],
+   "why": "a fixed port keeps the standard reuse"
+  },
+  {
+   "id": "exclusive-option-set",
+   "file": "jav/domains/email/ingest_server.py",
+   "old": "            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)\n",
+   "new": "            pass\n",
+   "tests": [
+    "tests/test_ingest_own_port_316.py"
+   ],
+   "why": "the exclusive option is set before the bind"
+  },
+  {
+   "id": "refusal-logged",
+   "file": "jav/domains/email/ingest_server.py",
+   "old": "                print(f\"[refused] 401 on port {self.connection.getsockname()[1]}: {what}\")\n",
+   "new": "                pass\n",
+   "tests": [
+    "tests/test_ingest_own_port_316.py"
+   ],
+   "why": "a 401 refusal is logged with its port"
+  },
+  {
+   "id": "refusal-says-key-or-none",
+   "file": "jav/domains/email/ingest_server.py",
+   "old": "\"a key that is not this receiver's\" if sent else \"no key sent\"",
+   "new": "\"no key sent\" if sent else \"a key that is not this receiver's\"",
+   "tests": [
+    "tests/test_ingest_own_port_316.py"
+   ],
+   "why": "the refusal says whether a key came"
+  },
+  {
+   "id": "bridge-names-port",
+   "file": "jav/domains/email/mailbox_examples.py",
+   "old": "raise OSError(f\"the receiver at {urllib.parse.urlsplit(url).port} answered",
+   "new": "raise OSError(f\"the receiver answered",
+   "tests": [
+    "tests/test_ingest_own_port_316.py"
+   ],
+   "why": "the invented bridge names the port that refused"
+  },
+  {
+   "id": "bridge-keeps-oserror",
+   "file": "jav/domains/email/mailbox_examples.py",
+   "old": "    except urllib.error.HTTPError as exc:",
+   "new": "    except ValueError as exc:",
+   "tests": [
+    "tests/test_ingest_own_port_316.py"
+   ],
+   "why": "the invented bridge's refusal stays an OSError naming the port"
+  },
+  {
+   "id": "git-cannot-say-told-apart",
+   "file": "jav/devtools/breakages.py",
+   "old": "            since = f\" (git cannot say what the last commit holds: {exc})\"\n",
+   "new": "            since = \" (and its committed text is not the original now)\"\n",
+   "tests": [
+    "tests/test_breakages_ui_286.py"
+   ],
+   "why": "git that cannot say is told apart from a changed commit"
+  },
+  {
+   "id": "crlf-compared-as-git",
+   "file": "jav/devtools/breakages.py",
+   "old": "            if committed.replace(\"\\r\\n\", \"\\n\") == original.replace(\"\\r\\n\", \"\\n\"):\n",
+   "new": "            if committed == original:\n",
+   "tests": [
+    "tests/test_breakages_ui_286.py"
+   ],
+   "why": "line endings are compared as git does"
+  },
+  {
+   "id": "git-missing-named",
+   "file": "jav/devtools/breakages.py",
+   "old": "        raise CommittedTextUnknown(f\"git could not start ({type(exc).__name__})\") from exc\n",
+   "new": "        raise\n",
+   "tests": [
+    "tests/test_breakages_ui_286.py"
+   ],
+   "why": "git that cannot start is named"
+  },
+  {
+   "id": "blob-not-text-named",
+   "file": "jav/devtools/breakages.py",
+   "old": "        raise CommittedTextUnknown(\"the committed file is not UTF-8 text\") from exc\n",
+   "new": "        raise\n",
+   "tests": [
+    "tests/test_breakages_ui_286.py"
+   ],
+   "why": "a committed file that is not text is named"
+  },
+  {
+   "id": "refusal-bearer-only",
+   "file": "jav/domains/email/ingest_server.py",
+   "old": "sent = (self.headers.get(\"Authorization\") or \"\").startswith(\"Bearer \")",
+   "new": "sent = bool(self.headers.get(\"Authorization\"))",
+   "tests": [
+    "tests/test_ingest_own_port_316.py"
+   ],
+   "why": "only a Bearer key counts as a key sent"
+  },
+  {
+   "id": "refusal-401-only",
+   "file": "jav/domains/email/ingest_server.py",
+   "old": "            if refused[0] == 401:  # 316",
+   "new": "            if refused:  # 316",
+   "tests": [
+    "tests/test_ingest_own_port_316.py"
+   ],
+   "why": "a browser's 403 is not logged as a key refusal"
+  }
+ ]
+}

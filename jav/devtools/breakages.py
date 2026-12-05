@@ -21,7 +21,8 @@ tests or Python tests, never both. Before each breakage is applied, a note with 
 (`runs/breakages/in-progress.json`) and removed once the file is back; a run stopped in between (the machine stopped
 one for memory on 2026-12-01 and left a breakage in the source) leaves the note, and the next `run` or `check`, or
 `restore`, puts the file back from it, but only when the file still holds exactly what the breakage made of it, or (311)
-only the beginning of its original, as a put-back that stopped half way leaves it. One run
+only the beginning of its original, as a write that stopped half way leaves it, and then (316) only while the last
+commit holds that original. One run
 at a time in a folder (a lock beside the note). 295: and none beside another heavy run on the machine: a run holds the
 full test run's lock too (`preflight.full_run_lock`), so a full test run (`test-worktree`, `preflight`), which carries
 the uncommitted changes and with them a breakage applied at that moment, and a breakage run never go side by side;
@@ -263,9 +264,10 @@ def _note(root: Path, b: Breakage, original: str, broken: str) -> None:
 
 def restore_left(root: Path = PROJECT_ROOT) -> str | None:
     """286: puts back a breakage a stopped run left, from its note: only when the file still holds exactly what the
-    breakage made of it, or (311) only the beginning of its original (a put-back that stopped half way; the file is
-    opened for writing first); anything else may be someone's later work, and is refused with where the original is.
-    Returns what was done, or None when no note is left. The caller holds the folder's run lock."""
+    breakage made of it, or (311) only the beginning of its original (a write that stopped half way, or a cut made by
+    hand: the file is opened for writing first), and then (316) only while its committed text is the note's original,
+    so nothing committed since is undone; anything else may be someone's later work, and is refused with where the
+    original is. Returns what was done, or None when no note is left. The caller holds the folder's run lock."""
     note = root / NOTE
     if not note.exists():
         return None
@@ -303,17 +305,49 @@ def restore_left(root: Path = PROJECT_ROOT) -> str | None:
         _put_back(path, original, f"{file} cannot be written to put back the breakage {left.get('id')} a stopped run "
                                   "left in it", note)
         return f"{file} put back: a stopped run had left the breakage {left.get('id')} in it"
-    if torn or (now is not None and original.startswith(now)):  # 311: a put-back that stopped half way (the file is
-        _put_back(path, original, f"{file} cannot be written to put back its original", note)  # opened for writing first)
-        return (f"{file} held only the beginning of its original after the breakage {left.get('id')} (a put-back that "
-                "stopped half way, or a cut made by hand); the whole original is put back")
-    raise BreakageError(f"{file} changed after a stopped run left the breakage {left.get('id')} in it: nothing put back; "
-                        f"{_UNDO_OR_WHOLE.format(note=note)}")
+    cut = torn or (now is not None and original.startswith(now))  # 311: a write that stopped half way (the file is
+    since = ""  # opened for writing first), or a cut made by hand; 316: put back only while git still holds the original
+    if cut:
+        try:
+            committed = committed_text(root, file)
+        except CommittedTextUnknown as exc:  # 316 review: said as such, not as a changed commit
+            since = f" (git cannot say what the last commit holds: {exc})"
+        else:  # 316 review: compared as git does (eol=lf): a working file with CRLF is clean against an LF blob
+            if committed.replace("\r\n", "\n") == original.replace("\r\n", "\n"):
+                _put_back(path, original, f"{file} cannot be written to put back its original", note)
+                return (f"{file} held only the beginning of its original after the breakage {left.get('id')} (a write "
+                        "that stopped half way, or a cut made by hand); the whole original is put back")
+            since = " (and its committed text is not the original now)"
+    raise BreakageError(f"{file} changed after a stopped run left the breakage {left.get('id')} in it{since}: nothing put "
+                        f"back; {_UNDO_OR_WHOLE.format(note=note)}")
+
+
+class CommittedTextUnknown(Exception):
+    """316: git cannot say what the last commit holds of a file (git missing, no repository, the file never committed,
+    a committed file that is not UTF-8 text); the message names which."""
+
+
+def committed_text(root: Path, file: str) -> str:
+    """316 (T-eszkoz-or-uto-311): the file's text in the last commit; `CommittedTextUnknown` naming why when git
+    cannot say. A cut-short file is put back only while this is the note's original: a run starts on committed files
+    only, so a stop leaves them so, and a cut committed since is not undone."""
+    try:  # the blob's bytes, decoded as UTF-8 (the caller compares line endings as git does)
+        result = subprocess.run(["git", "show", f"HEAD:{Path(file).as_posix()}"], cwd=root, capture_output=True,
+                                check=False)
+    except OSError as exc:  # no git to run: nothing to compare with
+        raise CommittedTextUnknown(f"git could not start ({type(exc).__name__})") from exc
+    if result.returncode != 0:
+        raise CommittedTextUnknown(f"git show failed: {_one_line(result.stderr.decode('utf-8', 'replace'), result.returncode)}")
+    try:
+        return result.stdout.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise CommittedTextUnknown("the committed file is not UTF-8 text") from exc
 
 
 def _cut_short(path: Path, original: str) -> bool:
-    """311 (T-eszkoz-or-uto-309): the file holds the beginning of its original and no more (a put-back that stopped
-    half way, maybe inside a character), read as bytes; a read that fails raises, for the caller to name."""
+    """311 (T-eszkoz-or-uto-309): the file holds the beginning of its original and no more (a write that stopped
+    half way, maybe inside a character, or a cut made by hand), read as bytes; a read that fails raises, for the
+    caller to name."""
     raw = path.read_bytes()
     whole = original.encode("utf-8")
     return len(raw) < len(whole) and whole.startswith(raw)
@@ -345,11 +379,18 @@ def _drop_note(note: Path, *, run: bool = False, stopped: BaseException | None =
     try:
         note.unlink(missing_ok=True)
     except OSError as exc:
-        why = f" ({type(stopped).__name__} had stopped it: {stopped})" if stopped else ""
+        why = f" (stopped by {stopped_by(stopped)})" if stopped else ""
         whose, then = ("this breakage run", f"; the run ended here{why}: run the kit again") if run else (
             "a stopped breakage run", "")
         raise BreakageError(f"the note of {whose} cannot be removed ({note}, {type(exc).__name__}): its file is back; "
                             f"delete the note by hand{then}") from exc
+
+
+def stopped_by(exc: BaseException) -> str:
+    """316 (T-eszkoz-or-uto-311): what stopped a run, by its kind and its message when it has one (an interrupt by
+    hand has none: "KeyboardInterrupt", not "KeyboardInterrupt: ")."""
+    message = str(exc).strip()
+    return f"{type(exc).__name__}: {message}" if message else type(exc).__name__
 
 
 def _tail(output: str, lines: int = 12) -> str:
@@ -415,7 +456,7 @@ def _run(breakages: Sequence[Breakage], *, root: Path, run_tests: Runner, check_
             try:
                 _write(path, original)
             except OSError as exc:  # 311 (T-eszkoz-or-uto-309): named, as the restore's own write-back is
-                during = f", while {type(stopped).__name__} had stopped the run: {stopped}" if stopped else ""
+                during = f"; the run had been stopped by {stopped_by(stopped)}" if stopped else ""
                 raise BreakageError(f"{b.file} cannot be written back after the breakage {b.id} ({type(exc).__name__}"
                                     f"{during}): {_PUT_BACK_WHOLE.format(note=root / NOTE)}") from exc
             _drop_note(root / NOTE, run=True, stopped=stopped)  # only once the file is back: a failed write keeps it

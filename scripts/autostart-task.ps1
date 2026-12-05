@@ -2,7 +2,7 @@
 # of 2026-12-05: after a restart of the machine nothing ran until someone started it by hand).
 #   .\scripts\autostart-task.ps1 install   # at the signed-in user's logon (after a short wait), hidden: dev.ps1 start
 #   .\scripts\autostart-task.ps1 status    # the task's state, last run, result code (or: never run), the folder it starts
-#   .\scripts\autostart-task.ps1 run       # run it now through the Task Scheduler (to try it; a running service stays)
+#   .\scripts\autostart-task.ps1 run       # run it now through the Task Scheduler (to try it; a running service stays, a disabled task is refused)
 #   .\scripts\autostart-task.ps1 remove    # delete the task
 #   .\scripts\autostart-task.ps1 logon     # what the task runs: dev.ps1 start, its output and any error into the log
 # The task runs as the signed-in user, without a password or elevation, only while signed in: the mailbox download
