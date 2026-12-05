@@ -757,7 +757,7 @@ On the sheet each value shows whether the rule file's value counts (‘The file'
 | What you see | What it means | What to do |
 |---|---|---|
 | The browser cannot open the address, or the header shows the red ‘The local service is not reachable’; when you try an action, ‘The local service is not reachable. Is scripts\dev.ps1 start running?’ (*A helyi szolgáltatás nem érhető el. Fut a scripts\dev.ps1 start?*) | The local service is not running. | Start it with the start script. If it stops again, the last lines of the service log show why (Technical details). |
-| ‘Worker not running’, runs stay ‘Queued’, and the mailbox and work folders are not updated | The worker has stopped or was stopped. | Run the start script again: it starts only the missing part. |
+| ‘Worker not running’, runs stay ‘Queued’, and the mailbox and work folders are not updated | The worker has stopped or was stopped, or the machine was restarted and the start at logon is not installed. | Run the start script again: it starts only the missing part. To have it start by itself after a restart, ask the owner of the computer to install the start at logon (setup guide). |
 | When saving, ‘Someone else saved this item in the meantime…’, or a red box: ‘A newer correction was saved for this item in the meantime (version N)’ | Someone else saved a new correction to the same item in the meantime. | **Apply to the new version**, check, and save again; or **Discard working copy**. Your work has not been lost. |
 | On approval: ‘The result changed after this page loaded (someone corrected it). Review it again, then approve.’ (*Az eredmény a megtekintés óta változott…*) | A correction was saved after you opened the page, for example in another tab. | Look at the refreshed result, then approve again. |
 | On the settings, a start or a removal: ‘…changed meanwhile. We refreshed…’ (*…közben változott. Frissítettük…*) | The batch or its settings were changed in the meantime. | Check the refreshed state and repeat the action. |
@@ -804,7 +804,7 @@ On the sheet each value shows whether the rule file's value counts (‘The file'
 
 ```powershell
 .\scripts\dev.ps1 start    # local service (127.0.0.1:8930) + the configured workers (one by default) in the background; parts already running are not restarted
-.\scripts\dev.ps1 status   # whether the service and the worker are running, and how many jobs are waiting
+.\scripts\dev.ps1 status   # whether the service and the worker are running, how many jobs are waiting, and whether they start at logon
 .\scripts\dev.ps1 stop     # the worker exits after the item in progress; the service stops immediately
 ```
 

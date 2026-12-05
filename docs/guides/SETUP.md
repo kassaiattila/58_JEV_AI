@@ -44,9 +44,25 @@ On a fresh clone `preflight` is green. It notes that no handoff exists (the inte
 ```powershell
 cd ui; npm ci; npm run build; cd ..   # dependencies as pinned in package-lock.json; type check and build into ui/dist
 .\scripts\dev.ps1 start             # local service + the configured workers (one by default) in the background; user interface: http://127.0.0.1:8930/; a warning line if the UI build is older than its sources
-.\scripts\dev.ps1 status            # are they running?
+.\scripts\dev.ps1 status            # are they running? and do they start at logon?
 .\scripts\dev.ps1 stop              # stop both; an interrupted run resumes from its saved step
 ```
+
+**Start at logon.** After a restart of the machine nothing runs until it is started. A Windows Task Scheduler task
+starts `dev.ps1 start` hidden at the signed-in user's logon (half a minute later, so the network drives come up
+first), in that user's session, since the mailbox download reads its Outlook, at normal priority and without a time
+limit. Install it from the folder the live service runs from (a linked worktree is refused):
+
+```powershell
+.\scripts\autostart-task.ps1 install   # at the signed-in user's logon; a service already running is left as it is
+.\scripts\autostart-task.ps1 status    # its state, last run, result code and the folder it starts (dev.ps1 status says it too)
+.\scripts\autostart-task.ps1 run       # run it now, for a test
+.\scripts\autostart-task.ps1 remove    # delete the task
+```
+
+The task (`JAV_AI start at logon`) runs the script's own `logon` step: `dev.ps1 start`, with its output and an error
+that stopped it written to `runs\dev\autostart.log`; the service's own logs stay in `runs\dev\`. It runs without
+a password, only while the user is signed in; the daily backup's task is separate and runs without the service.
 
 `start` waits until the service answers (at most 90 seconds, `-StartTimeoutSec`) and prints its address. If the service stops at start-up, it prints the reason and exits with code 1; on a new machine the usual reason is a port another program already uses (the service needs 8930, the invented registers of the insurance cases 8941). Start it on another port with `-Port`, or set `port` in `configs/service.json`. `python -m jav.cli serve` names a taken port the same way.
 
