@@ -11,15 +11,19 @@ the `jav-review-gate` skill (the reviews and the merge into `main`). This skill 
 
 ## Before
 
-- Under the autopilot a release **without** a visible change may go ahead. A release **with** one, any paid call, or
-  anything that contradicts `docs/DECISIONS.md` is a stop for the owner.
+- Under the autopilot a release **without** a visible change may go ahead. A release **with** one, a paid call beyond
+  the owner's standing allowance (`CLAUDE.md` §2.7), or anything that contradicts `docs/DECISIONS.md` is a stop for
+  the owner.
 - A clean working tree on the stage branch; the full `preflight` green (its test part may be a green
   `python -m jav.cli test-worktree` run of the same code); the before/after comparison where the stage changed the
   processing (DEVELOPMENT §3).
-- A live end-to-end check on a clean working tree (DEVELOPMENT §1). A set the free round names as not checked at all
+- A live end-to-end check on a clean working tree (DEVELOPMENT §1): the golden sets the release's changes affect, and
+  every golden set at least at every third release and at the first release after one that measured only some (the
+  release notes say which it was). A set the free round names as not checked at all
   is not "the same as before": the release notes name it, and measuring it needs a sub-budget. Neither is a set it
   names under "Found no case": the release notes name it too, and its cases have to be found first (for a legacy
-  golden set, `JAV_LEGACY_ROOT`). If it needs a paid call, that is a stop for the owner under the autopilot.
+  golden set, `JAV_LEGACY_ROOT`). A paid call it needs follows the `jav-paid-measurement` skill: within the owner's
+  standing allowance it goes ahead under the autopilot, beyond it it is a stop for the owner.
 - A release that changes a rule file's main version first runs
   `python -m jav.cli cases-kept --store <a copy of the live store>` with the code to release: it lists the open
   cases that keep the older main version.

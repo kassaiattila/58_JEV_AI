@@ -15,7 +15,10 @@ rules live there.
 
 1. **A sub-budget.** Allocate one within the owner's OpenAI or JEV budget before each new measurement; what is left
    of it: `python -m jav.cli budget` (a paid budget above that does not open). Never merge old budgets or raise them
-   implicitly. Under the autopilot any paid call or new sub-budget is a stop for the owner.
+   implicitly. Under the autopilot a sub-budget within the owner's standing allowance (a cap per measurement and
+   per day; the amounts are in the decisions log, 2026-12-05) goes ahead without asking: write it into the plan's
+   progress section first, and count the day's earlier spend (`python -m jav.cli budget`). A larger one, or one
+   that would cross the day's cap, is a stop for the owner (`CLAUDE.md` §2.7).
 2. **Free first.** Measure from earlier answers where that is enough: `measure` (every golden set), the rule preview,
    the replay (DEVELOPMENT §3); the free estimate of a paid round, JEV and GPT, per golden set:
    `measure --estimate <sets> --store <copy>` (its suggested sub-budget is the upper cost plus the largest
