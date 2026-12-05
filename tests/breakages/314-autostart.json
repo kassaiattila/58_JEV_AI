@@ -16,6 +16,16 @@
    "why": "the task starts at the user's logon"
   },
   {
+   "id": "task-delay",
+   "file": "scripts/autostart-task.ps1",
+   "old": "$taskTrigger.Delay = \"PT$($DelaySec)S\"",
+   "new": "$taskTrigger.Delay = \"PT0S\"",
+   "tests": [
+    "tests/test_autostart_task_314.py"
+   ],
+   "why": "the task waits for the network first"
+  },
+  {
    "id": "task-in-user-session",
    "file": "scripts/autostart-task.ps1",
    "old": "-LogonType Interactive -RunLevel Limited",
@@ -26,14 +36,14 @@
    "why": "the task runs in the user's own session, unelevated"
   },
   {
-   "id": "task-starts-dev-start",
+   "id": "task-runs-logon-step",
    "file": "scripts/autostart-task.ps1",
-   "old": "& '$StartScript' start *> '$Log'",
-   "new": "& '$StartScript' status *> '$Log'",
+   "old": "-File `\"$PSCommandPath`\" logon\"",
+   "new": "-File `\"$PSCommandPath`\" status\"",
    "tests": [
     "tests/test_autostart_task_314.py"
    ],
-   "why": "the task starts the service"
+   "why": "the task runs the logon step"
   },
   {
    "id": "task-hidden",
@@ -44,6 +54,146 @@
     "tests/test_autostart_task_314.py"
    ],
    "why": "the task opens no window"
+  },
+  {
+   "id": "task-on-batteries",
+   "file": "scripts/autostart-task.ps1",
+   "old": " -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `",
+   "new": " `",
+   "tests": [
+    "tests/test_autostart_task_314.py"
+   ],
+   "why": "the task starts and stays on batteries"
+  },
+  {
+   "id": "task-no-limit",
+   "file": "scripts/autostart-task.ps1",
+   "old": "-ExecutionTimeLimit ([TimeSpan]::Zero)",
+   "new": "-ExecutionTimeLimit (New-TimeSpan -Minutes 10)",
+   "tests": [
+    "tests/test_autostart_task_314.py"
+   ],
+   "why": "the task has no time limit"
+  },
+  {
+   "id": "task-normal-priority",
+   "file": "scripts/autostart-task.ps1",
+   "old": " -MultipleInstances IgnoreNew -Priority 4",
+   "new": " -MultipleInstances IgnoreNew",
+   "tests": [
+    "tests/test_autostart_task_314.py"
+   ],
+   "why": "the task runs at normal priority"
+  },
+  {
+   "id": "install-refuses-worktree",
+   "file": "scripts/autostart-task.ps1",
+   "old": "        if (Test-Path (Join-Path $Root \".git\") -PathType Leaf) {",
+   "new": "        if ($false) {",
+   "tests": [
+    "tests/test_autostart_task_314.py"
+   ],
+   "why": "a linked worktree is refused"
+  },
+  {
+   "id": "install-refuses-no-venv",
+   "file": "scripts/autostart-task.ps1",
+   "old": "        if (-not (Test-Path (Join-Path $Root \".venv\\Scripts\\python.exe\"))) { throw",
+   "new": "        if ($false) { throw",
+   "tests": [
+    "tests/test_autostart_task_314.py"
+   ],
+   "why": "a missing .venv is refused"
+  },
+  {
+   "id": "install-says-retarget",
+   "file": "scripts/autostart-task.ps1",
+   "old": "if ($null -ne $existing -and $before -ne $Root) {",
+   "new": "if ($false) {",
+   "tests": [
+    "tests/test_autostart_task_314.py"
+   ],
+   "why": "a task that started another folder is said"
+  },
+  {
+   "id": "lookup-errors-surface",
+   "file": "scripts/autostart-task.ps1",
+   "old": "Get-ScheduledTask -TaskPath \"\\\" -ErrorAction Stop |",
+   "new": "Get-ScheduledTask -TaskPath \"\\\" -ErrorAction SilentlyContinue |",
+   "tests": [
+    "tests/test_autostart_task_314.py"
+   ],
+   "why": "a failed lookup is an error"
+  },
+  {
+   "id": "status-not-installed-returns",
+   "file": "scripts/autostart-task.ps1",
+   "old": " (install: .\\scripts\\autostart-task.ps1 install).\"; return }",
+   "new": " (install: .\\scripts\\autostart-task.ps1 install).\" }",
+   "tests": [
+    "tests/test_autostart_task_314.py"
+   ],
+   "why": "status of no task stops there"
+  },
+  {
+   "id": "status-says-other-folder",
+   "file": "scripts/autostart-task.ps1",
+   "old": "        if ($folder -ne $Root) { Write-Output",
+   "new": "        if ($false) { Write-Output",
+   "tests": [
+    "tests/test_autostart_task_314.py"
+   ],
+   "why": "status says another folder"
+  },
+  {
+   "id": "run-refuses-not-installed",
+   "file": "scripts/autostart-task.ps1",
+   "old": "        if ($null -eq (Get-Task)) { throw \"Not installed",
+   "new": "        if ($false) { throw \"Not installed",
+   "tests": [
+    "tests/test_autostart_task_314.py"
+   ],
+   "why": "run refuses with no task"
+  },
+  {
+   "id": "remove-only-installed",
+   "file": "scripts/autostart-task.ps1",
+   "old": "        if ($null -ne (Get-Task)) { Unregister-ScheduledTask",
+   "new": "        if ($true) { Unregister-ScheduledTask",
+   "tests": [
+    "tests/test_autostart_task_314.py"
+   ],
+   "why": "remove acts only on an installed task"
+  },
+  {
+   "id": "logon-logs-errors",
+   "file": "scripts/autostart-task.ps1",
+   "old": "            \"the start stopped: $($_ | Out-String)\" | Out-File -FilePath $Log -Encoding utf8 -Append\n",
+   "new": "",
+   "tests": [
+    "tests/test_autostart_task_314.py"
+   ],
+   "why": "the logon step logs an error that stopped the start"
+  },
+  {
+   "id": "logon-passes-code",
+   "file": "scripts/autostart-task.ps1",
+   "old": "            if ($LASTEXITCODE) { $code = $LASTEXITCODE }\n",
+   "new": "",
+   "tests": [
+    "tests/test_autostart_task_314.py"
+   ],
+   "why": "the logon step passes the start's exit code"
+  },
+  {
+   "id": "logon-makes-log-folder",
+   "file": "scripts/autostart-task.ps1",
+   "old": "        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $Log) | Out-Null\n",
+   "new": "",
+   "tests": [
+    "tests/test_autostart_task_314.py"
+   ],
+   "why": "the logon step makes the log's folder"
   },
   {
    "id": "status-says-autostart",
