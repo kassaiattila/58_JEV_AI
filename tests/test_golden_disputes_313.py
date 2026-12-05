@@ -94,3 +94,18 @@ def test_the_type_report_says_the_disputed_case_beside_it(capsys) -> None:
     assert any(line.startswith(f"  - {HU_SCAN}: expected invoice_hu") and line.endswith(
         "- a disputed label, not counted by `measure` (configs/golden_disputes.json)") for line in lines)
     assert any(line.startswith("  - corpus/a: expected receipt") and "disputed" not in line for line in lines)
+
+
+def test_each_case_level_set_reads_its_own_disputes(monkeypatch) -> None:
+    """The type recognition, the email intent and the quote intent each pass their own set's name."""
+    from jav.evals import evals_email, evals_quotes
+
+    _with(monkeypatch, [{"set": key, "case": f"case-{key}", "label": "x", "decided": "2026-12-05", "why": "invented"}
+                        for key in goldens.DISPUTABLE])
+    rows = {key: [_row(f"case-{key}", "x", "y"), _row("other", "x", "x")] for key in goldens.DISPUTABLE}
+    monkeypatch.setattr(evals_detect, "detect_golden", lambda **_: rows["types"])
+    monkeypatch.setattr(evals_email, "email_golden", lambda **_: rows["intents"])
+    monkeypatch.setattr(evals_quotes, "quote_intents", lambda **_: rows["quotes:intents"])
+    for key in goldens.DISPUTABLE:
+        out = goldens.get(key).measure(goldens.Options())
+        assert out.disputed == (f"case-{key} (labelled x, got y)",) and (out.right, out.scored) == (1, 1), key
