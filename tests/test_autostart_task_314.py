@@ -286,6 +286,14 @@ def test_the_logon_step_logs_the_start_and_an_error_that_stopped_it(tmp_path, st
         assert written.startswith(line), (line, log)
 
 
+@windows_powershell
+def test_the_logon_step_makes_the_log_folder_on_a_fresh_install(tmp_path) -> None:
+    root = _install_root(tmp_path)  # no runs folder yet
+    got = _run(tmp_path, root, "logon")
+    assert got["code"] == 0
+    assert (root / "runs" / "dev" / "autostart.log").read_text(encoding="utf-8-sig").splitlines() == ["api started (start)"]
+
+
 def test_the_task_script_is_ascii_for_windows_powershell() -> None:
     assert SCRIPT.read_bytes().isascii()  # Windows PowerShell 5.1 can misread a non-ASCII literal
 
