@@ -35,7 +35,9 @@ export function backupState(info: BackupInfo, now: Date = new Date()): { level: 
   // taken by the next backup either; an older service without the check is read as before
   const unset = info.extra_docs ? (s.warnings ?? []).filter((w) => !further.some((f) => f.folder === w.folder)).length : 0;
   if (left && unset === left) return { level: "warn", text: t("The last backup ({{when}}) left out {{n}} further folder(s); they are not set to be backed up now, so the next backup will not take them.", { when: when(s.created_at), n: left }) };
-  if (left) return { level: "warn", text: t("The last backup ({{when}}) left out {{n}} further folder(s); the setting is right now, so the next backup will take them.", { when: when(s.created_at), n: left - unset }) };
+  // 317 (T-mentes-kartya-uto-312): in a mixed case the folders no longer set are said too, in a sentence of their own
+  if (left) return { level: "warn", text: t("The last backup ({{when}}) left out {{n}} further folder(s); the setting is right now, so the next backup will take them.", { when: when(s.created_at), n: left - unset })
+    + (unset ? ` ${t("{{n}} more it left out are not set to be backed up now, so the next backup will not take them.", { n: unset })}` : "") };
   if (failing) return { level: "warn", text: t("The last backup is fine ({{when}}), but the next one will leave out {{n}} further folder(s); below is how to fix it.", { when: when(s.created_at), n: failing }) };
   return { level: "ok", text: t("Last backup: {{when}}", { when: when(s.created_at) }) };
 }
@@ -137,8 +139,13 @@ export function BackupPanel() {
       const kept = keptOf(m);  // 312: counted as the headline counts it
       const gone = kept.goneKinds;
       const unread = kept.unsure.length;
-      setMsg({ error: !m.ok || (m.copy != null && !m.copy.ok),
-        text: t("Backup done: {{dir}}", { dir: m.dir }) + (left ? ` ${t("{{n}} further folder(s) were left out.", { n: left })}` : "")
+      // 317 (T-mentes-kartya-uto-312): a failed backup is said as failed, with its error, never "Backup done"; a copy to
+      // the second location that failed is named after the local backup
+      const copyFailed = m.copy != null && !m.copy.ok;
+      const head = !m.ok ? t("The backup failed: {{error}}", { error: m.error ?? "" })
+        : t("Backup done: {{dir}}", { dir: m.dir }) + (copyFailed ? ` ${t("The copy to the second location failed: {{error}}", { error: m.copy?.error ?? "" })}` : "");
+      setMsg({ error: !m.ok || copyFailed,
+        text: head + (left ? ` ${t("{{n}} further folder(s) were left out.", { n: left })}` : "")
           + (gone ? ` ${t("{{n}} kind(s) of saved answers are gone; see below.", { n: gone })}` : "")
           + (unread ? ` ${t("The saved answers of {{n}} backup(s) could not be read now; see below.", { n: unread })}` : "") });
     } catch (e) {

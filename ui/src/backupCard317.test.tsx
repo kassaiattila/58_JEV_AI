@@ -1,0 +1,70 @@
+// 317 (T-mentes-kartya-uto-312, the 312 review's visible minors): in a mixed case the backup card's headline also says
+// the left-out folders no longer set, and "Back up now" says a failed backup as failed, with its error, never "Backup
+// done", and a failed copy to the second location after the local backup. Invented folders and backups; the service
+// replaced by spies.
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { api, setActor, type BackupInfo } from "./api";
+import { setLanguage, t } from "./i18n";
+import { when } from "./labels";
+import { BackupPanel, backupState } from "./views/settings/BackupPanel";
+
+beforeEach(async () => { await setLanguage("en"); setActor("Synthetic owner"); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+
+const AT = "2026-12-05T12:00:00";
+const NOW = new Date("2026-12-05T12:30:00");
+const CONFIG = { schedule: "12:00", keep: 14, copy_to: null, with_docs: true, max_age_hours: 36 };
+const left = (folder: string) => ({ file: "extra-docs-1.zip", folder, code: "missing" as const, detail: "missing", last_good: null });
+
+function info(status: Partial<NonNullable<BackupInfo["status"]>> = {}, over: Partial<BackupInfo> = {}): BackupInfo {
+  return { config: CONFIG, extra_docs: [], ...over,
+    status: { created_at: AT, ok: true, dir: "store\\backups\\20261205-120000", files: [], copy: null, warnings: [], ...status } };
+}
+
+describe("the backup card in a mixed case", () => {
+  it("says the folders no longer set beside those the next backup will take", () => {
+    const warnings = [left("D:\\Invented\\gone-a"), left("D:\\Invented\\gone-b"), left("D:\\Invented\\fixed")];
+    const set = { extra_docs: [{ folder: "D:\\Invented\\fixed", ok: true, code: null, detail: null, files: 2 }] };
+    expect(backupState(info({ warnings }, set), NOW)).toEqual({ level: "warn", text:
+      `The last backup (${when(AT)}) left out 1 further folder(s); the setting is right now, so the next backup will take them.`
+      + " 2 more it left out are not set to be backed up now, so the next backup will not take them." });
+  });
+
+  it("adds nothing when every left-out folder is still set", () => {
+    const set = { extra_docs: [{ folder: "D:\\Invented\\fixed", ok: true, code: null, detail: null, files: 2 }] };
+    expect(backupState(info({ warnings: [left("D:\\Invented\\fixed")] }, set), NOW).text).toBe(
+      `The last backup (${when(AT)}) left out 1 further folder(s); the setting is right now, so the next backup will take them.`);
+  });
+
+  it("is in Hungarian too", async () => {
+    await setLanguage("hu");
+    expect(t("{{n}} more it left out are not set to be backed up now, so the next backup will not take them.", { n: 2 }))
+      .toBe("További 2 kihagyott mappa most nincs mentésre beállítva, így a következő mentés sem viszi őket.");
+    expect(t("The backup failed: {{error}}", { error: "x" })).toBe("A mentés nem sikerült: x");
+  });
+});
+
+describe("Back up now", () => {
+  it("says a failed backup as failed, with its error", async () => {
+    vi.spyOn(api, "backupStatus").mockResolvedValue(info());
+    vi.spyOn(api, "backupNow").mockResolvedValue({ created_at: AT, ok: false, error: "integrity check failed: jav.sqlite",
+      dir: "store\\backups\\20261205-123000", copy: null });
+    render(<BackupPanel />);
+    fireEvent.click(await screen.findByRole("button", { name: "Back up now" }));
+    const said = await screen.findByText("The backup failed: integrity check failed: jav.sqlite");
+    expect(said.className).toBe("notice error");
+    expect(screen.queryByText(/Backup done/)).toBeNull();
+  });
+
+  it("names a failed copy to the second location after the local backup", async () => {
+    vi.spyOn(api, "backupStatus").mockResolvedValue(info());
+    vi.spyOn(api, "backupNow").mockResolvedValue({ created_at: AT, ok: true, dir: "store\\backups\\20261205-123000",
+      copy: { dir: "N:\\Invented\\nas\\20261205-123000", ok: false, verified: false, error: "the second location is not reachable" } });
+    render(<BackupPanel />);
+    fireEvent.click(await screen.findByRole("button", { name: "Back up now" }));
+    const said = await screen.findByText("Backup done: store\\backups\\20261205-123000 The copy to the second location failed: "
+      + "the second location is not reachable");
+    expect(said.className).toBe("notice error");
+  });
+});
