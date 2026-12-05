@@ -1,8 +1,13 @@
 {
  "meta": {
   "name": "type:meeting_minutes",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "changelog": [
+   {
+    "version": "1.1.0",
+    "date": "2026-12-05",
+    "note": "plain_list_items: the attendees and the agenda items, lists of plain values, are such lists in the G path's output model; before, GPT could only return them as empty objects (measured on the invented golden case: 4 and 4 empty objects before). A new GPT request key."
+   },
    {
     "version": "1.0.0",
     "date": "2026-09-28",
@@ -28,6 +33,7 @@
  "arms": [
   "G"
  ],
+ "plain_list_items": true,
  "parent": "other",
  "auto_detect": true,
  "detect": {

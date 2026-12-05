@@ -79,16 +79,17 @@ def test_the_invoice_line_items_can_be_named_too():
 
 
 def test_without_the_switch_a_plain_list_is_still_a_list_of_empty_objects():
-    """The behaviour every existing pack keeps (its request is pinned in tests/test_request_keys_190.py)."""
-    pack = typepack.get("meeting_minutes")
-    assert pack.plain_list_items is False
+    """The behaviour every pack without the switch keeps (its request is pinned in tests/test_request_keys_190.py)."""
+    pack = typepack.get("meeting_minutes").model_copy(update={"plain_list_items": False})
     with pytest.raises(ValidationError):
         pack.llm_model().model_validate({"attendees": ["Kiss Peter"]})
     assert pack.llm_model().model_validate({"attendees": [{}]}).attendees[0].model_dump() == {}
 
 
 def test_with_the_switch_a_plain_list_holds_its_values():
-    pack = typepack.get("meeting_minutes").model_copy(update={"plain_list_items": True})
+    """318 (Q-jegyzokonyv-lista): the meeting minutes pack has the switch on since its paid golden run."""
+    pack = typepack.get("meeting_minutes")
+    assert pack.plain_list_items is True
     model = pack.llm_model()
     out = model.model_validate({"attendees": ["Kiss Peter", "Nagy Anna"], "agenda_items": ["Beszamolo"],
                                 "resolutions": [{"number": "1/2026", "summary": "Elfogadva", "votes_for": 12}]})
