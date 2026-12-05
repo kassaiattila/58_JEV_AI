@@ -37,7 +37,7 @@ export function backupState(info: BackupInfo, now: Date = new Date()): { level: 
   if (left && unset === left) return { level: "warn", text: t("The last backup ({{when}}) left out {{n}} further folder(s); they are not set to be backed up now, so the next backup will not take them.", { when: when(s.created_at), n: left }) };
   // 317 (T-mentes-kartya-uto-312): in a mixed case the folders no longer set are said too, in a sentence of their own
   if (left) return { level: "warn", text: t("The last backup ({{when}}) left out {{n}} further folder(s); the setting is right now, so the next backup will take them.", { when: when(s.created_at), n: left - unset })
-    + (unset ? ` ${t("{{n}} more it left out are not set to be backed up now, so the next backup will not take them.", { n: unset })}` : "") };
+    + (unset ? ` ${t("{{n}} more further folder(s) it left out are no longer set to be backed up, so the next backup will not take them either.", { n: unset })}` : "") };
   if (failing) return { level: "warn", text: t("The last backup is fine ({{when}}), but the next one will leave out {{n}} further folder(s); below is how to fix it.", { when: when(s.created_at), n: failing }) };
   return { level: "ok", text: t("Last backup: {{when}}", { when: when(s.created_at) }) };
 }
@@ -141,9 +141,12 @@ export function BackupPanel() {
       const unread = kept.unsure.length;
       // 317 (T-mentes-kartya-uto-312): a failed backup is said as failed, with its error, never "Backup done"; a copy to
       // the second location that failed is named after the local backup
+      // 317 review: a copy skipped because the backup failed is not a second failure; a copy tried and failed is
+      // named, after a failed backup too (the service copies a good store even when another part failed)
       const copyFailed = m.copy != null && !m.copy.ok;
-      const head = !m.ok ? t("The backup failed: {{error}}", { error: m.error ?? "" })
-        : t("Backup done: {{dir}}", { dir: m.dir }) + (copyFailed ? ` ${t("The copy to the second location failed: {{error}}", { error: m.copy?.error ?? "" })}` : "");
+      const copyTried = copyFailed && !m.copy?.skipped;
+      const copyLine = copyTried ? ` ${t("The copy to the second location failed: {{error}}", { error: m.copy?.error ?? "" })}` : "";
+      const head = (!m.ok ? t("The backup failed: {{error}}", { error: m.error ?? "" }) : t("Backup done: {{dir}}", { dir: m.dir })) + copyLine;
       setMsg({ error: !m.ok || copyFailed,
         text: head + (left ? ` ${t("{{n}} further folder(s) were left out.", { n: left })}` : "")
           + (gone ? ` ${t("{{n}} kind(s) of saved answers are gone; see below.", { n: gone })}` : "")

@@ -8,8 +8,8 @@
   {
    "id": "mixed-case-unset-said",
    "file": "ui/src/views/settings/BackupPanel.tsx",
-   "old": "    + (unset ? ` ${t(\"{{n}} more it left out are not set",
-   "new": "    + (false ? ` ${t(\"{{n}} more it left out are not set",
+   "old": "    + (unset ? ` ${t(\"{{n}} more further folder(s) it left out",
+   "new": "    + (false ? ` ${t(\"{{n}} more further folder(s) it left out",
    "tests": [
     "ui/src/backupCard317.test.tsx"
    ],
@@ -18,8 +18,8 @@
   {
    "id": "mixed-case-unset-said-312",
    "file": "ui/src/views/settings/BackupPanel.tsx",
-   "old": "    + (unset ? ` ${t(\"{{n}} more it left out are not set",
-   "new": "    + (false ? ` ${t(\"{{n}} more it left out are not set",
+   "old": "    + (unset ? ` ${t(\"{{n}} more further folder(s) it left out",
+   "new": "    + (false ? ` ${t(\"{{n}} more further folder(s) it left out",
    "tests": [
     "ui/src/visibleBundle312.test.tsx"
    ],
@@ -28,8 +28,8 @@
   {
    "id": "failed-backup-says-failed",
    "file": "ui/src/views/settings/BackupPanel.tsx",
-   "old": "      const head = !m.ok ? t(\"The backup failed: {{error}}\"",
-   "new": "      const head = false ? t(\"The backup failed: {{error}}\"",
+   "old": "      const head = (!m.ok ? t(\"The backup failed: {{error}}\"",
+   "new": "      const head = (false ? t(\"The backup failed: {{error}}\"",
    "tests": [
     "ui/src/backupCard317.test.tsx"
    ],
@@ -38,8 +38,8 @@
   {
    "id": "copy-failure-named",
    "file": "ui/src/views/settings/BackupPanel.tsx",
-   "old": "(copyFailed ? ` ${t(\"The copy to the second location failed: {{error}}\"",
-   "new": "(false ? ` ${t(\"The copy to the second location failed: {{error}}\"",
+   "old": "      const copyLine = copyTried ? ` ${t(\"The copy to the second location failed: {{error}}\"",
+   "new": "      const copyLine = false ? ` ${t(\"The copy to the second location failed: {{error}}\"",
    "tests": [
     "ui/src/backupCard317.test.tsx"
    ],
@@ -74,6 +74,36 @@
     "tests/test_visible_bundle_312.py"
    ],
    "why": "the card's leftover suffix is the service's"
+  },
+  {
+   "id": "failed-backup-shown-as-error",
+   "file": "ui/src/views/settings/BackupPanel.tsx",
+   "old": "      setMsg({ error: !m.ok || copyFailed,",
+   "new": "      setMsg({ error: copyFailed,",
+   "tests": [
+    "ui/src/backupCard317.test.tsx"
+   ],
+   "why": "a failed backup without a second location is shown as an error (317 review)"
+  },
+  {
+   "id": "skipped-copy-unsaid",
+   "file": "ui/src/views/settings/BackupPanel.tsx",
+   "old": "      const copyTried = copyFailed && !m.copy?.skipped;",
+   "new": "      const copyTried = copyFailed;",
+   "tests": [
+    "ui/src/backupCard317.test.tsx"
+   ],
+   "why": "a copy skipped because the backup failed is not said as a second failure"
+  },
+  {
+   "id": "tried-copy-named-after-failure",
+   "file": "ui/src/views/settings/BackupPanel.tsx",
+   "old": "t(\"Backup done: {{dir}}\", { dir: m.dir })) + copyLine;",
+   "new": "t(\"Backup done: {{dir}}\", { dir: m.dir }) + copyLine);",
+   "tests": [
+    "ui/src/backupCard317.test.tsx"
+   ],
+   "why": "a copy tried and failed is named after a failed backup too"
   }
  ]
 }

@@ -28,7 +28,7 @@ describe("the backup card in a mixed case", () => {
     const set = { extra_docs: [{ folder: "D:\\Invented\\fixed", ok: true, code: null, detail: null, files: 2 }] };
     expect(backupState(info({ warnings }, set), NOW)).toEqual({ level: "warn", text:
       `The last backup (${when(AT)}) left out 1 further folder(s); the setting is right now, so the next backup will take them.`
-      + " 2 more it left out are not set to be backed up now, so the next backup will not take them." });
+      + " 2 more further folder(s) it left out are no longer set to be backed up, so the next backup will not take them either." });
   });
 
   it("adds nothing when every left-out folder is still set", () => {
@@ -39,7 +39,7 @@ describe("the backup card in a mixed case", () => {
 
   it("is in Hungarian too", async () => {
     await setLanguage("hu");
-    expect(t("{{n}} more it left out are not set to be backed up now, so the next backup will not take them.", { n: 2 }))
+    expect(t("{{n}} more further folder(s) it left out are no longer set to be backed up, so the next backup will not take them either.", { n: 2 }))
       .toBe("További 2 kihagyott mappa most nincs mentésre beállítva, így a következő mentés sem viszi őket.");
     expect(t("The backup failed: {{error}}", { error: "x" })).toBe("A mentés nem sikerült: x");
   });
@@ -71,9 +71,29 @@ describe("Back up now", () => {
       dir: "store\\backups\\20261205-123000", copy: SKIPPED });
     render(<BackupPanel />);
     fireEvent.click(await screen.findByRole("button", { name: "Back up now" }));
-    const said = await screen.findByText("The backup failed: integrity check failed: jav.sqlite");
+    const said = await screen.findByText("The backup failed: integrity check failed: jav.sqlite");  // the skipped copy unsaid
     expect(said.className).toBe("notice error");
     expect(screen.queryByText(/Backup done/)).toBeNull();
+  });
+
+  it("shows a failed backup as an error without a second location too (review)", async () => {
+    vi.spyOn(api, "backupStatus").mockResolvedValue(info());
+    vi.spyOn(api, "backupNow").mockResolvedValue({ created_at: AT, ok: false, error: "a source instance is missing",
+      dir: "store\\backups\\20261205-123000", copy: null });
+    render(<BackupPanel />);
+    fireEvent.click(await screen.findByRole("button", { name: "Back up now" }));
+    expect((await screen.findByText("The backup failed: a source instance is missing")).className).toBe("notice error");
+  });
+
+  it("names a copy tried and failed after a failed backup, but not a copy skipped for it (review)", async () => {
+    vi.spyOn(api, "backupStatus").mockResolvedValue(info());
+    vi.spyOn(api, "backupNow").mockResolvedValue({ created_at: AT, ok: false, error: "a source instance is missing",
+      dir: "store\\backups\\20261205-123000",
+      copy: { dir: "N:\\Invented\\nas\\20261205-123000", ok: false, verified: false, error: "not reachable" } });
+    render(<BackupPanel />);
+    fireEvent.click(await screen.findByRole("button", { name: "Back up now" }));
+    expect(await screen.findByText("The backup failed: a source instance is missing The copy to the second location failed: "
+      + "not reachable")).toBeTruthy();
   });
 
   it("names a failed copy to the second location after the local backup", async () => {

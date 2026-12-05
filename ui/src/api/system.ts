@@ -8,7 +8,8 @@ export interface BackupRun extends BackupKept {
   created_at: string; ok: boolean; error?: string; dir?: string;
   /** 070: the compressed file of the internal working documents (`internal-docs.zip`) with the `entries` count */
   files?: { file: string; bytes: number; integrity: string; entries?: number; folder?: string }[];  // 312: `folder` of a further folder's archive
-  /** 317: a failed backup's copy is skipped, without a folder (`dir: null`, `skipped: true`) */
+  /** 317: a backup whose store copy failed its check skips the copy, without a folder (`dir: null`, `skipped:
+   *  true`); a backup that failed in another part still copies its good store */
   copy?: ({ dir: string | null; ok: boolean; verified: boolean; skipped?: boolean; error?: string } & BackupKept) | null;
   /** 286: the further folders the backup left out (a warning, not a failure), with the backup still holding the newest
    *  good copy of each; absent from an older service */

@@ -61,7 +61,7 @@ describe("the backup card's state", () => {
       { file: "extra-docs-2.zip", folder: "D:\\Invented\\fixed", code: "missing" as const, detail: "missing", last_good: null }];
     expect(backupState(info({ warnings: two }, { extra_docs: [{ folder: "D:\\Invented\\fixed", ok: true, code: null, detail: null, files: 2 }] }), NOW).text).toBe(
       `The last backup (${when(AT)}) left out 1 further folder(s); the setting is right now, so the next backup will take them.`
-      + " 1 more it left out are not set to be backed up now, so the next backup will not take them.");  // 317: said too
+      + " 1 more further folder(s) it left out are no longer set to be backed up, so the next backup will not take them either.");  // 317: said too
   });
 
   it("warns in the headline when a backup's saved answers cannot be read now, here or at the second location (review)", () => {

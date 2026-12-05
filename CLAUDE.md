@@ -73,7 +73,7 @@ A general, multilingual **AI-flow framework for processing documents and emails*
    - **Paid measurements and stage size (the owner's decision of 2026-12-05):** a paid measurement may go ahead
      without asking within the owner's standing allowance for the autopilot (a cap per measurement and per day, the
      amounts only in the decisions log, never more than what is left of the overall budget; the caps count a
-     measurement's OpenAI and JEV sub-budgets together, and an Azure budget is not part of it), with its sub-budget
+     measurement's OpenAI and JEV sub-budgets together; an Azure budget is outside it, so a stop), with its sub-budget
      written into the plan's progress section before it starts (the `jav-paid-measurement` skill). A stage bundles
      3–5 backlog items, with one merge gate and one full suite run for the bundle.
    - **Always stop for the owner:** a paid call or sub-budget beyond that allowance, or a raise of a budget; a visible UI change (design approval with screenshots, §9) or a release with one; an unsettled policy, threshold, class set, scope or order question; anything that contradicts `DECISIONS.md`; a destructive action on live data beyond a release's own backed-up migration; a check still failing after three attempts; a review still failing after two fixing rounds (281), or an override of the merge gate; a permission denial. To stop: write `.claude/autopilot/needs_owner.md` (the question, the options and your recommendation, in Hungarian per §8), send a push notification, then ask with the clarification tool; delete the marker once answered.

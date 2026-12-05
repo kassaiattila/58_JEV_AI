@@ -23,8 +23,8 @@ rules live there.
    that ended without a report counts whole), checked against `python -m jav.cli budget`'s spent figure, read before
    the day's first measurement and again when checking, in the folder whose store recorded the calls (a worktree's
    measurement records in its own store: read it there, or after `budget-import`); that command shows the overall
-   budget, not a day's. A larger one, or one that would cross the day's cap, is a stop for the owner (`CLAUDE.md`
-   §2.7).
+   budget, not a day's. The larger of the two counts, and a measurement still running counts on every day it spends.
+   A larger one, or one that would cross the day's cap, is a stop for the owner (`CLAUDE.md` §2.7).
 2. **Free first.** Measure from earlier answers where that is enough: `measure` (every golden set), the rule preview,
    the replay (DEVELOPMENT §3); the free estimate of a paid round, JEV and GPT, per golden set:
    `measure --estimate <sets> --store <copy>` (its suggested sub-budget is the upper cost plus the largest

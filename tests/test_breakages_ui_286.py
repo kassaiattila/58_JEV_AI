@@ -569,11 +569,13 @@ def test_a_cut_short_file_is_put_back_only_while_the_commit_holds_the_original(r
     assert _code(repo) == cut and (repo / NOTE).exists()
 
 
-def test_the_committed_text_is_the_last_commit_s(tmp_path) -> None:
+def test_the_committed_text_is_the_last_commit_s(tmp_path, monkeypatch) -> None:
     """316: read from git as the file is read (UTF-8, its own line endings); CommittedTextUnknown, with git's reason,
     for a file never committed or outside a repository. 317 (T-uto-316): the cut is staged too, so the index differs
     from the last commit and only the last commit's text passes."""
     run = lambda *args: subprocess.run(["git", *args], cwd=tmp_path, capture_output=True, check=True)  # noqa: E731
+    for name in ("LC_ALL", "LANGUAGE"):  # 317 review: git's own reason in English, whatever the machine's language
+        monkeypatch.setenv(name, "C")
     with pytest.raises(breakages.CommittedTextUnknown, match=r"git show failed: .*not a git repository"):
         breakages.committed_text(tmp_path, "code.py")  # not a repository yet
     run("init", "-q")
