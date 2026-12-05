@@ -1,0 +1,130 @@
+{
+ "meta": {
+  "stage": "318",
+  "branch": "bundle-318",
+  "note": "A stale tab's one reload, the failed backup's headline, the fee and interest kinds, the meeting minutes' lists."
+ },
+ "breakages": [
+  {
+   "id": "stale-build-loop-guard",
+   "file": "ui/src/staleBuild.ts",
+   "old": "  if (store === null || last === null || now - last < RELOAD_WINDOW_MS) return false;",
+   "new": "  if (store === null || last === null) return false;",
+   "tests": [
+    "ui/src/staleBuild318.test.tsx"
+   ],
+   "why": "a second failure soon after is left to the error page, never a reload loop"
+  },
+  {
+   "id": "stale-build-no-storage",
+   "file": "ui/src/staleBuild.ts",
+   "old": "    return null; // a private window without storage",
+   "new": "    return 0; // a private window without storage",
+   "tests": [
+    "ui/src/staleBuild318.test.tsx"
+   ],
+   "why": "a tab without its own storage does not reload by itself"
+  },
+  {
+   "id": "stale-build-mark-kept",
+   "file": "ui/src/staleBuild.ts",
+   "old": "    store.setItem(RELOAD_KEY, String(now));",
+   "new": "    store.getItem(RELOAD_KEY);",
+   "tests": [
+    "ui/src/staleBuild318.test.tsx"
+   ],
+   "why": "the reload's time is kept for the loop guard"
+  },
+  {
+   "id": "headline-skipped-copy-unsaid",
+   "file": "ui/src/views/settings/BackupPanel.tsx",
+   "old": "    + (s.copy && !s.copy.ok && !s.copy.skipped ? ",
+   "new": "    + (s.copy && !s.copy.ok ? ",
+   "tests": [
+    "ui/src/backupCard317.test.tsx"
+   ],
+   "why": "a copy skipped for a failed backup is not a second failure in the headline"
+  },
+  {
+   "id": "stale-build-blocked-storage",
+   "file": "ui/src/staleBuild.ts",
+   "old": "    return null; // the tab cannot tell a loop, so it does not reload by itself",
+   "new": "    return window.localStorage; // the tab cannot tell a loop, so it does not reload by itself",
+   "tests": [
+    "ui/src/staleBuild318.test.tsx"
+   ],
+   "why": "a tab whose storage the browser refuses does not reload by itself"
+  },
+  {
+   "id": "stale-build-cause-logged",
+   "file": "ui/src/staleBuild.ts",
+   "old": "  console.warn(\"a part of the interface could not be loaded; reloading the tab once\", (event as Event & { payload?: unknown }).payload);",
+   "new": "",
+   "tests": [
+    "ui/src/staleBuild318.test.tsx"
+   ],
+   "why": "the cause of a reload goes to the developer's log"
+  },
+  {
+   "id": "stale-build-default-session",
+   "file": "ui/src/staleBuild.ts",
+   "old": "    return window.sessionStorage;",
+   "new": "    return window.localStorage;",
+   "tests": [
+    "ui/src/staleBuild318.test.tsx"
+   ],
+   "why": "the mark is kept in the tab's own storage, not shared with other tabs"
+  },
+  {
+   "id": "headline-tried-copy-named",
+   "file": "ui/src/views/settings/BackupPanel.tsx",
+   "old": "    + (s.copy && !s.copy.ok && !s.copy.skipped ? ",
+   "new": "    + (false ? ",
+   "tests": [
+    "ui/src/backupCard317.test.tsx"
+   ],
+   "why": "a failed backup's headline names a copy tried and failed"
+  },
+  {
+   "id": "fee-kind-interest",
+   "file": "configs/reconcile.json",
+   "old": "    {\"pattern\": \"^kamat$\", \"mark\": \"fee\"}",
+   "new": "    {\"pattern\": \"^kamatok$\", \"mark\": \"fee\"}",
+   "tests": [
+    "tests/test_category_marks_140.py"
+   ],
+   "why": "interest suggests the fee reason"
+  },
+  {
+   "id": "fee-kind-commission-suffix",
+   "file": "configs/reconcile.json",
+   "old": "    {\"pattern\": \"(^| )jutaleka$\", \"mark\": \"fee\"},",
+   "new": "    {\"pattern\": \"jutalek\", \"mark\": \"fee\"},",
+   "tests": [
+    "tests/test_category_marks_140.py"
+   ],
+   "why": "only a commission's own kind suggests the fee reason, not every mention"
+  },
+  {
+   "id": "minutes-plain-lists-on",
+   "file": "configs/types/meeting_minutes.json",
+   "old": " \"plain_list_items\": true,",
+   "new": " \"plain_list_items\": false,",
+   "tests": [
+    "tests/test_list_checks_190.py",
+    "tests/test_request_keys_190.py"
+   ],
+   "why": "the meeting minutes' plain-value lists can be filled"
+  },
+  {
+   "id": "pins-s-path-packs-only",
+   "file": "tests/test_select_keys_231.py",
+   "old": "        if \"S\" in pack.arms:",
+   "new": "        if True:",
+   "tests": [
+    "tests/test_select_keys_231.py"
+   ],
+   "why": "a G-only pack's golden case changes no S path pin"
+  }
+ ]
+}

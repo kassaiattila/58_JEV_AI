@@ -20,6 +20,10 @@ db = p131.db
 @pytest.mark.parametrize(("description", "mark"), [
     ("Átváltás", "own_transfer"), ("ATVALTAS", "own_transfer"), ("Feltöltés", "own_transfer"), ("ATM", "cash"),
     ("Egyéb", None), ("Kereskedő", None), ("Kártya Használat", None), ("ATM díj visszatérítés", None), (None, None), ("", None),
+    # 318 (F-erste-dij-kamat-kategoria): a bank's own kinds of a fee or interest line, as the Erste export names them
+    ("HAVI SZÁMLAVEZETÉSI DÍJ", "fee"), ("Átutalás jutaléka", "fee"), ("KAMAT", "fee"),
+    ("Kamatmentes vásárlás", None), ("HAVI SZÁMLAVEZETÉSI DÍJ VISSZATÉRÍTÉS", None), ("jutalék", None),
+    ("Betéti kamat", None), ("Ügynökjutaléka", None), ("Nem havi számlavezetési díj", None),  # review: the start too
 ])
 def test_the_category_suggests_a_reason_only_for_its_own_words(description, mark):
     assert reconcile.category_mark({"description": description}) == mark

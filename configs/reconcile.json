@@ -1,9 +1,14 @@
 {
   "meta": {
     "name": "reconcile",
-    "version": "1.14.1",
+    "version": "1.15.0",
     "description": "The reconciliation (jav/reconcile.py): which bank statement line paid which incoming invoice, by code. The invoice types, the payment window, the signal thresholds, the payment channels, the pairs listed for their equal amount alone, the names learnt from a person's confirmations, the payment kinds left to a person, when a statement counts as verified coverage and how a candidate's strength is weighed. The owner's decisions: an exact amount and at least one signal first, card payments with an exchange rate later, never 'unpaid'.",
     "changelog": [
+      {
+        "version": "1.15.0",
+        "date": "2026-12-05",
+        "note": "Category_marks - a bank's own kinds of a fee or interest line suggest the fee reason too: the monthly account fee (havi szamlavezetesi dij), a commission (... jutaleka) and interest (kamat), as the Erste export names them. Document vocabulary, matched on the accent-free description; a suggestion only, a person saves the mark."
+      },
       {
         "version": "1.14.1",
         "date": "2026-11-01",
@@ -137,7 +142,10 @@
   "category_marks": [
     {"pattern": "^atvaltas$", "mark": "own_transfer"},
     {"pattern": "^feltoltes$", "mark": "own_transfer"},
-    {"pattern": "^atm$", "mark": "cash"}
+    {"pattern": "^atm$", "mark": "cash"},
+    {"pattern": "^havi szamlavezetesi dij$", "mark": "fee"},
+    {"pattern": "(^| )jutaleka$", "mark": "fee"},
+    {"pattern": "^kamat$", "mark": "fee"}
   ],
   "salary_marks": ["\\bmunkaber\\b", "\\bber\\b", "\\bberek\\b", "\\bberkifizetes\\b", "\\bpayroll\\b", "\\bsalary\\b", "\\bwages?\\b"],
   "line_mark_note_required": ["other"],

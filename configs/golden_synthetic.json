@@ -1,9 +1,14 @@
 {
  "meta": {
   "name": "golden_synthetic",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Synthetic golden cases, kept apart from the legacy golden sets (whose results stay comparable): invented documents for cases the legacy sets do not cover. Each case is a single-page PDF written from `rows` (`jav/synthetic_pdf.py`; three spaces separate the columns of a row) and scored only on the fields named in `expected`. Run with `python -m jav.cli golden --arm S --type <type> --synthetic`; the rows go to runs/*_synthetic_<arm>.jsonl. Every value is invented; the tax numbers and VAT ids are on the data guard's allow list.",
   "changelog": [
+   {
+    "version": "1.2.0",
+    "date": "2026-12-05",
+    "note": "synthetic_meeting_minutes_hu: an invented meeting's minutes, the meeting_minutes pack's first golden case, scored on its plain fields; its attendees and agenda items are the lists the G path's output model takes with plain_list_items."
+   },
    {
     "version": "1.1.0",
     "date": "2026-10-12",
@@ -480,6 +485,37 @@
     "net_total": "2000.00",
     "vat_total": "540.00",
     "gross_total": "2540.00"
+   }
+  },
+  {
+   "id": "synthetic_meeting_minutes_hu",
+   "type_key": "meeting_minutes",
+   "why": "A meeting's minutes list its attendees and its agenda items as plain values; until the G path's output model took such a list (plain_list_items) both lists came back as empty objects.",
+   "rows": [
+    "JEGYZŐKÖNYV",
+    "a Szintetikus Sportegyesület közgyűléséről",
+    "Az ülés helye: 1111 Szintetikusváros, Példa utca 1.",
+    "Az ülés időpontja: 2026. április 26.",
+    "Jelen van 4 tag: Szintetikus Elnök, Szintetikus Jegyző, Minta Anna, Példa Béla",
+    "Levezető elnök: Szintetikus Elnök",
+    "Jegyzőkönyvvezető: Szintetikus Jegyző",
+    "Napirend:",
+    "1. Az elnökség beszámolójának elfogadása",
+    "2. A számvizsgáló jelentésének megtárgyalása",
+    "3. Az éves tagdíj meghatározása",
+    "4. Egyebek",
+    "1/2026. számú határozat: A Közgyűlés elfogadja az elnökség beszámolóját. (4 igen, 0 nem, 0 tartózkodás)",
+    "2/2026. számú határozat: A Közgyűlés meghatározza a 2026. évi tagdíjat. (3 igen, 1 nem, 0 tartózkodás)"
+   ],
+   "expected": {
+    "organization_name": "Szintetikus Sportegyesület",
+    "document_kind": "jegyzokonyv",
+    "meeting_type": "kozgyules",
+    "meeting_date": "2026-04-26",
+    "location": "1111 Szintetikusváros, Példa utca 1.",
+    "attendee_count": 4,
+    "chair_name": "Szintetikus Elnök",
+    "minutes_keeper": "Szintetikus Jegyző"
    }
   }
  ]

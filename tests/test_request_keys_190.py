@@ -42,7 +42,8 @@ GPT_KEYS = {
     "certificate": "daf2c5cad78a84c2", "csapatmenedzser_utasitas": "6e26cf8577171283",
     "csatorna_szamla": "1433e992cc9866fa", "foldgaz_szamla": "ea19eccc8c6e98fe", "id_document": "70329e3284675e30",
     "insurance_claim_form": "3793871b03708dfc", "invoice_foreign": "ff38e123caafdafa",
-    "invoice_hu": "d53be29307d2ff77", "invoice_out": "8c1d13b30d2c7bf2", "meeting_minutes": "9231eabac32c2610",
+    "invoice_hu": "d53be29307d2ff77", "invoice_out": "8c1d13b30d2c7bf2",
+    "meeting_minutes": "589e011119c7ac14",  # 318 (Q-jegyzokonyv-lista): plain_list_items on, with its paid golden run
     "meghivo": "83d46f135afc8a75", "mohu_szamla": "efa9e4b65850aa33", "nav_certificate": "760149090e6e1860",
     "nav_receipt": "a94a5a56bfa91bff", "nav_tax_return": "de4a4dd4bdb38881", "proforma_invoice": "b806c7f7d833181d",
     "statement_cib": "e363a04424b0cbfc", "statement_erste": "a1945247a3e0a671", "terkep_adat": "239ce7fc9be46b0d",

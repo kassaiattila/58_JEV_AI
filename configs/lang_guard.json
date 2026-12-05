@@ -1,9 +1,29 @@
 {
   "meta": {
     "name": "lang_guard",
-    "version": "1.0.197",
+    "version": "1.0.201",
     "description": "Language guard (jav/devtools/lang_guard.py): a ratchet on the number of lines with Hungarian letters per tracked file. A file may not exceed its baseline entry; a file without an entry may not contain any. The baseline only shrinks (lang-guard --update); raising an entry needs lang-guard --accept <path> (document vocabulary, test data). allow: patterns that are never counted (UI translation files).",
     "changelog": [
+      {
+        "version": "1.0.201",
+        "date": "2026-12-05",
+        "note": "baseline: 5714 -> 5716 Hungarian lines in 470 files; accepted: tests/test_category_marks_140.py, tests/test_golden_synthetic_127.py"
+      },
+      {
+        "version": "1.0.200",
+        "date": "2026-12-05",
+        "note": "baseline: 5698 -> 5714 Hungarian lines in 469 files; accepted: configs/golden_synthetic.json"
+      },
+      {
+        "version": "1.0.199",
+        "date": "2026-12-05",
+        "note": "baseline: 5697 -> 5698 Hungarian lines in 469 files; accepted: ui/src/backupCard317.test.tsx"
+      },
+      {
+        "version": "1.0.198",
+        "date": "2026-12-05",
+        "note": "baseline: 5695 -> 5697 Hungarian lines in 469 files; accepted: tests/test_category_marks_140.py"
+      },
       {
         "version": "1.0.197",
         "date": "2026-12-05",
@@ -1036,7 +1056,7 @@
     "configs/golden_quotes.json": 142,
     "configs/golden_reconcile.json": 9,
     "configs/golden_registers.json": 5,
-    "configs/golden_synthetic.json": 120,
+    "configs/golden_synthetic.json": 136,
     "configs/grounding.json": 1,
     "configs/intents.json": 36,
     "configs/legacy_types/altalanos_szerzodesi_feltetelek/detect.json": 16,
@@ -1239,7 +1259,7 @@
     "tests/test_candidates_065.py": 5,
     "tests/test_candidates_066.py": 3,
     "tests/test_candidates_127.py": 29,
-    "tests/test_category_marks_140.py": 6,
+    "tests/test_category_marks_140.py": 9,
     "tests/test_cfg.py": 1,
     "tests/test_characterisation_177.py": 3,
     "tests/test_characterisation_178.py": 15,
@@ -1273,6 +1293,7 @@
     "tests/test_field_names_197.py": 6,
     "tests/test_field_value_labels_231.py": 2,
     "tests/test_flow_statement_table_136.py": 2,
+    "tests/test_golden_synthetic_127.py": 1,
     "tests/test_gpt_reuse_090.py": 2,
     "tests/test_ingest_security.py": 8,
     "tests/test_input_limits_067.py": 1,
@@ -1373,7 +1394,7 @@
     "ui/src/audit1002N06.test.tsx": 16,
     "ui/src/azure075.test.ts": 1,
     "ui/src/azure279.test.tsx": 6,
-    "ui/src/backupCard317.test.tsx": 2,
+    "ui/src/backupCard317.test.tsx": 3,
     "ui/src/behaviour.test.tsx": 87,
     "ui/src/components/BrowseButton.tsx": 1,
     "ui/src/components/ConfirmButton.tsx": 2,

@@ -242,8 +242,10 @@ def test_neither_kind_takes_documents_the_shared_way(db) -> None:
 # --- the fingerprint a reconciliation's approval records -------------------------------------------------------------------
 
 # 265 (DECISIONS 272): reconcile.json 1.14.1, its notes without the store's figures and the round numbers (the rules are
-# the same; the file's hash, part of the statement, is not)
-APPROVAL_FINGERPRINT = "1d883befcc71f1befa79e0bbd7ff4618a6dc3d885423113722619e06d8fec3c0"
+# the same; the file's hash, part of the statement, is not). 318: reconcile.json 1.15.0, three fee kinds among the
+# category suggestions (the statement's content is the same, its rule fingerprint is not; an approved statement notes
+# the rule change and does not warn, `since_approval`)
+APPROVAL_FINGERPRINT = "f7d1611785a9ec94479211acd8066c751e6662d0964f7ffaf7d6a167ef45df2f"
 
 
 def test_the_statement_a_reconciliation_approves_has_this_fingerprint(db) -> None:

@@ -11,7 +11,9 @@ import { App } from "./App";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { initAppearance } from "./appearance";
 import { initLanguage } from "./i18n";
+import { installStaleBuildReload } from "./staleBuild";
 
+installStaleBuildReload(); // 318: a tab left open across a new build reloads once instead of showing an error
 initAppearance(); // 057: the saved theme, already before rendering
 void initLanguage(); // 057: the saved language (default: Hungarian); for English it updates after the dictionary loads
 
