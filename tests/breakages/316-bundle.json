@@ -106,14 +106,14 @@
    "why": "a free-port receiver holds its port for itself"
   },
   {
-   "id": "fixed-port-standard",
+   "id": "fixed-port-not-exclusive",
    "file": "jav/domains/email/ingest_server.py",
    "old": "    return (_OwnPortServer if port == 0 else _UnsharedPortServer)((\"127.0.0.1\", port), handler)",
    "new": "    return _OwnPortServer((\"127.0.0.1\", port), handler)",
    "tests": [
     "tests/test_ingest_own_port_316.py"
    ],
-   "why": "a fixed port keeps the standard reuse"
+   "why": "a fixed port goes without exclusive use, so a restart is not held up (317: it binds without address reuse)"
   },
   {
    "id": "exclusive-option-set",

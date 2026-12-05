@@ -16,7 +16,10 @@ import { fileName, when } from "../../labels";
 export function backupState(info: BackupInfo, now: Date = new Date()): { level: "ok" | "warn" | "error"; text: string } {
   const s = info.status;
   if (!s) return { level: "warn", text: t("No backup has been made yet.") };
-  if (!s.ok) return { level: "error", text: t("The last backup failed ({{when}}): {{error}}", { when: when(s.created_at), error: s.error ?? "" }) };
+  // 318 (T-uto-317): a copy tried and failed is named after a failed backup too, as "Back up now" names it; a copy
+  // skipped because the backup failed is not a second failure
+  if (!s.ok) return { level: "error", text: t("The last backup failed ({{when}}): {{error}}", { when: when(s.created_at), error: s.error ?? "" })
+    + (s.copy && !s.copy.ok && !s.copy.skipped ? ` ${t("The copy to the second location failed: {{error}}", { error: s.copy.error ?? "" })}` : "") };
   const ageH = (now.getTime() - new Date(s.created_at).getTime()) / 3_600_000;
   const maxAge = info.config.max_age_hours ?? 36;
   if (ageH > maxAge) return { level: "warn", text: t("The last successful backup was made {{hours}} hours ago; the daily backup is probably not running.", { hours: Math.floor(ageH) }) };

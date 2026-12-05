@@ -27,10 +27,10 @@ backup card's texts.
   found, as `scripts/autostart-task.ps1` (the start at logon) does; both now say "never run" for a task that has not
   run yet and refuse to start a disabled task.
 - **Measurement:** the free JEV estimate checks the list of disputed golden labels before it runs whenever one of its
-  steps runs the type recognition's report, whatever that step's options.
+  steps runs the type recognition's report on its golden set, whatever that step's options.
 - **Developer tools:** after a breakage run stopped midway, a file left holding only the beginning of its original is
-  put back whole only while the last commit still holds that original, and the refusal names what stopped the run by
-  its kind, and its message when it has one.
+  put back whole only while the last commit still holds that original; and when a stopped run cannot write its file
+  back or remove its note, the error names what stopped it by its kind, and by its message only when it has one.
 
 ## v1.95.0 — 2026-12-05
 

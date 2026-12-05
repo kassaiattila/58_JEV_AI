@@ -42,6 +42,8 @@ describe("the backup card in a mixed case", () => {
     expect(t("{{n}} more further folder(s) it left out are no longer set to be backed up, so the next backup will not take them either.", { n: 2 }))
       .toBe("További 2 kihagyott mappa most nincs mentésre beállítva, így a következő mentés sem viszi őket.");
     expect(t("The backup failed: {{error}}", { error: "x" })).toBe("A mentés nem sikerült: x");
+    // 318 (T-uto-317): the third new string
+    expect(t("The copy to the second location failed: {{error}}", { error: "x" })).toBe("A másolat a második helyre nem sikerült: x");
   });
 });
 
@@ -58,6 +60,23 @@ describe("the headline's order (the 312 review, 5th round)", () => {
     const failed = { dir: "N:\\Invented\\nas\\20261205-120000", ok: false, verified: false, error: "not reachable" };
     expect(backupState(info({ copy: failed, ...lost }), NOW).text).toBe(
       `The local backup is fine (${when(AT)}), but the copy to the second location failed: not reachable`);
+  });
+});
+
+describe("a failed backup's headline (318, T-uto-317)", () => {
+  const tried = { dir: "N:\\Invented\\nas\\20261205-120000", ok: false, verified: false, error: "not reachable" };
+  const skipped = { dir: null, ok: false, verified: false, skipped: true, error: "skipped: the local backup failed its integrity check" };
+
+  it("names a copy tried and failed after the failure", () => {
+    expect(backupState(info({ ok: false, error: "a source instance is missing", copy: tried }), NOW)).toEqual({ level: "error",
+      text: `The last backup failed (${when(AT)}): a source instance is missing The copy to the second location failed: not reachable` });
+  });
+
+  it("says nothing of a copy skipped for the failure, nor of no copy", () => {
+    for (const copy of [skipped, null]) {
+      expect(backupState(info({ ok: false, error: "integrity check failed", copy }), NOW).text).toBe(
+        `The last backup failed (${when(AT)}): integrity check failed`);
+    }
   });
 });
 
