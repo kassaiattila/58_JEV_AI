@@ -116,7 +116,7 @@ def queue_for(wp_id: str, items: list[dict[str, Any]]) -> list[str]:
         if not pdfs:
             return []
         skip = set(item_split.parts_of(wp_id)) | set(item_split.active(wp_id))
-        waiting = _waiting()
+        waiting = _waiting(claimed=False)  # a job being processed may already have found the item gone
         kept = of_many(pdfs)
         queued: list[str] = []
         for sha in dict.fromkeys(pdfs):
@@ -188,11 +188,11 @@ def process(wp_id: str, item_id: str) -> dict[str, Any] | None:
         kept = _read(item, conf)
     s = kept.get("suggestion") or {}
     if (conf["auto_split"] and s.get("sure") and s.get("several") and item_id not in item_split.active(wp_id)
-            and item_id not in item_split.parts_of(wp_id)):
+            and item_id not in item_split.parts_of(wp_id) and not item_split.ever_undone(wp_id, item_id)):
         try:
             item_split.split_item(wp_id, item_id, parts=s["parts"], expected_revision=wp["revision"], actor=MACHINE,
                                   source="suggestion", rules_version=kept["rules_version"])
-        except (work.RevisionConflict, ValueError, OSError) as exc:  # the signal stays, a person splits it
+        except (work.RevisionConflict, KeyError, ValueError, OSError) as exc:  # the signal stays, a person splits it
             log.warning("a sure suggestion was not applied to %s in %s: %s: %s", item_id, wp_id, type(exc).__name__, exc)
     return kept
 

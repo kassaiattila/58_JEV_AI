@@ -259,7 +259,7 @@
   {
    "id": "parts-in-a-passing-folder",
    "file": "jav/app/item_split.py",
-   "old": "    return store.current_path().parent / \"split-parts\" / wp_id",
+   "old": "    return store.current_path().parent / \"split-parts\" / wp_id / item_id[:16]",
    "new": "    import tempfile\n    return Path(tempfile.mkdtemp(prefix=\"jav-split-\"))",
    "tests": [
     "tests/test_item_split_counting_320.py"
@@ -315,6 +315,96 @@
     "tests/test_item_split_service_320.py"
    ],
    "why": "the command line refuses conflicting options"
+  },
+  {
+   "id": "release-step-takes-original",
+   "file": "jav/app/package_release.py",
+   "old": "        approved.append(rid)\n    wp = _counting(wp_id)",
+   "new": "        approved.append(rid)\n    wp = work.get(wp_id)",
+   "tests": [
+    "tests/test_item_split_counting_320.py"
+   ],
+   "why": "the release step itself records the parts, not the original approved before the split"
+  },
+  {
+   "id": "list-todos-count-original",
+   "file": "jav/app/work_views.py",
+   "old": "                                    for i in wp[\"items\"] if not i.get(\"split_revision\"))  # 320: its parts stand for it",
+   "new": "                                    for i in wp[\"items\"])",
+   "tests": [
+    "tests/test_item_split_counting_320.py"
+   ],
+   "why": "the package list's to-do count leaves out a split original's"
+  },
+  {
+   "id": "tab-todos-list-original",
+   "file": "jav/app/work_views.py",
+   "old": "             for i in wp[\"items\"] if not i.get(\"split_revision\")]  # 320: a split original's to-dos are its parts' now",
+   "new": "             for i in wp[\"items\"]]",
+   "tests": [
+    "tests/test_item_split_counting_320.py"
+   ],
+   "why": "the To-dos tab leaves out a split original's to-dos"
+  },
+  {
+   "id": "settle-deletes-finished",
+   "file": "jav/app/split_suggestions.py",
+   "old": "            c.execute(\"DELETE FROM page_split_suggestions WHERE sha256=? AND state='queued'\", (sha256,))",
+   "new": "            c.execute(\"DELETE FROM page_split_suggestions WHERE sha256=?\", (sha256,))",
+   "tests": [
+    "tests/test_split_suggestions_320.py"
+   ],
+   "why": "a removed item's job never deletes a finished suggestion"
+  },
+  {
+   "id": "auto-split-after-undo",
+   "file": "jav/app/split_suggestions.py",
+   "old": " and not item_split.ever_undone(wp_id, item_id)):",
+   "new": "):",
+   "tests": [
+    "tests/test_split_suggestions_320.py"
+   ],
+   "why": "a split a person undid is never made again by itself"
+  },
+  {
+   "id": "auto-split-gone-item-unexpected",
+   "file": "jav/app/split_suggestions.py",
+   "old": "        except (work.RevisionConflict, KeyError, ValueError, OSError) as exc:",
+   "new": "        except (work.RevisionConflict, ValueError, OSError) as exc:",
+   "tests": [
+    "tests/test_split_suggestions_320.py"
+   ],
+   "why": "an item gone before the automatic split keeps the signal"
+  },
+  {
+   "id": "same-name-parts-share-a-file",
+   "file": "jav/app/item_split.py",
+   "old": "    return store.current_path().parent / \"split-parts\" / wp_id / item_id[:16]",
+   "new": "    return store.current_path().parent / \"split-parts\" / wp_id",
+   "tests": [
+    "tests/test_item_split_counting_320.py"
+   ],
+   "why": "two originals of the same name keep their own parts' files"
+  },
+  {
+   "id": "cli-view-refusal-unnamed",
+   "file": "jav/cli/work_cli.py",
+   "old": "    except (KeyError, ValueError, work.RevisionConflict) as exc:",
+   "new": "    except (KeyError, ValueError) as exc:",
+   "tests": [
+    "tests/test_item_split_service_320.py"
+   ],
+   "why": "the command line names a refusal of the view"
+  },
+  {
+   "id": "queue-waits-on-claimed",
+   "file": "jav/app/split_suggestions.py",
+   "old": "        waiting = _waiting(claimed=False)  # a job being processed may already have found the item gone",
+   "new": "        waiting = _waiting()",
+   "tests": [
+    "tests/test_split_suggestions_320.py"
+   ],
+   "why": "adding a PDF again while its job is processed queues another"
   }
  ]
 }

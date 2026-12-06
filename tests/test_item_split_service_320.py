@@ -158,3 +158,16 @@ def test_the_command_line_refuses_conflicting_options(env, capsys) -> None:
     assert run("wp-split", wp_id, item, "--parts", "1,2-3") == 0
     assert run("wp-split", wp_id, item, "--undo", "--reason", "x", "--parts", "1,2") == 2  # which one was meant?
     assert item_split.active(wp_id)[item]["version"] == 1  # the split stays
+
+
+def test_the_command_line_names_a_refusal_of_the_view(env, monkeypatch, capsys) -> None:
+    parser = work_cli.argparse.ArgumentParser()
+    work_cli.register(parser.add_subparsers())
+
+    def gone(*_a, **_k):
+        raise work.RevisionConflict("the source file changed or disappeared since it was added")
+
+    monkeypatch.setattr(item_split, "view", gone)
+    args = parser.parse_args(["wp-split", env["wp"]["id"], env["item"]])
+    assert args.fn(args) == 2
+    assert "refused: the source file changed" in capsys.readouterr().out

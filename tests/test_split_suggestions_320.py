@@ -243,3 +243,72 @@ def test_a_file_that_changes_while_it_is_read_is_kept_as_failed(db, monkeypatch)
     assert split_suggestions.process_job(job) == "done"
     kept = split_suggestions.of(wp["items"][0]["item_id"])
     assert kept["state"] == "failed" and "RevisionConflict" in kept["error"]
+
+
+def test_a_split_a_person_undid_is_never_made_again_by_itself(db, monkeypatch) -> None:
+    _rules(monkeypatch, auto_split=True)
+    wp = work.create_from_files([_two_invoices(db / "scan.pdf")], name="Batch")
+    sha = wp["items"][0]["item_id"]
+    split_suggestions.process(wp["id"], sha)
+    assert sha in item_split.active(wp["id"])
+    item_split.undo_split(wp["id"], sha, expected_revision=work.get(wp["id"])["revision"], actor="t", reason="one")
+    split_suggestions.process(wp["id"], sha)  # a later job (a restore, the same file added again)
+    assert item_split.active(wp["id"]) == {}
+
+
+_PROBE = """
+import json
+from jav.app import work
+from jav.app import registrations
+registrations.load_all()
+names = lambda hooks: sorted(f"{h.__module__}.{h.__name__}" for h in hooks)
+print(json.dumps({"add": names(work._AFTER_ADD), "restore": names(work._AFTER_RESTORE)}))
+"""
+
+
+def test_a_fresh_process_s_registrations_queue_the_suggestion() -> None:
+    import subprocess
+    import sys
+
+    from jav.core.config import PROJECT_ROOT
+
+    out = subprocess.run([sys.executable, "-c", _PROBE], cwd=PROJECT_ROOT, capture_output=True, text=True, check=True,
+                         encoding="utf-8")
+    seen = json.loads(out.stdout.strip().splitlines()[-1])
+    assert "jav.app.split_suggestions.queue_for" in seen["add"]
+    assert "jav.app.split_suggestions.queue_for" in seen["restore"]
+
+
+def test_a_removed_item_s_job_never_deletes_a_finished_suggestion(db) -> None:
+    wp = work.create_from_files([_two_invoices(db / "scan.pdf")], name="Batch")
+    sha = wp["items"][0]["item_id"]
+    job = queue.claim("w1", kinds=(split_suggestions.JOB_KIND,))
+    assert split_suggestions.process_job(job) == "done"  # read: no job waits for the content any more
+    work.remove_item(wp["id"], sha, expected_revision=work.get(wp["id"])["revision"], actor="t", reason="wrong")
+    assert split_suggestions.process(wp["id"], sha) is None  # a late job of the removed item
+    assert split_suggestions.of(sha)["state"] == "done"  # what is read stays read
+
+
+def test_adding_a_pdf_again_while_its_job_is_processed_queues_another(db) -> None:
+    pdf = _two_invoices(db / "scan.pdf")
+    wp = work.create_from_files([pdf], name="Batch")
+    claimed = queue.claim("w1", kinds=(split_suggestions.JOB_KIND,))
+    work.add_items(wp["id"], [pdf], kind="document", expected_revision=work.get(wp["id"])["revision"])
+    assert len(_jobs()) == 2  # the job being processed may have found the item gone; the next reuses what it read
+    assert claimed is not None
+
+
+@pytest.mark.parametrize("error", [OSError("disk full"), ValueError("a part outside the original"),
+                                   KeyError("the item is gone")])
+def test_a_sure_split_that_fails_keeps_the_signal(db, monkeypatch, caplog, error) -> None:
+    _rules(monkeypatch, auto_split=True)
+    wp = work.create_from_files([_two_invoices(db / "scan.pdf")], name="Batch")
+
+    def failing(*_a, **_k):
+        raise error
+
+    monkeypatch.setattr(item_split, "split_item", failing)
+    with caplog.at_level(logging.WARNING, logger="jav.app.split_suggestions"):
+        kept = split_suggestions.process(wp["id"], wp["items"][0]["item_id"])
+    assert kept["state"] == "done" and item_split.active(wp["id"]) == {}
+    assert "was not applied" in caplog.text

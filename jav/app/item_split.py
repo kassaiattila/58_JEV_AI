@@ -81,6 +81,13 @@ def active(wp_id: str) -> dict[str, dict[str, Any]]:
         return {r["item_id"]: _view(r) for r in _rows(c, wp_id)}
 
 
+def ever_undone(wp_id: str, item_id: str) -> bool:
+    """Whether a person undid a split of the batch's item: a sure suggestion then never splits it again by itself."""
+    with store.connect() as c:
+        return c.execute("SELECT 1 FROM item_splits WHERE workpackage_id=? AND item_id=? AND state='undone' LIMIT 1",
+                         (wp_id, item_id)).fetchone() is not None
+
+
 def parts_of(wp_id: str) -> dict[str, dict[str, Any]]:
     """The parts of the batch's splits in force, by fingerprint: their original and pages."""
     return {part["item_id"]: {"original": original, "pages": part["pages"]}
@@ -145,10 +152,11 @@ def _source(item: dict[str, Any]) -> bytes:
     return work.read_verified(path, item["sha256"], max_bytes=work.max_source_bytes())
 
 
-def parts_folder(wp_id: str) -> Path:
-    """Where a batch's parts are written: beside the store (its source copies' neighbour), a folder per batch. A part
-    is kept there as its original, so the item's original path stays valid and its instance is copied from it."""
-    return store.current_path().parent / "split-parts" / wp_id
+def parts_folder(wp_id: str, item_id: str) -> Path:
+    """Where the parts of a batch's original are written: beside the store (its source copies' neighbour), a folder
+    per batch and original (two originals of the same name in one batch never share a part's file). A part is kept
+    there as its original, so the item's original path stays valid and its instance is copied from it."""
+    return store.current_path().parent / "split-parts" / wp_id / item_id[:16]
 
 
 def page_count(wp_id: str, item_id: str) -> int:
@@ -200,7 +208,7 @@ def split_item(wp_id: str, item_id: str, *, parts: list[list[int]], left_out: di
     current = active(wp_id).get(item_id)
     if current and [p["pages"] for p in current["parts"]] == plan and current["left_out"] == left:
         return wp  # the same split again: nothing changes
-    folder = parts_folder(wp_id)
+    folder = parts_folder(wp_id, item_id)
     folder.mkdir(parents=True, exist_ok=True)
     entries: list[tuple[Path, str]] = []
     for pages in plan:
@@ -266,5 +274,5 @@ def undo_split(wp_id: str, item_id: str, *, expected_revision: int, actor: ident
     return work.in_revision(wp_id, expected_revision, step)
 
 
-__all__ = ["AGAIN_REASON", "DECISION_KIND", "active", "check_plan", "page_count", "parts_of", "runnable", "split_item",
-           "undo_split", "view"]
+__all__ = ["AGAIN_REASON", "DECISION_KIND", "active", "check_plan", "ever_undone", "page_count", "parts_folder",
+           "parts_of", "runnable", "split_item", "undo_split", "view"]

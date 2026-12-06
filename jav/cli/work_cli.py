@@ -188,7 +188,7 @@ def cmd_wp_split(args):
         return 2
     try:
         view = item_split.view(args.wp, args.item)
-    except (KeyError, ValueError) as exc:
+    except (KeyError, ValueError, work.RevisionConflict) as exc:
         print(f"refused: {exc}")
         return 2
     lines = [f"{view['name']}: {view['page_count']} page(s)"]

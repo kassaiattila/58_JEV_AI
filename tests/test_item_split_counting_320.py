@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from jav.app import datasets, item_split, package_release, package_result, work, work_readiness, work_runs
+from jav.app import datasets, item_split, package_release, package_result, work, work_readiness, work_runs, work_views
 from jav.core import store
 from jav.domains.finance import reconcile_package
 from jav.domains.quotes import quote_request
@@ -51,15 +51,18 @@ def _processed(wp_id: str, item_id: str, run_id: str, *, mode: str = "shadow", a
     """A finished run of the package that left a result for the item (as before its split)."""
     at = "2026-12-06T09:00:00+00:00"
     flow = work_runs.flow_run_id(run_id, item_id)
+    frozen = next(i for i in work.get(wp_id)["items"] if i["item_id"] == item_id)  # as a run's start freezes it
     with store.connect() as c:
         c.execute("INSERT INTO runs(run_id, workpackage_id, dedup_key, mode, assignment_revision, recipe_id, recipe_version,"
                   " recipe_hash, recipe, params, input, input_hash, status, approval, actor, created_at)"
                   " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                   (run_id, wp_id, run_id, mode, 1, "processing", 1, "h", "{}", "{}",
-                   json.dumps({"items": [{"item_id": item_id, "kind": "document"}]}), "h", "done",
+                   json.dumps({"items": [frozen]}), "h", "done",
                    "approved" if approved else None, "tester", at))
         c.execute("INSERT INTO run_items(run_id, item_id, status, final_status, flow_run_id, updated_at) VALUES (?,?,?,?,?,?)",
                   (run_id, item_id, "done", "done", flow, at))
+        c.execute("INSERT INTO jobs(kind, run_id, payload, status, available_at, finished_at, created_at)"
+                  " VALUES (?,?,?,?,?,?,?)", ("run_item", run_id, json.dumps({"item_id": item_id}), "done", at, at, at))
     store.insert_datapoints(run_id=flow, doc_id=item_id, doc_type=doc_type, arm="S",
                             datapoints={"invoice_number": "MINTA-101"}, field_conf={}, validation=[], route="auto",
                             review_reasons=[], final_status="done")
@@ -92,7 +95,7 @@ def test_a_part_s_original_file_stays_where_it_was_written(split_env) -> None:
     after = _split(e)
     parts = [i for i in after["items"] if i["item_id"] in _part_ids(e)]
     assert all(Path(p["source_path"]).is_file() for p in parts)
-    assert all(Path(p["source_path"]).parent == item_split.parts_folder(e["wp"]["id"]) for p in parts)
+    assert all(Path(p["source_path"]).parent == item_split.parts_folder(e["wp"]["id"], e["scan"]) for p in parts)
     assert {work.original_state(p) for p in parts} == {"same"}
 
 
@@ -128,17 +131,21 @@ def test_a_run_s_open_to_dos_and_cached_records_drop_the_original_and_come_back_
     wp_id = e["wp"]["id"]
     _processed(wp_id, e["scan"], "run-open", todo=True)
 
-    def open_reasons() -> int:
-        return next(r["open_reasons"] for r in work_runs.run_rows(wp_id) if r["run_id"] == "run-open")
+    def open_reasons() -> tuple[int, int, int]:
+        """The run's open to-dos, the To-dos tab's and the package list's (incl. earlier runs')."""
+        run = next(r["open_reasons"] for r in work_runs.run_rows(wp_id) if r["run_id"] == "run-open")
+        tab = work_views.workpackage_reviews(wp_id)["open_reasons"]
+        listed = next(r["open_reasons_all"] for r in work_views.workpackage_list() if r["id"] == wp_id)
+        return run, tab, listed
 
     marks = [datasets._run_fingerprint({"run_id": "run-open"})]
-    assert open_reasons() == 1
+    assert open_reasons() == (1, 1, 1)
     _split(e)
     marks.append(datasets._run_fingerprint({"run_id": "run-open"}))
-    assert open_reasons() == 0
+    assert open_reasons() == (0, 0, 0)
     _undo(e)
     marks.append(datasets._run_fingerprint({"run_id": "run-open"}))
-    assert open_reasons() == 1
+    assert open_reasons() == (1, 1, 1)
     assert marks[0] != marks[1] != marks[2]  # the cached records follow the split and its undo (the parts are then
     # removed items of the package)
 
@@ -175,3 +182,36 @@ def test_the_service_refuses_a_split_of_something_that_is_not_a_pdf(split_env) -
     item = next(i for i in work.get(wp["id"])["items"] if i["source_path"].endswith("note.txt"))
     answer = c.get(f"/api/workpackages/{wp['id']}/items/{item['item_id']}/split")
     assert answer.status_code == 422 and "only a PDF" in answer.text
+
+
+def test_two_originals_of_the_same_name_keep_their_own_parts(split_env) -> None:
+    e = split_env
+    other = e["root"] / "other" / "scan.pdf"
+    other.parent.mkdir()
+    write_mixed_pdf(other, [("text", ["Page 1 of 1", "INVOICE", "Number: MINTA-201"]),
+                            ("text", ["Page 1 of 1", "LETTER", "Dear Customer"])])
+    c, wp = e["client"], work.get(e["wp"]["id"])
+    r = c.post(f"/api/workpackages/{wp['id']}/items", headers=HUMAN,
+               json={"paths": [str(other)], "expected_revision": wp["revision"]})
+    assert r.status_code == 200, r.text
+    second = next(i["item_id"] for i in work.get(wp["id"])["items"] if i["source_path"] == str(other.resolve()))
+    _split(e, parts=((1,), (2, 3)))
+    wp = work.get(wp["id"])
+    item_split.split_item(wp["id"], second, parts=[[1], [2]], expected_revision=wp["revision"], actor="tester")
+    parts = [i for i in work.get(wp["id"])["items"] if i["item_id"] in set(item_split.parts_of(wp["id"]))]
+    assert len(parts) == 4 and len({p["source_path"] for p in parts}) == 4
+    assert {work.original_state(p) for p in parts} == {"same"}  # the second split overwrote nothing
+
+
+def test_a_release_after_the_split_holds_the_parts_not_the_original_approved_before_it(split_env) -> None:
+    e = split_env
+    wp_id = e["wp"]["id"]
+    _processed(wp_id, e["scan"], "run-approved", mode="apply", approved=True)
+    _split(e)
+    for n, part in enumerate(sorted(_part_ids(e))):
+        _processed(wp_id, part, f"run-part-{n}", mode="apply")  # the parts' live runs, not approved yet
+    view = package_release.view(wp_id)
+    assert package_release.result_mark(wp_id) == view["mark"]
+    version = package_release.release(wp_id, actor="tester", expected_mark=view["mark"])
+    released = dict(version["items"])
+    assert set(released) == _part_ids(e) and e["scan"] not in released

@@ -157,3 +157,23 @@ it.each([
   // no suggestion of several documents: every page is one document until a person marks a boundary
   expect(within(panel).getByRole("heading", { name: "Document 1 · pages 1–4" })).toBeTruthy();
 });
+
+
+it("without a suggestion the panel says so, and a sure one and a split it made are named", async () => {
+  vi.spyOn(api, "itemSplit").mockResolvedValueOnce(splitView({ suggestion: null }));
+  const first = render(<SplitPanel wp={WP} itemId="scan" onClose={() => {}} onChanged={() => {}} />);
+  expect(within(await screen.findByRole("form", { name: "Split the PDF" })).getByText("No suggestion yet.", { exact: false }))
+    .toBeTruthy();
+  first.unmount();
+  const base = splitView();
+  vi.spyOn(api, "itemSplit").mockResolvedValueOnce({
+    ...base,
+    suggestion: { ...base.suggestion!, suggestion: { ...base.suggestion!.suggestion!, sure: true } },
+    split: { version: 1, page_count: 4, source: "suggestion", parts: [{ item_id: "p1", pages: [1, 2] }, { item_id: "p2", pages: [3, 4] }],
+      left_out: {}, rules_version: "1.1.0", revision: 7, created_at: "", created_by: "batch scan split" },
+  });
+  render(<SplitPanel wp={WP} itemId="scan" onClose={() => {}} onChanged={() => {}} />);
+  const panel = await screen.findByRole("form", { name: "Split the PDF" });
+  expect(within(panel).getByText("The suggestion: 2 documents, every boundary sure.", { exact: false })).toBeTruthy();
+  expect(within(panel).getByText("Split into 2 parts by the sure suggestion.", { exact: false })).toBeTruthy();
+});
