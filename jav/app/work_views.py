@@ -236,8 +236,11 @@ def _workpackage_view(wp_id: str) -> dict[str, Any]:
 
 def item_counts(wp: dict[str, Any]) -> dict[str, int]:
     """168 (plan F-item-list-and-adding): how many of the package's items are in each state (`work_runs.item_states`), and
-    how many were removed; a state without items is left out."""
-    states = Counter(s["state"] for s in work_runs.item_states(wp["id"], wp["items"]).values())
+    how many were removed; a state without items is left out. 320: a batch scan's original split into parts counts as
+    `split`, whatever its earlier state (it is not processed any more)."""
+    split = {i["item_id"] for i in wp["items"] if i.get("split_revision")}
+    states = Counter("split" if iid in split else s["state"]
+                     for iid, s in work_runs.item_states(wp["id"], wp["items"]).items())
     with store.connect() as c:
         removed = c.execute("SELECT COUNT(*) FROM workpackage_items WHERE workpackage_id=? AND removed_revision IS NOT NULL",
                             (wp["id"],)).fetchone()[0]

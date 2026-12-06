@@ -723,6 +723,29 @@ input[type="radio"], input[type="checkbox"] { accent-color: var(--ink); } /* 157
 .s-held::before { background: transparent; box-shadow: inset 0 0 0 1.5px var(--faint); }
 .s-held, .s-removed { color: var(--muted); }
 .s-removed::before { height: 2px; border-radius: 0; background: var(--muted); }
+/* 320: a batch scan split - the original split into parts is no longer processed (a muted hollow square); a part is a
+   plain square; a PDF that looks like several documents is a person's turn, orange as a to-do */
+.s-split { color: var(--muted); }
+.s-split::before { background: transparent; border-radius: 1px; box-shadow: inset 0 0 0 1.5px var(--muted); }
+.s-part::before { background: var(--ink-2); border-radius: 1px; }
+.s-suggested::before { background: var(--todo); }
+.s-suggested { color: var(--todo); }
+/* 320: the split panel above the item list: each document's pages in a row of their own, separated by hairlines */
+.split-panel { display: grid; gap: var(--sp-3); margin-bottom: var(--sp-3); }
+.split-head { display: grid; gap: var(--sp-1); justify-items: start; }
+.split-head h3 { margin: 0; font-size: var(--fs-md); overflow-wrap: anywhere; }
+.split-head p { margin: 0; }
+.split-parts { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-3); max-height: 60vh; overflow: auto; }
+.split-part + .split-part, .split-left { border-top: 1px solid var(--line-soft); padding-top: var(--sp-3); }
+.split-part-title { margin: 0 0 var(--sp-2); font-size: var(--fs-sm); font-weight: 600; }
+.split-pages { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--sp-3); }
+.split-page { display: grid; gap: var(--sp-1); justify-items: start; align-content: start; width: 132px; }
+.split-page .small-btn { white-space: normal; text-align: left; }
+.split-thumb { width: 120px; height: 160px; object-fit: contain; background: var(--page-paper); border: 1px solid var(--line);
+  border-radius: var(--r-sm); }
+.split-page.is-left .split-thumb { opacity: .55; }
+.split-page.is-left input { width: 100%; }
+.split-undo { display: flex; gap: var(--sp-2); align-items: center; flex-wrap: wrap; }
 /* 160-D: the AI engine of a run or a result: a fact, not a state, so a hairline frame with no state colour or accent */
 .engine-mark { display: inline-flex; align-items: center; font-size: var(--fs-xs); font-weight: 500; line-height: 18px;
   color: var(--ink-2); padding: 0 var(--sp-2); border: 1px solid var(--line); border-radius: var(--r-sm); white-space: nowrap; }

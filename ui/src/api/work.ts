@@ -1,7 +1,7 @@
 // The shared calls: work packages and their items, runs, the review and corrections, results and releases.
 import type { Citation, NativeCitation, NativeCorrectionRequest, NativeItemResult, NativeSourcePage } from "../native";
 import { enc, request } from "./client";
-import type { AddSummary, Assignment, Budget, Call, CorrectionValue, ItemPreview, ItemResult, ItemSources, PackageResult, PackageRole, PackageVersion, Readiness, Reason, Run, RunView, SourcePage, SourceWord, Workpackage, WorkpackageBrief, WorkpackageRow, WorkpackageView } from "./types";
+import type { AddSummary, Assignment, Budget, Call, CorrectionValue, ItemPreview, ItemResult, ItemSources, ItemSplitView, PackageResult, PackageRole, PackageVersion, Readiness, Reason, Run, RunView, SourcePage, SourceWord, Workpackage, WorkpackageBrief, WorkpackageRow, WorkpackageView } from "./types";
 
 
 export const workApi = {
@@ -49,6 +49,15 @@ export const workApi = {
     request<{ workpackage: Workpackage }>("POST", `/workpackages/${enc(id)}/items/${enc(itemId)}/remove`, { expected_revision, reason }),
   restoreItem: (id: string, itemId: string, expected_revision: number) =>
     request<{ workpackage: Workpackage }>("POST", `/workpackages/${enc(id)}/items/${enc(itemId)}/restore`, { expected_revision }),
+  /** 320: a batch scan's PDF item - its pages, the suggestion kept for it, its split in force (nothing written). */
+  itemSplit: (id: string, itemId: string) =>
+    request<ItemSplitView>("GET", `/workpackages/${enc(id)}/items/${enc(itemId)}/split`),
+  /** 320: the PDF item split by a person (again, if it is split already): the parts in page order, the pages left out. */
+  splitItem: (id: string, itemId: string, expected_revision: number, parts: number[][], left_out: Record<number, string>) =>
+    request<WorkpackageView>("POST", `/workpackages/${enc(id)}/items/${enc(itemId)}/split`, { expected_revision, parts, left_out }),
+  /** 320: the split undone with a reason: its parts are removed and the original is processed again. */
+  undoItemSplit: (id: string, itemId: string, expected_revision: number, reason: string) =>
+    request<WorkpackageView>("POST", `/workpackages/${enc(id)}/items/${enc(itemId)}/split/undo`, { expected_revision, reason }),
   reviews: (id: string) =>
     request<{ items: { item_id: string; source_path: string; open_reasons: Reason[] }[]; open_reasons: number }>(
       "GET", `/workpackages/${enc(id)}/reviews`),

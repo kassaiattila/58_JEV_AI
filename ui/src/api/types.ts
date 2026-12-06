@@ -59,8 +59,9 @@ export interface WorkpackageView {
   supersedable?: SupersedableRun[];
   /** 160-C S3: the open live runs (finished, not approved, not repeated by a later one), oldest first */
   open_runs?: RunRow[];
-  /** 168: how many items are in each state (approved, live, trial, running, failed, pending) and how many were removed */
-  item_counts?: Partial<Record<"approved" | "live" | "trial" | "running" | "failed" | "pending" | "removed", number>>;
+  /** 168: how many items are in each state (approved, live, trial, running, failed, pending) and how many were removed;
+   *  320: a batch scan's original split into parts counts as split */
+  item_counts?: Partial<Record<"approved" | "live" | "trial" | "running" | "failed" | "pending" | "removed" | "split", number>>;
   /** 181: the package's scope (its party, period and role), when it has one */
   scope?: PackageScope;
   /** 181: a released package's release state and latest version (the stage bar's result) */
@@ -274,3 +275,48 @@ export interface ItemPreview {
   others: { count: number; names: string[] };
 }
 export type FilterOp = "contains" | "eq" | "neq" | "in" | "gte" | "lte" | "empty" | "notempty";
+
+/** 320: the code's boundary suggestion of a batch scan's PDF (`jav/ai/page_boundaries.py`). */
+export interface SplitSuggestion {
+  parts: number[][];
+  several: boolean;
+  /** every boundary sure and every page read */
+  sure: boolean;
+  unread: number[];
+  boundaries: { page: number; score: number; reasons: string[]; starts: boolean; sure: boolean }[];
+}
+
+/** 320: the suggestion kept for a PDF's content (`jav/app/split_suggestions.py`). */
+export interface KeptSplitSuggestion {
+  state: "queued" | "done" | "single_page" | "too_many_pages" | "failed";
+  page_count: number | null;
+  rules_version: string;
+  suggestion: SplitSuggestion | null;
+  error: string | null;
+  updated_at: string;
+}
+
+/** 320: a batch scan split in force (`jav/app/item_split.py`); the left-out pages by page number. */
+export interface ItemSplit {
+  version: number;
+  page_count: number;
+  parts: { item_id: string; pages: number[] }[];
+  left_out: Record<string, string>;
+  source: "person" | "suggestion";
+  rules_version: string | null;
+  revision: number;
+  created_at: string;
+  created_by: string | null;
+}
+
+/** 320: what splitting a batch's PDF item needs (`GET /workpackages/{wp}/items/{item}/split`). */
+export interface ItemSplitView {
+  workpackage_id: string;
+  revision: number;
+  item_id: string;
+  name: string;
+  page_count: number;
+  suggestion: KeptSplitSuggestion | null;
+  split: ItemSplit | null;
+  part_of: { original: string; pages: number[] } | null;
+}

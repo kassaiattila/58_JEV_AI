@@ -101,3 +101,43 @@ def test_the_command_line_shows_splits_and_undoes(env, capsys) -> None:
     assert run("wp-split", wp_id, item, "--undo") == 2  # no reason
     assert run("wp-split", wp_id, item, "--undo", "--reason", "one document") == 0
     assert item_split.active(wp_id) == {} and len(work.get(wp_id)["items"]) == 1
+
+
+def _rows(env, removed: bool = False) -> tuple[list[dict], list[dict]]:
+    scope = {"workpackage_id": env["wp"]["id"], **({"removed": "1"} if removed else {})}
+    answer = env["client"].post("/api/datasets/workpackage_items/query", json={"scope": scope, "query": {}}).json()
+    return answer["columns"], answer["rows"]
+
+
+def test_the_item_list_shows_the_split_signal_only_where_there_is_one(env) -> None:
+    columns, rows = _rows(env)
+    assert "split" not in [c["key"] for c in columns]  # nothing to say yet: no column
+    split_suggestions.process(env["wp"]["id"], env["item"])
+    columns, rows = _rows(env)
+    keys = [c["key"] for c in columns]
+    assert keys[keys.index("state") + 1:keys.index("state") + 3] == ["split", "split_parts"]
+    assert (rows[0]["split"], rows[0]["split_parts"]) == ("suggested", 2)
+    c = env["client"]
+    r = c.post(_url(env), headers=HUMAN, json={"expected_revision": env["wp"]["revision"], "parts": [[1], [2]],
+                                               "left_out": {"3": "blank page"}})
+    assert r.status_code == 200, r.text
+    _columns, rows = _rows(env)
+    by_id = {row["item_id"]: row for row in rows}
+    original = by_id.pop(env["item"])
+    assert (original["state"], original["split"], original["split_parts"]) == ("split", "split", 2)
+    assert [(row["split"], row["split_parts"]) for row in by_id.values()] == [("part", None), ("part", None)]
+    undo = c.post(_url(env, "/undo"), headers=HUMAN, json={"expected_revision": r.json()["workpackage"]["revision"],
+                                                          "reason": "one document"})
+    assert undo.status_code == 200, undo.text
+    _columns, rows = _rows(env, removed=True)
+    assert {(row["state"], row["split"]) for row in rows} == {("pending", "suggested"), ("removed", None)}
+
+
+def test_the_package_s_tally_counts_a_split_original_as_split(env) -> None:
+    from jav.app import work_views
+
+    c = env["client"]
+    assert work_views.item_counts(work.get(env["wp"]["id"])) == {"pending": 1}
+    r = c.post(_url(env), headers=HUMAN, json={"expected_revision": env["wp"]["revision"], "parts": [[1], [2, 3]]})
+    assert r.status_code == 200, r.text
+    assert r.json()["item_counts"] == {"split": 1, "pending": 2}

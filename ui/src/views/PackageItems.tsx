@@ -16,6 +16,7 @@ import { addsOwnWay, partOf, type PackagePart } from "../logic/packageParts";
 import { useNameMode } from "../names";
 import { wpHash } from "../route";
 import { AddDocuments, AddSummaryLine, type AddSource } from "./PackageAdd";
+import { SplitPanel } from "./SplitPanel";
 
 /** 153 (review E): where the package was created from, by its kind; later additions may come from elsewhere. 183: a
  *  mailbox package is named from the request of the download that made it, in the interface's language; 261: a source
@@ -35,7 +36,7 @@ export function createdFrom(wp: Workpackage, view?: WorkpackageView | null, part
 }
 
 // the tally's order: what counts first (released, then awaiting approval, then trial), then what still needs work
-const TALLY = ["approved", "live", "trial", "running", "failed", "pending", "removed"] as const;
+const TALLY = ["approved", "live", "trial", "running", "failed", "pending", "split", "removed"] as const;
 type TallyState = (typeof TALLY)[number];
 const tallyText = (state: TallyState, n: number): string => ({
   approved: () => t("{{n}} approved", { n }),
@@ -44,6 +45,7 @@ const tallyText = (state: TallyState, n: number): string => ({
   running: () => t("{{n}} being processed", { n }),
   failed: () => t("{{n}} failed", { n }),
   pending: () => t("{{n}} pending", { n }),
+  split: () => t("{{n}} split into parts", { n }), // 320: a batch scan's original, not processed itself
   removed: () => t("{{n}} removed", { n }),
 })[state]();
 
@@ -77,6 +79,7 @@ export function PackageItems({ view, adding, onAddingChange, onChanged, pendingA
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [added, setAdded] = useState<AddSummary | null>(null);
+  const [splitting, setSplitting] = useState<string | null>(null); // 320: the PDF item whose split panel is open
   const own = addsOwnWay(view); // 176: added through the package's own survey (231 C3b5a: its rule's way)
   const OwnAdd = partOf(view)?.Add; // 231 (C3e): the form of the domain whose rule it is
   const removedCount = view.item_counts?.removed ?? 0;
@@ -109,7 +112,7 @@ export function PackageItems({ view, adding, onAddingChange, onChanged, pendingA
       : api.removeItems(wp.id, removing.ids, wp.revision, why)));
   }
 
-  const open = (source: AddSource) => { setAdded(null); setRemoving(null); onAddingChange(source); };
+  const open = (source: AddSource) => { setAdded(null); setRemoving(null); setSplitting(null); onAddingChange(source); };
   const close = () => { if (adding) onAddingChange(null); };
   const cell = (col: Parameters<typeof nameCell>[0], row: DsRow) => (col.key === "name" && row._removed ? (
     <span className="removed-name">{nameCell(col, row) ?? String(row.name ?? "")}</span>
@@ -157,6 +160,7 @@ export function PackageItems({ view, adding, onAddingChange, onChanged, pendingA
           </FormActions>
         </form>
       ) : null}
+      {splitting ? <SplitPanel wp={wp} itemId={splitting} onClose={() => setSplitting(null)} onChanged={onChanged} /> : null}
       {/* the work package's revision is in the key: after a change the list reloads and the selection clears */}
       <DataTable key={`${wp.id}:${wp.revision}`} dataset="workpackage_items" label={t("The package's items")} selectable
         scope={{ workpackage_id: wp.id, names, ...(showRemoved ? { removed: "1" } : {}) }}
@@ -174,7 +178,7 @@ export function PackageItems({ view, adding, onAddingChange, onChanged, pendingA
               {inUse.length ? (
                 <button type="button" className="secondary small-btn" disabled={busy} onClick={() => {
                   setRemoving({ ids: inUse.map((r) => String(r.item_id)), name: String(inUse[0].original_name ?? inUse[0].name ?? "") });
-                  setReason(""); close();
+                  setReason(""); setSplitting(null); close();
                 }}>{t("Remove {{n}} from the package…", { n: inUse.length })}</button>
               ) : null}
               {gone.length ? (
@@ -193,8 +197,13 @@ export function PackageItems({ view, adding, onAddingChange, onChanged, pendingA
           <>
             <a className="small" href={api.sourceUrl(wp.id, String(row.item_id))} target="_blank" rel="noreferrer">{t("Open document")}</a>
             <a className="small" href={api.sourceUrl(wp.id, String(row.item_id))} download>{t("Download")}</a>
+            {/* 320: a PDF can be split into one part per document; a part is split through its original */}
+            {String(row.source_path ?? "").toLowerCase().endsWith(".pdf") && row.split !== "part" ? (
+              <button type="button" className="quiet small-btn" disabled={busy}
+                onClick={() => { setSplitting(String(row.item_id)); setRemoving(null); close(); }}>{t("Split…")}</button>
+            ) : null}
             <button type="button" className="quiet small-btn" disabled={busy}
-              onClick={() => { setRemoving({ ids: [String(row.item_id)], name: String(row.original_name ?? row.name ?? "") }); setReason(""); close(); }}>
+              onClick={() => { setRemoving({ ids: [String(row.item_id)], name: String(row.original_name ?? row.name ?? "") }); setReason(""); setSplitting(null); close(); }}>
               {t("Remove")}</button>
           </>
         ))} />
