@@ -159,9 +159,12 @@ def view(wp_id: str, item_id: str) -> dict[str, Any]:
             "page_count": count, "suggestion": kept, "split": active(wp_id).get(item_id), "part_of": part}
 
 
-def _part_name(source_path: str, pages: list[int]) -> str:
-    stem = Path(source_path).stem
-    return f"{stem} (page {pages[0]}).pdf" if len(pages) == 1 else f"{stem} (pages {pages[0]}-{pages[-1]}).pdf"
+def _part_name(source_path: str, pages: list[int], page_count: int) -> str:
+    """A part's file name: the original's with its pages, in no language ("scan (1-2).pdf", "scan (4).pdf"); the page
+    numbers have the width of the page count, so the parts sort in page order ("scan (09-10)" before "scan (11)")."""
+    width = len(str(page_count))
+    first, last = f"{pages[0]:0{width}d}", f"{pages[-1]:0{width}d}"
+    return f"{Path(source_path).stem} ({first}).pdf" if len(pages) == 1 else f"{Path(source_path).stem} ({first}-{last}).pdf"
 
 
 def split_item(wp_id: str, item_id: str, *, parts: list[list[int]], left_out: dict[int, str] | None = None,
@@ -186,7 +189,7 @@ def split_item(wp_id: str, item_id: str, *, parts: list[list[int]], left_out: di
     with tempfile.TemporaryDirectory(prefix="jav-split-") as tmp:
         entries: list[tuple[Path, str]] = []
         for pages in plan:
-            path = Path(tmp) / _part_name(item["source_path"], pages)
+            path = Path(tmp) / _part_name(item["source_path"], pages, count)
             path.write_bytes(page_split.write_part(data, source_sha256=item["sha256"], pages=pages))
             entries.append((path, item["kind"]))
 

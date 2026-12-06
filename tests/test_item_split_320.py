@@ -49,7 +49,8 @@ def test_a_split_adds_the_parts_and_keeps_the_original_out_of_the_runs(batch) ->
     assert split["left_out"] == {3: "blank page"} and split["source"] == "person" and split["version"] == 1
     parts = [by_id[p["item_id"]] for p in split["parts"]]
     assert [_pages(p) for p in parts] == [2, 1]
-    assert [Path(p["source_path"]).name for p in parts] == ["scan (pages 1-2).pdf", "scan (page 4).pdf"]
+    assert [Path(p["source_path"]).name for p in parts] == ["scan (1-2).pdf", "scan (4).pdf"]
+    assert item_split._part_name("C:/in/long.pdf", [9, 10], 12) == "long (09-10).pdf"  # sorts in page order
     assert all("parent_item_id" not in p for p in parts)  # not an email's attachment
     assert item_split.parts_of(wp["id"])[parts[1]["item_id"]] == {"original": original["item_id"], "pages": [4]}
     runnable = {i["item_id"] for i in item_split.runnable(work.get(wp["id"]))["items"]}
