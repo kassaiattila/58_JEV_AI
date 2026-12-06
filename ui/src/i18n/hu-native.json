@@ -1365,6 +1365,8 @@
   "Run scope": "Hatókör",
   "item removed": "tétel kivétele",
   "item restored": "tétel visszaállítása",
+  "PDF split into parts": "PDF szétvágása részekre",
+  "PDF split undone": "PDF szétvágásának visszavonása",
   "items added": "tételek felvétele",
   "a reconciliation package with decisions can only be archived": "Döntéseket tartalmazó egyeztetési köteg csak elrejthető",
   "the line is not in the package's scope": "A tétel nincs a köteg körében",

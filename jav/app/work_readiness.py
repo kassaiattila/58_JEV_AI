@@ -15,7 +15,7 @@ from jav.app import item_kinds
 from jav.core import display, providers, store
 from jav.documents.native_contracts import NATIVE_SUFFIXES
 from jav import flows
-from jav.app import work, work_recipes, work_runs
+from jav.app import item_split, work, work_recipes, work_runs
 
 
 def _input_snapshot(wp: dict[str, Any], items: list[dict[str, Any]] | None = None) -> dict[str, Any]:
@@ -233,7 +233,7 @@ def readiness(wp_id: str, *, verify: bool = False) -> dict[str, Any]:
 
 
 def _readiness(wp_id: str, *, verify: bool) -> dict[str, Any]:
-    wp = work.get(wp_id)
+    wp = item_split.runnable(work.get(wp_id))  # 320: a split original stays visible, but no run reads it
     blockers: list[dict[str, str]] = []
     warnings: list[dict[str, str]] = []
     a = wp["assignment"]

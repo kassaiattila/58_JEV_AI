@@ -17,7 +17,7 @@ from jav.core import store
 from jav.core import calls, display, identity, queue, rulebook
 from jav.core.user_messages import explained
 from jav.core.clock import utc_stamp as _now
-from jav.app import human_tasks, work, work_readiness, work_recipes, workflow_cases
+from jav.app import human_tasks, item_split, work, work_readiness, work_recipes, workflow_cases
 
 
 @store.one_connection
@@ -63,7 +63,7 @@ def start_run(wp_id: str, *, mode: str, expected_assignment_revision: int, input
         work._begin(c)
         # 066 Á19: the frozen input is read under the write lock (nobody else can write meanwhile), and it is exactly
         # what the readiness check saw; an edit in between is a conflict, not a run with an unchecked input
-        wp = work.get(wp_id)
+        wp = item_split.runnable(work.get(wp_id))  # 320: as the readiness check read it
         a = wp["assignment"]
         if scope == "pending":
             pending = set(pending_items(wp_id, mode, wp))
@@ -196,7 +196,7 @@ def pending_items(wp_id: str, mode: str, wp: dict[str, Any] | None = None) -> li
         done = {r["item_id"] for r in c.execute(
             "SELECT DISTINCT ri.item_id FROM run_items ri JOIN runs r ON r.run_id=ri.run_id WHERE r.workpackage_id=?"
             " AND r.mode=? AND r.status<>'cancelled' AND ri.status='done'", (wp_id, mode))}
-    return [i["item_id"] for i in (wp or work.get(wp_id))["items"] if i["item_id"] not in done]
+    return [i["item_id"] for i in (wp or item_split.runnable(work.get(wp_id)))["items"] if i["item_id"] not in done]
 
 
 def item_states(wp_id: str, items: Iterable[dict[str, Any]]) -> dict[str, dict[str, Any]]:

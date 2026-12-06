@@ -363,11 +363,14 @@ def add_items(wp_id: str, paths: list[Path], *, kind: str, expected_revision: in
 
 def add_entries(wp_id: str, entries: list[tuple[Path, str]], *, expected_revision: int,
                 parents: dict[Path, str] | None = None,
-                event: tuple[str, identity.Who, dict[str, Any]] | None = None) -> dict[str, Any]:
+                event: tuple[str, identity.Who, dict[str, Any]] | None = None,
+                within: Callable[[Any, int, list[str]], None] | None = None) -> dict[str, Any]:
     """`add_items` for items of several kinds in one revision step (140: a statement package holds the statements read
     from exports and the PDF statements together): (path, kind) pairs. `event` (160-C S2): (action, actor, detail)
     written to the package's log in the same transaction. A removed item added again is restored (its removal's who,
-    when and why are cleared)."""
+    when and why are cleared). `within` (320): called in the same transaction after the items are written, with the
+    connection, the new revision and the added items' fingerprints in the order given, so another module's record of
+    them (a batch scan split's) is written together with them, or not at all."""
     item_kinds.check([kind for _p, kind in entries])
     parents = {Path(k).resolve(): v for k, v in (parents or {}).items()}
     resolved: list[tuple[Path, str, str | None, str]] = []
@@ -397,6 +400,8 @@ def add_entries(wp_id: str, entries: list[tuple[Path, str]], *, expected_revisio
                           " source_path=excluded.source_path, parent_item_id=COALESCE(workpackage_items.parent_item_id, excluded.parent_item_id),"
                           " instance=COALESCE(workpackage_items.instance, excluded.instance)",
                           (wp_id, digest, kind, str(p), digest, rev, parents.get(p), instance))
+            if within is not None:
+                within(c, rev, [digest for _p, digest, _i, _k in resolved])
             if event is not None:
                 _event(c, wp_id, event[0], event[1], event[2])
     except BaseException:
@@ -574,12 +579,29 @@ def _remove(wp_id: str, ids: list[str], *, expected_revision: int, actor: identi
             "SELECT item_id FROM workpackage_items WHERE workpackage_id=? AND removed_revision IS NULL", (wp_id,))}
         if missing := [i for i in ids if i not in in_use]:
             raise KeyError(missing[0])
-        now = _now()
-        by, by_id = identity.name_of(actor), identity.id_of(actor)
-        c.executemany("UPDATE workpackage_items SET removed_revision=?, removed_at=?, removed_by=?, removed_by_id=?,"
-                      " removed_reason=? WHERE workpackage_id=? AND item_id=?",
-                      [(rev, now, by, by_id, reason, wp_id, i) for i in ids])
+        mark_removed(c, wp_id, ids, rev, actor=actor, reason=reason)
         _event(c, wp_id, event[0], actor, {**event[1], "reason": reason})
+    return get(wp_id)
+
+
+def mark_removed(c: Any, wp_id: str, ids: Iterable[str], rev: int, *, actor: identity.Who, reason: str) -> None:
+    """Marks items removed at revision `rev` by `actor` with `reason`, in the caller's write transaction (`_remove`;
+    320: a batch scan split's parts, when the split is made again or undone)."""
+    now = _now()
+    by, by_id = identity.name_of(actor), identity.id_of(actor)
+    c.executemany("UPDATE workpackage_items SET removed_revision=?, removed_at=?, removed_by=?, removed_by_id=?,"
+                  " removed_reason=? WHERE workpackage_id=? AND item_id=? AND removed_revision IS NULL",
+                  [(rev, now, by, by_id, reason, wp_id, i) for i in ids])
+
+
+def in_revision(wp_id: str, expected_revision: int, step: Callable[[Any, int], None]) -> dict[str, Any]:
+    """320: `step(connection, new revision)` as one revision step of the package's input, under the write lock (a stale
+    page gets a conflict first); returns the package. For another module's change of the items (undoing a batch scan
+    split), which writes its own record and the package's log in the same transaction."""
+    with store.connect() as c:
+        _begin(c)
+        rev = _bump(c, wp_id, expected_revision)
+        step(c, rev)
     return get(wp_id)
 
 

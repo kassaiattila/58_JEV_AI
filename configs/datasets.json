@@ -1,8 +1,13 @@
 {
  "meta": {
   "name": "datasets",
-  "version": "1.45.0",
+  "version": "1.46.0",
   "changelog": [
+   {
+    "version": "1.46.0",
+    "date": "2026-12-06",
+    "note": "The package log's names of a batch scan split and its undoing."
+   },
    {
     "version": "1.45.0",
     "date": "2026-11-01",
@@ -266,7 +271,7 @@
    "suspected:variant": "Suspected modified version", "suspected:undecidable": "Possible duplicate (a compared value is missing)"},
   "activity_action": {"archive": "document batch hidden", "restore": "document batch restored", "rename": "document batch renamed",
    "delete": "document batch deleted", "owner": "owner set", "recipe": "saving the processing settings", "run_start": "run started",
-   "run_approve": "run approved", "run_cancel": "run stopped", "run_supersede": "run superseded", "retyped": "taken over as a case", "item_remove": "item removed", "item_restore": "item restored", "items_add": "items added", "items_remove": "items removed", "items_restore": "items restored","correction": "correction", "reason_resolve": "issue closed",
+   "run_approve": "run approved", "run_cancel": "run stopped", "run_supersede": "run superseded", "retyped": "taken over as a case", "item_remove": "item removed", "item_restore": "item restored", "item_split": "PDF split into parts", "item_split_undo": "PDF split undone", "items_add": "items added", "items_remove": "items removed", "items_restore": "items restored","correction": "correction", "reason_resolve": "issue closed",
    "task_decision": "task suggestion decided", "task_done": "task done", "mailbox_pull": "mailbox download", "reconcile_scope": "reconciliation scope set", "reconcile_allocate": "reconciliation: pairing", "reconcile_reject": "reconciliation: rejection", "reconcile_mark": "reconciliation: needs no invoice", "reconcile_revoke": "reconciliation: revocation",
    "reconcile_leave_out": "reconciliation: documents left out", "reconcile_restore": "reconciliation: documents restored",
    "reconcile_accept_sources": "reconciliation: command-line results accepted as sources", "reconcile_approve": "reconciliation: version approved",

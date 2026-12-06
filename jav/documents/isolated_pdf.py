@@ -443,7 +443,8 @@ def page_sizes(path: str) -> list[tuple[float, float]] | None:
         doc.close()
 
 
-def page_count(path: str) -> int:
+def page_count(path: str | bytes) -> int:
+    """The number of pages (PDFium); `path`: a path, or (320) the already verified bytes of the file."""
     import pypdfium2 as pdfium
 
     doc = pdfium.PdfDocument(path)
