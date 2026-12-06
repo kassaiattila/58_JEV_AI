@@ -162,6 +162,12 @@ def _left_out(texts: list[str]) -> dict[int, str]:
 def cmd_wp_split(args):
     """320: a batch's PDF item - its suggestion and split shown, split by the given parts, or the split undone."""
     from jav.app import item_split, work
+    if args.undo and (args.parts or args.leave_out):
+        print("--undo takes no --parts or --leave-out")
+        return 2
+    if args.leave_out and not args.parts:
+        print("--leave-out needs --parts")
+        return 2
     try:
         if args.undo:
             if not args.reason:

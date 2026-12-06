@@ -413,13 +413,8 @@ def add_entries(wp_id: str, entries: list[tuple[Path, str]], *, expected_revisio
     except BaseException:
         source_instances.release([i for _p, _d, i, _k in resolved if i] + made_again)
         raise
-    added = [{"item_id": digest, "kind": kind, "source_path": str(p)} for p, digest, _i, kind in resolved]
-    for hook in _AFTER_ADD:
-        try:
-            hook(wp_id, added)
-        except Exception as exc:  # noqa: BLE001 - the items are recorded; a follow-up's failure is named, not the intake's
-            _log.warning("after adding items to %s, %s failed: %s: %s", wp_id, getattr(hook, "__module__", hook),
-                         type(exc).__name__, exc)
+    _follow_up(_AFTER_ADD, wp_id, [{"item_id": digest, "kind": kind, "source_path": str(p)}
+                                   for p, digest, _i, kind in resolved])
     return get(wp_id)
 
 
@@ -433,6 +428,25 @@ def after_add(hook: Callable[[str, list[dict[str, Any]]], None]) -> None:
     intake; the same hook again is not added twice."""
     if hook not in _AFTER_ADD:
         _AFTER_ADD.append(hook)
+
+
+_AFTER_RESTORE: list[Callable[[str, list[dict[str, Any]]], None]] = []
+
+
+def after_restore(hook: Callable[[str, list[dict[str, Any]]], None]) -> None:
+    """320: registers `hook(wp_id, items)`, called after removed items are restored (as `after_add`)."""
+    if hook not in _AFTER_RESTORE:
+        _AFTER_RESTORE.append(hook)
+
+
+def _follow_up(hooks: list[Callable[[str, list[dict[str, Any]]], None]], wp_id: str, items: list[dict[str, Any]]) -> None:
+    """Runs other modules' follow-ups after the change's transaction; a failure leaves the change as it is, logged."""
+    for hook in hooks:
+        try:
+            hook(wp_id, items)
+        except Exception as exc:  # noqa: BLE001 - the items are recorded; a follow-up's failure is named, not the change's
+            _log.warning("after changing the items of %s, %s failed: %s: %s", wp_id, getattr(hook, "__module__", hook),
+                         type(exc).__name__, exc, exc_info=True)
 
 
 def _copy_again(p: Path, digest: str, made: list[str]) -> str:
@@ -662,7 +676,9 @@ def _restore(wp_id: str, ids: list[str], *, expected_revision: int, actor: ident
                       " removed_by_id=NULL, removed_reason=NULL WHERE workpackage_id=? AND item_id=?",
                       [(wp_id, i) for i in ids])
         _event(c, wp_id, event[0], actor, event[1])
-    return get(wp_id)
+    wp = get(wp_id)
+    _follow_up(_AFTER_RESTORE, wp_id, [i for i in wp["items"] if i["item_id"] in set(ids)])
+    return get(wp_id) if _AFTER_RESTORE else wp
 
 
 def removed_items(wp_id: str) -> list[dict[str, Any]]:

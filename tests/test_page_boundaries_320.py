@@ -101,23 +101,28 @@ def legacy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
             {"pages": [0]}, {"pages": [1]}, {"pages": [2]}]}},
         {"id": "invented/b", "input_ref": "\\b.pdf", "expected": {"documents": [{"pages": [0]}, {"pages": [1]}]}},
         {"id": "invented/missing", "input_ref": "\\nowhere.pdf", "expected": {"documents": [{"pages": [0]}]}},
+        {"id": "invented/broken", "input_ref": "\\broken.pdf", "expected": {"documents": [{"pages": [0]}]}},
     ]}
+    (root / "broken.pdf").write_bytes(b"%PDF-1.4 not a whole file")
     (golden / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
     monkeypatch.setattr(config, "OLD_PROJECT_ROOT", root)
     return root
 
 
 def test_the_split_golden_set_compares_the_suggestion_with_the_marked_documents(legacy, capsys) -> None:
-    assert [c.id for c in split_golden.cases("composites")] == ["invented/a", "invented/b"]  # a missing PDF: no case
+    assert [c.id for c in split_golden.cases("composites")] == ["invented/a", "invented/b", "invented/broken"]
+    assert split_golden.missing("composites") == ["invented/missing"]  # a missing PDF: no case, named
     assert split_golden.cases("statements") == []  # no manifest: no case
     golden = goldens.get("split:composites")
     assert golden.engines == () and golden.suggests and golden.layer == "type"
     outcome = golden.measure(goldens.Options())
-    assert (outcome.cases, outcome.answered, outcome.right, outcome.scored) == (2, 2, 1, 2)
-    assert outcome.failures == ("invented/b: marked [[1], [2]], suggested [[1, 2]] (sure)",)  # the invented b is marked
+    assert (outcome.cases, outcome.answered, outcome.right, outcome.scored) == (3, 2, 1, 2)  # the broken PDF: not read
+    assert outcome.failures[0] == "invented/b: marked [[1], [2]], suggested [[1, 2]] (sure)"  # the invented b is marked
+    assert outcome.failures[1].startswith("invented/broken: not read (") and len(outcome.failures) == 2
     # apart on purpose: a sure suggestion that is wrong is counted, the case the owner's switch is decided on
     printed = capsys.readouterr().out
     assert "split:composites: 1/2 batches split as marked; sure 2 (wrong 1); page pairs as marked 50.0%" in printed
+    assert "not measured, the PDF is missing: invented/missing" in printed
 
 
 def test_a_suggestion_set_s_misses_are_figures_not_a_failure_of_the_code() -> None:
@@ -134,3 +139,20 @@ def test_pair_agreement_counts_page_pairs_put_together_or_apart_alike() -> None:
     assert split_golden.pair_agreement(3, ((1, 2), (3,)), ((1, 2), (3,))) == 1.0
     assert split_golden.pair_agreement(2, ((1, 2),), ((1,), (2,))) == 0.0
     assert split_golden.pair_agreement(1, ((1,),), ((1,),)) == 1.0
+
+
+def test_a_repeated_number_continues_the_document_for_sure_and_a_repeated_tax_number_leans_to_it() -> None:
+    same = page_boundaries.suggest({1: _invoice("MINTA-001", "24681353-1-43"), 2: _invoice("MINTA-001", "24681353-1-43")}, 2)
+    assert same.parts == ((1, 2),) and same.sure
+    assert any(r.startswith("number_same") for r in same.boundaries[0].reasons)
+    issuer = page_boundaries.suggest({1: "SZÁMLA\nSzámla sorszáma: MINTA-001\nAdószám: 24681353-1-43",
+                                      2: "Adószám: 24681353-1-43\nfolytatás"}, 2)
+    assert issuer.parts == ((1, 2),) and not issuer.sure  # a repeated tax number alone is a hint, not proof
+    assert [r for r in issuer.boundaries[0].reasons if r.startswith("issuer_same")]
+
+
+def test_a_changed_document_type_adds_to_a_new_document() -> None:
+    s = page_boundaries.suggest({1: "SZÁMLA\nSzámla sorszáma: X1", 2: "DÍJBEKÉRŐ\nfizetendő"}, 2)
+    assert any(r.startswith("type_changed") for r in s.boundaries[0].reasons)
+    plain = page_boundaries.suggest({1: "SZÁMLA\nSzámla sorszáma: X1", 2: "SZÁMLA\nfizetendő"}, 2)
+    assert s.boundaries[0].score == plain.boundaries[0].score + page_boundaries.rules()["evidence"]["type_changed"]

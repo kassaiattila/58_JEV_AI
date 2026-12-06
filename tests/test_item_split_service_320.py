@@ -141,3 +141,18 @@ def test_the_package_s_tally_counts_a_split_original_as_split(env) -> None:
     r = c.post(_url(env), headers=HUMAN, json={"expected_revision": env["wp"]["revision"], "parts": [[1], [2, 3]]})
     assert r.status_code == 200, r.text
     assert r.json()["item_counts"] == {"split": 1, "pending": 2}
+
+
+def test_the_command_line_refuses_conflicting_options(env, capsys) -> None:
+    parser = work_cli.argparse.ArgumentParser()
+    work_cli.register(parser.add_subparsers())
+
+    def run(*argv: str) -> int:
+        args = parser.parse_args(list(argv))
+        return args.fn(args)
+
+    wp_id, item = env["wp"]["id"], env["item"]
+    assert run("wp-split", wp_id, item, "--undo", "--reason", "x", "--parts", "1,2") == 2
+    assert run("wp-split", wp_id, item, "--leave-out", "3=blank") == 2
+    assert item_split.active(wp_id) == {}
+    assert "--leave-out needs --parts" in capsys.readouterr().out

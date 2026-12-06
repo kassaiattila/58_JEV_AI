@@ -40,19 +40,29 @@ class Case:
     parts: tuple[tuple[int, ...], ...]  # the marked documents' 1-based pages, in order
 
 
-def cases(name: str) -> list[Case]:
-    """The set's cases whose PDF is there (none without the legacy project)."""
+def _manifest(name: str) -> list[tuple[dict[str, Any], Path]]:
+    """Each case of the set's manifest with its PDF's path (none without the legacy project)."""
     manifest = golden_dir() / SETS[name][0]
     if not manifest.is_file():
         return []
+    return [(raw, config.OLD_PROJECT_ROOT / str(raw["input_ref"]).replace("\\", "/").lstrip("/"))
+            for raw in json.loads(manifest.read_text(encoding="utf-8"))["cases"]]
+
+
+def cases(name: str) -> list[Case]:
+    """The set's cases whose PDF is there (none without the legacy project); `missing` names the others."""
     found: list[Case] = []
-    for raw in json.loads(manifest.read_text(encoding="utf-8"))["cases"]:
-        path = config.OLD_PROJECT_ROOT / str(raw["input_ref"]).replace("\\", "/").lstrip("/")
+    for raw, path in _manifest(name):
         if not path.is_file():
             continue
         parts = sorted(tuple(sorted(int(p) + 1 for p in doc["pages"])) for doc in raw["expected"]["documents"])
         found.append(Case(str(raw["id"]), path, tuple(parts)))
     return found
+
+
+def missing(name: str) -> list[str]:
+    """The set's cases whose PDF is not there: not measured, and named in the report."""
+    return [str(raw["id"]) for raw, path in _manifest(name) if not path.is_file()]
 
 
 def pair_agreement(page_count: int, a: tuple[tuple[int, ...], ...], b: tuple[tuple[int, ...], ...]) -> float:
@@ -96,6 +106,9 @@ def measure(name: str) -> dict[str, Any]:
           f"{out['sure_wrong']}); page pairs as marked {mean:.1%}")
     for line in out["failures"]:
         print(f"  {line}")
+    if gone := missing(name):
+        print(f"  not measured, the PDF is missing: {', '.join(gone)}")
+    out["missing"] = gone
     return out
 
 

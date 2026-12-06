@@ -23,7 +23,6 @@ undone split's original is processed again.
 from __future__ import annotations
 
 import json
-import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -134,7 +133,22 @@ def _item(wp: dict[str, Any], item_id: str) -> dict[str, Any]:
 
 
 def _source(item: dict[str, Any]) -> bytes:
-    return work.read_verified(work.source_file(item), item["sha256"], max_bytes=work.max_source_bytes())
+    """The item's verified bytes; a PDF over the input limit is refused by name (it is never read into memory)."""
+    path = work.source_file(item)
+    try:
+        too_large = path.stat().st_size > work.max_source_bytes()
+    except OSError:
+        too_large = False  # gone: the verified read names it
+    if too_large:
+        raise explained(ValueError, "{{name}} is larger than the input limit, so it cannot be split",
+                        name=Path(item["source_path"]).name)
+    return work.read_verified(path, item["sha256"], max_bytes=work.max_source_bytes())
+
+
+def parts_folder(wp_id: str) -> Path:
+    """Where a batch's parts are written: beside the store (its source copies' neighbour), a folder per batch. A part
+    is kept there as its original, so the item's original path stays valid and its instance is copied from it."""
+    return store.current_path().parent / "split-parts" / wp_id
 
 
 def page_count(wp_id: str, item_id: str) -> int:
@@ -186,41 +200,44 @@ def split_item(wp_id: str, item_id: str, *, parts: list[list[int]], left_out: di
     current = active(wp_id).get(item_id)
     if current and [p["pages"] for p in current["parts"]] == plan and current["left_out"] == left:
         return wp  # the same split again: nothing changes
-    with tempfile.TemporaryDirectory(prefix="jav-split-") as tmp:
-        entries: list[tuple[Path, str]] = []
-        for pages in plan:
-            path = Path(tmp) / _part_name(item["source_path"], pages, count)
-            path.write_bytes(page_split.write_part(data, source_sha256=item["sha256"], pages=pages))
-            entries.append((path, item["kind"]))
+    folder = parts_folder(wp_id)
+    folder.mkdir(parents=True, exist_ok=True)
+    entries: list[tuple[Path, str]] = []
+    for pages in plan:
+        path = folder / _part_name(item["source_path"], pages, count)
+        part = page_split.write_part(data, source_sha256=item["sha256"], pages=pages)
+        if not path.is_file() or path.read_bytes() != part:  # the same pages give the same bytes: kept as they are
+            path.write_bytes(part)
+        entries.append((path, item["kind"]))
 
-        def record(c: Any, rev: int, digests: list[str]) -> None:
-            new_parts = [{"item_id": d, "pages": pages} for d, pages in zip(digests, plan)]
-            now = utc_stamp()
-            by, by_id = identity.name_of(actor), identity.id_of(actor)
-            version = 1
-            if current:
-                version = current["version"] + 1
-                gone = [p["item_id"] for p in current["parts"] if p["item_id"] not in set(digests)]
-                work.mark_removed(c, wp_id, gone, rev, actor=actor, reason=AGAIN_REASON)
-                c.execute("UPDATE item_splits SET state='replaced', ended_at=?, ended_by=?, ended_by_id=?, ended_reason=?"
-                          " WHERE workpackage_id=? AND item_id=? AND state='active'",
-                          (now, by, by_id, AGAIN_REASON, wp_id, item_id))
-            else:
-                version = 1 + (c.execute("SELECT COALESCE(MAX(version), 0) FROM item_splits WHERE workpackage_id=? AND"
-                                         " item_id=?", (wp_id, item_id)).fetchone()[0])
-            c.execute("INSERT INTO item_splits(workpackage_id, item_id, version, state, page_count, parts, left_out, source,"
-                      " rules_version, revision, created_at, created_by, created_by_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                      (wp_id, item_id, version, "active", count, json.dumps(new_parts), json.dumps({str(k): v for k, v in
-                                                                                                   left.items()}),
-                       source, rules_version, rev, now, by, by_id))
-            work.mark_split(c, wp_id, item_id, rev)
-            decisions.record(c, DECISION_KIND, f"{wp_id}#{item_id}", "split", actor=actor, workpackage_id=wp_id, at=now,
-                             value={"parts": plan, "left_out": {str(k): v for k, v in left.items()}, "source": source})
+    def record(c: Any, rev: int, digests: list[str]) -> None:
+        new_parts = [{"item_id": d, "pages": pages} for d, pages in zip(digests, plan)]
+        now = utc_stamp()
+        by, by_id = identity.name_of(actor), identity.id_of(actor)
+        version = 1
+        if current:
+            version = current["version"] + 1
+            gone = [p["item_id"] for p in current["parts"] if p["item_id"] not in set(digests)]
+            work.mark_removed(c, wp_id, gone, rev, actor=actor, reason=AGAIN_REASON)
+            c.execute("UPDATE item_splits SET state='replaced', ended_at=?, ended_by=?, ended_by_id=?, ended_reason=?"
+                      " WHERE workpackage_id=? AND item_id=? AND state='active'",
+                      (now, by, by_id, AGAIN_REASON, wp_id, item_id))
+        else:
+            version = 1 + (c.execute("SELECT COALESCE(MAX(version), 0) FROM item_splits WHERE workpackage_id=? AND"
+                                     " item_id=?", (wp_id, item_id)).fetchone()[0])
+        c.execute("INSERT INTO item_splits(workpackage_id, item_id, version, state, page_count, parts, left_out, source,"
+                  " rules_version, revision, created_at, created_by, created_by_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                  (wp_id, item_id, version, "active", count, json.dumps(new_parts), json.dumps({str(k): v for k, v in
+                                                                                               left.items()}),
+                   source, rules_version, rev, now, by, by_id))
+        work.mark_split(c, wp_id, item_id, rev)
+        decisions.record(c, DECISION_KIND, f"{wp_id}#{item_id}", "split", actor=actor, workpackage_id=wp_id, at=now,
+                         value={"parts": plan, "left_out": {str(k): v for k, v in left.items()}, "source": source})
 
-        return work.add_entries(wp_id, entries, expected_revision=expected_revision, within=record,
-                                event=("item_split", actor, {"item_id": item_id, "parts": plan,
-                                                             "left_out": {str(k): v for k, v in left.items()},
-                                                             "source": source}))
+    return work.add_entries(wp_id, entries, expected_revision=expected_revision, within=record,
+                            event=("item_split", actor, {"item_id": item_id, "parts": plan,
+                                                         "left_out": {str(k): v for k, v in left.items()},
+                                                         "source": source}))
 
 
 def undo_split(wp_id: str, item_id: str, *, expected_revision: int, actor: identity.Who, reason: str) -> dict[str, Any]:

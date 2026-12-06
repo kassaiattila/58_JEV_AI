@@ -163,3 +163,83 @@ def test_the_worker_takes_a_suggestion_only_when_no_other_job_is_waiting(db) -> 
 def test_abandon_keeps_the_reason(db) -> None:
     split_suggestions.abandon(SimpleNamespace(payload={"item_id": "a" * 64}), "unexpected: boom")
     assert split_suggestions.of("a" * 64)["error"] == "unexpected: boom"
+
+
+def test_the_registrations_queue_the_suggestion_after_an_intake_and_a_restore() -> None:
+    from tests import conftest
+
+    assert split_suggestions.queue_for in conftest._REGISTERED["after_add"]
+    assert split_suggestions.queue_for in conftest._REGISTERED["after_restore"]
+
+
+def test_a_pdf_whose_reading_failed_is_queued_again_when_added_again_to_the_same_batch(db, monkeypatch) -> None:
+    from jav.documents.isolated_pdf import PdfReaderLimit
+
+    pdf = _two_invoices(db / "scan.pdf")
+    wp = work.create_from_files([pdf], name="Batch")
+    sha = wp["items"][0]["item_id"]
+
+    def refused(*_a, **_k):
+        raise PdfReaderLimit("the reader stopped", reason="timeout")
+
+    monkeypatch.setattr(split_suggestions, "_read", refused)
+    split_suggestions.process_job(queue.claim("w1", kinds=(split_suggestions.JOB_KIND,)))
+    assert split_suggestions.of(sha)["state"] == "failed"
+    work.remove_item(wp["id"], sha, expected_revision=work.get(wp["id"])["revision"], actor="t", reason="again")
+    work.add_items(wp["id"], [pdf], kind="document", expected_revision=work.get(wp["id"])["revision"])
+    assert split_suggestions.of(sha)["state"] == "queued" and len(_jobs()) == 2  # a job of its own, not the old one
+
+
+def test_a_removed_item_s_job_settles_its_wait_and_a_restore_queues_it_again(db) -> None:
+    wp = work.create_from_files([_two_invoices(db / "scan.pdf")], name="Batch")
+    sha = wp["items"][0]["item_id"]
+    work.remove_item(wp["id"], sha, expected_revision=wp["revision"], actor="t", reason="wrong file")
+    job = queue.claim("w1", kinds=(split_suggestions.JOB_KIND,))
+    assert split_suggestions.process(job.payload["workpackage_id"], sha) is None
+    queue.complete(job.id)
+    assert split_suggestions.of(sha) is None  # not waiting for good
+    work.restore_item(wp["id"], sha, expected_revision=work.get(wp["id"])["revision"], actor="t")
+    assert split_suggestions.of(sha)["state"] == "queued" and len(_jobs()) == 2
+
+
+def test_a_deleted_batch_s_job_never_takes_another_batch_s_suggestion_away(db) -> None:
+    one = work.create_from_files([_two_invoices(db / "one.pdf")], name="One")
+    two = work.create_from_files([_two_invoices(db / "two.pdf")], name="Two")
+    sha = one["items"][0]["item_id"]
+    split_suggestions.process(one["id"], sha)
+    assert split_suggestions.process("wp-gone", sha) is None  # the batch was deleted while its job waited
+    assert split_suggestions.of(sha)["state"] == "done"
+    split_suggestions.abandon(SimpleNamespace(id=7, payload={"item_id": sha}), "unexpected: KeyError")
+    assert split_suggestions.of(sha)["state"] == "done"  # a failure in one batch keeps the kept suggestion
+    assert two["items"][0]["item_id"] == sha
+
+
+def test_a_sure_split_that_meets_a_changed_batch_keeps_the_signal(db, monkeypatch, caplog) -> None:
+    _rules(monkeypatch, auto_split=True)
+    wp = work.create_from_files([_two_invoices(db / "scan.pdf")], name="Batch")
+
+    def changed(*_a, **_k):
+        raise work.RevisionConflict("the batch changed")
+
+    monkeypatch.setattr(item_split, "split_item", changed)
+    with caplog.at_level(logging.WARNING, logger="jav.app.split_suggestions"):
+        kept = split_suggestions.process(wp["id"], wp["items"][0]["item_id"])
+    assert kept["suggestion"]["sure"] and item_split.active(wp["id"]) == {}
+    assert "was not applied" in caplog.text
+
+
+def test_a_file_that_changes_while_it_is_read_is_kept_as_failed(db, monkeypatch) -> None:
+    from jav.documents import page_text
+
+    wp = work.create_from_files([_two_invoices(db / "scan.pdf")], name="Batch")
+    real = page_text.read_pages
+
+    def other(path, *a, **k):
+        pages = real(path, *a, **k)
+        return SimpleNamespace(**{**vars(pages), "sha256": "0" * 64}) if hasattr(pages, "__dict__") else pages
+
+    monkeypatch.setattr(page_text, "read_pages", other)
+    job = queue.claim("w1", kinds=(split_suggestions.JOB_KIND,))
+    assert split_suggestions.process_job(job) == "done"
+    kept = split_suggestions.of(wp["items"][0]["item_id"])
+    assert kept["state"] == "failed" and "RevisionConflict" in kept["error"]

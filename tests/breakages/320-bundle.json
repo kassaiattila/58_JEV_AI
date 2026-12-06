@@ -78,8 +78,8 @@
   {
    "id": "old-parts-kept",
    "file": "jav/app/item_split.py",
-   "old": "                gone = [p[\"item_id\"] for p in current[\"parts\"] if p[\"item_id\"] not in set(digests)]",
-   "new": "                gone = []",
+   "old": "            gone = [p[\"item_id\"] for p in current[\"parts\"] if p[\"item_id\"] not in set(digests)]",
+   "new": "            gone = []",
    "tests": [
     "tests/test_item_split_320.py"
    ],
@@ -88,8 +88,8 @@
   {
    "id": "original-not-marked",
    "file": "jav/app/item_split.py",
-   "old": "            work.mark_split(c, wp_id, item_id, rev)",
-   "new": "            pass",
+   "old": "        work.mark_split(c, wp_id, item_id, rev)",
+   "new": "        pass",
    "tests": [
     "tests/test_item_split_320.py",
     "tests/test_item_split_service_320.py"
@@ -185,6 +185,136 @@
     "ui/src/splitPanel320.test.tsx"
    ],
    "why": "a page marked as a new document's start begins a part"
+  },
+  {
+   "id": "readiness-reads-original",
+   "file": "jav/app/work_readiness.py",
+   "old": "    wp = item_split.runnable(work.get(wp_id))  # 320: a split original stays visible, but no run reads it",
+   "new": "    wp = work.get(wp_id)",
+   "tests": [
+    "tests/test_item_split_counting_320.py"
+   ],
+   "why": "the readiness check counts and budgets the parts, not the original"
+  },
+  {
+   "id": "run-start-reads-original",
+   "file": "jav/app/work_runs.py",
+   "old": "        wp = item_split.runnable(work.get(wp_id))  # 320: as the readiness check read it",
+   "new": "        wp = work.get(wp_id)",
+   "tests": [
+    "tests/test_item_split_counting_320.py"
+   ],
+   "why": "a run's frozen input holds the parts, not the original"
+  },
+  {
+   "id": "result-table-takes-original",
+   "file": "jav/app/package_result.py",
+   "old": "            if i[\"item_id\"] in counted and not i.get(\"split_revision\")}",
+   "new": "            if i[\"item_id\"] in counted}",
+   "tests": [
+    "tests/test_item_split_counting_320.py"
+   ],
+   "why": "the package's result table and workbook leave out a split original's earlier result"
+  },
+  {
+   "id": "release-takes-original",
+   "file": "jav/app/package_release.py",
+   "old": "    return item_split.runnable(work.get(wp_id))",
+   "new": "    return work.get(wp_id)",
+   "tests": [
+    "tests/test_item_split_counting_320.py"
+   ],
+   "why": "a release leaves out a split original's earlier result"
+  },
+  {
+   "id": "run-todos-count-original",
+   "file": "jav/app/work_runs.py",
+   "old": "           \" AND (wi.removed_revision IS NOT NULL OR wi.split_revision IS NOT NULL)\"  # 320: a split original too",
+   "new": "           \" AND wi.removed_revision IS NOT NULL\"",
+   "tests": [
+    "tests/test_item_split_counting_320.py"
+   ],
+   "why": "a run's open to-dos leave out a split original's"
+  },
+  {
+   "id": "run-cache-misses-split",
+   "file": "jav/app/datasets.py",
+   "old": "            \" AND (removed_revision IS NOT NULL OR split_revision IS NOT NULL)\"  # 320: as `work_runs.excluded_items`",
+   "new": "            \" AND removed_revision IS NOT NULL\"",
+   "tests": [
+    "tests/test_item_split_counting_320.py"
+   ],
+   "why": "a run's cached records follow a split and its undo"
+  },
+  {
+   "id": "quote-offers-original",
+   "file": "jav/domains/quotes/quote_request.py",
+   "old": "                           \" AND wi.split_revision IS NULL\", (record_type,)):  # 320: its parts stand for a split one",
+   "new": "                           \"\", (record_type,)):",
+   "tests": [
+    "tests/test_item_split_counting_320.py"
+   ],
+   "why": "a split original read as a quote request is not offered"
+  },
+  {
+   "id": "parts-in-a-passing-folder",
+   "file": "jav/app/item_split.py",
+   "old": "    return store.current_path().parent / \"split-parts\" / wp_id",
+   "new": "    import tempfile\n    return Path(tempfile.mkdtemp(prefix=\"jav-split-\"))",
+   "tests": [
+    "tests/test_item_split_counting_320.py"
+   ],
+   "why": "a part's original file stays where it was written, beside the store"
+  },
+  {
+   "id": "restore-not-queued",
+   "file": "jav/app/split_suggestions.py",
+   "old": "work.after_restore(queue_for)  # a restored PDF is read again if it was never read (its job found it removed)",
+   "new": "",
+   "tests": [
+    "tests/test_split_suggestions_320.py"
+   ],
+   "why": "a restored PDF that was never read is queued again"
+  },
+  {
+   "id": "removed-item-waits",
+   "file": "jav/app/split_suggestions.py",
+   "old": "        _settle_unread(item_id)\n",
+   "new": "",
+   "tests": [
+    "tests/test_split_suggestions_320.py"
+   ],
+   "why": "a removed item's job leaves no content waiting for good"
+  },
+  {
+   "id": "failure-overwrites-kept",
+   "file": "jav/app/split_suggestions.py",
+   "old": "    if kept is not None and kept[\"state\"] in FINISHED:",
+   "new": "    if False:",
+   "tests": [
+    "tests/test_split_suggestions_320.py"
+   ],
+   "why": "a failure in one batch never takes another batch's suggestion away"
+  },
+  {
+   "id": "deleted-batch-fails",
+   "file": "jav/app/split_suggestions.py",
+   "old": "    except KeyError:  # the batch was deleted while the job waited",
+   "new": "    except LookupError if False else ():  # the batch was deleted while the job waited",
+   "tests": [
+    "tests/test_split_suggestions_320.py"
+   ],
+   "why": "a deleted batch's job settles quietly"
+  },
+  {
+   "id": "cli-undo-with-parts",
+   "file": "jav/cli/work_cli.py",
+   "old": "    if args.undo and (args.parts or args.leave_out):",
+   "new": "    if False:",
+   "tests": [
+    "tests/test_item_split_service_320.py"
+   ],
+   "why": "the command line refuses conflicting options"
   }
  ]
 }

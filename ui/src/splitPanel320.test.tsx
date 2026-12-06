@@ -124,3 +124,36 @@ it("the item list offers the split on a PDF but not on a part, and the tally cou
   fireEvent.click(within(screen.getByTestId("row-scan")).getByRole("button", { name: "Split…" }));
   expect(await screen.findByRole("form", { name: "Split the PDF" })).toBeTruthy();
 });
+
+it("the suggestion can be taken back as the starting point, and a left-out page taken back", async () => {
+  vi.spyOn(api, "itemSplit").mockResolvedValue(splitView());
+  render(<SplitPanel wp={WP} itemId="scan" onClose={() => {}} onChanged={() => {}} />);
+  const panel = await screen.findByRole("form", { name: "Split the PDF" });
+  expect(within(panel).queryByRole("button", { name: "Use the suggestion" })).toBeNull(); // it is the plan already
+  fireEvent.click(within(panel).getAllByRole("button", { name: "Leave out" })[0]); // page 1
+  expect(within(panel).getByRole("group", { name: "Pages left out" })).toBeTruthy();
+  fireEvent.click(within(panel).getByRole("button", { name: "Take it back" }));
+  expect(within(panel).queryByRole("group", { name: "Pages left out" })).toBeNull();
+  fireEvent.click(within(panel).getByRole("button", { name: "Join to the previous document" })); // page 3 joins
+  expect(within(panel).getByText("Mark where a new document starts, or leave a page out.")).toBeTruthy(); // one part
+  fireEvent.click(within(panel).getByRole("button", { name: "Use the suggestion" }));
+  expect(within(panel).getByRole("heading", { name: "Document 2 · pages 3–4" })).toBeTruthy();
+});
+
+it.each([
+  [{ state: "queued", suggestion: null }, "The suggestion is being prepared in the background."],
+  [{ state: "single_page", suggestion: null }, "A single page: there is nothing to split."],
+  [{ state: "too_many_pages", suggestion: null }, "Too many pages for a suggestion: set the boundaries by hand."],
+  [{ state: "failed", suggestion: null }, "The pages could not be read for a suggestion: set the boundaries by hand."],
+  [{ state: "done", suggestion: { parts: [[1, 2, 3, 4]], several: false, sure: true, unread: [], boundaries: [] } },
+    "The suggestion sees one document."],
+] as const)("the panel says what the suggestion is: %o", async (over, text) => {
+  const base = splitView();
+  vi.spyOn(api, "itemSplit").mockResolvedValue({ ...base, suggestion: { ...base.suggestion!, ...over } } as ItemSplitView);
+  render(<SplitPanel wp={WP} itemId="scan" onClose={() => {}} onChanged={() => {}} />);
+  const panel = await screen.findByRole("form", { name: "Split the PDF" });
+  expect(within(panel).getByText(text, { exact: false })).toBeTruthy();
+  expect(within(panel).queryByRole("button", { name: "Use the suggestion" })).toBeNull();
+  // no suggestion of several documents: every page is one document until a person marks a boundary
+  expect(within(panel).getByRole("heading", { name: "Document 1 · pages 1–4" })).toBeTruthy();
+});

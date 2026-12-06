@@ -97,10 +97,18 @@ def _keep(sha256: str, state: str, *, page_count: int | None = None, suggestion:
                    error, utc_stamp()))
 
 
+def _waiting(*, claimed: bool = True) -> set[tuple[str, str]]:
+    """(batch, content) of every suggestion job still waiting, and (`claimed`) being processed."""
+    from jav.core import queue
+
+    return {(str(p.get("workpackage_id")), str(p.get("item_id"))) for p in queue.waiting_payloads(JOB_KIND, claimed=claimed)}
+
+
 def queue_for(wp_id: str, items: list[dict[str, Any]]) -> list[str]:
-    """Queues a job for each of `items` (the batch's items just added) that is a PDF and not a part of a split or an
-    original already split; a content with a kept suggestion stays as it is (the job uses it again), any other is
-    marked as waiting. Returns the fingerprints queued. One connection for the whole intake."""
+    """Queues a job for each of `items` (the batch's items just added, or restored) that is a PDF, not a part of a split
+    or an original already split, and has no job of this batch waiting; a content with a kept suggestion stays as it
+    is (the job uses it again), any other is marked as waiting. A content whose earlier reading failed is tried
+    again. Returns the fingerprints queued. One connection for the whole intake."""
     from jav.core import queue
 
     with store.session():
@@ -108,21 +116,30 @@ def queue_for(wp_id: str, items: list[dict[str, Any]]) -> list[str]:
         if not pdfs:
             return []
         skip = set(item_split.parts_of(wp_id)) | set(item_split.active(wp_id))
-        version = _version()
+        waiting = _waiting()
         kept = of_many(pdfs)
         queued: list[str] = []
         for sha in dict.fromkeys(pdfs):
-            if sha in skip:
+            if sha in skip or (wp_id, sha) in waiting:
                 continue
+            queue.enqueue(JOB_KIND, run_id=None, payload={"workpackage_id": wp_id, "item_id": sha})
             if sha not in kept or kept[sha]["state"] == "failed":
                 _keep(sha, "queued")
-            queue.enqueue(JOB_KIND, run_id=None, payload={"workpackage_id": wp_id, "item_id": sha},
-                          dedup_key=f"{JOB_KIND}:{wp_id}:{sha}:{version}")
             queued.append(sha)
     return queued
 
 
 work.after_add(queue_for)
+work.after_restore(queue_for)  # a restored PDF is read again if it was never read (its job found it removed)
+
+
+def _settle_unread(sha256: str) -> None:
+    """A job found nothing to read (its item removed, its batch deleted): a content still marked as waiting with no
+    other job waiting for it is marked as never read, so its panel does not wait for good and the next intake queues it
+    (the job being processed now is this one)."""
+    if not any(sha == sha256 for _wp, sha in _waiting(claimed=False)):
+        with store.connect() as c:
+            c.execute("DELETE FROM page_split_suggestions WHERE sha256=? AND state='queued'", (sha256,))
 
 
 def _suggestion_view(s: Any) -> dict[str, Any]:
@@ -156,10 +173,14 @@ def _read(item: dict[str, Any], conf: dict[str, Any]) -> dict[str, Any]:
 
 def process(wp_id: str, item_id: str) -> dict[str, Any] | None:
     """The batch's PDF item's suggestion, kept (read only when its content has none for the rules in force); a sure one
-    of several parts applied when switched on. None: the item is no longer in the batch."""
-    wp = work.get(wp_id)
+    of several parts applied when switched on. None: the item is no longer in the batch, or the batch was deleted."""
+    try:
+        wp = work.get(wp_id)
+    except KeyError:  # the batch was deleted while the job waited
+        wp = {"items": []}
     item = next((i for i in wp["items"] if i["item_id"] == item_id), None)
     if item is None:
+        _settle_unread(item_id)
         return None
     conf = _rules()
     kept = of(item_id)
@@ -171,8 +192,8 @@ def process(wp_id: str, item_id: str) -> dict[str, Any] | None:
         try:
             item_split.split_item(wp_id, item_id, parts=s["parts"], expected_revision=wp["revision"], actor=MACHINE,
                                   source="suggestion", rules_version=kept["rules_version"])
-        except work.RevisionConflict as exc:  # the batch changed meanwhile: the signal stays, a person splits it
-            log.warning("a sure suggestion was not applied to %s in %s: %s", item_id, wp_id, exc)
+        except (work.RevisionConflict, ValueError, OSError) as exc:  # the signal stays, a person splits it
+            log.warning("a sure suggestion was not applied to %s in %s: %s: %s", item_id, wp_id, type(exc).__name__, exc)
     return kept
 
 
@@ -192,6 +213,12 @@ def process_job(job: Any) -> str:
 
 
 def abandon(job: Any, error: str) -> None:
+    """The job ended without a suggestion: the content is kept as failed with the reason, unless a suggestion of the
+    rules in force is kept for it already (a failure in one batch never takes another batch's suggestion away)."""
+    kept = of(job.payload["item_id"])
+    if kept is not None and kept["state"] in FINISHED:
+        log.warning("job %s ended without a suggestion; the one kept stays: %s", getattr(job, "id", "?"), error[:300])
+        return
     _keep(job.payload["item_id"], "failed", error=error[:500])
 
 

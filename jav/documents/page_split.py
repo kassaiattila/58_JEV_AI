@@ -35,11 +35,11 @@ class PartError(ValueError):
 def check_pages(pages: list[int]) -> list[int]:
     """The part's page numbers as given, if they are whole numbers from 1, each once, in ascending order; otherwise
     ValueError (a caller's mistake, never a fault of the file)."""
+    from jav.documents.readers.pipeline import page_list
+
     if not pages:
         raise ValueError("a part has at least one page")
-    if any(not isinstance(p, int) or isinstance(p, bool) or p < 1 for p in pages):
-        raise ValueError(f"page numbers are whole numbers from 1: {pages!r}")
-    if any(b <= a for a, b in zip(pages, pages[1:])):
+    if list(page_list(pages)) != list(pages):  # PageListError (a ValueError) for anything but a whole page from 1
         raise ValueError(f"a part's pages are listed once each, in the original's order: {pages!r}")
     return pages
 

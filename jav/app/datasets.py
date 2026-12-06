@@ -130,7 +130,8 @@ def _run_fingerprint(scope: dict[str, str]) -> str:
         # 160-C (decision 163 D7): the items left out of the release (recorded at approval, until then the removed ones)
         left_out = row["excluded_items"] if row["approval"] else c.execute(
             "SELECT GROUP_CONCAT(item_id) FROM (SELECT item_id FROM workpackage_items WHERE workpackage_id=?"
-            " AND removed_revision IS NOT NULL ORDER BY item_id)", (row["workpackage_id"],)).fetchone()[0]
+            " AND (removed_revision IS NOT NULL OR split_revision IS NOT NULL)"  # 320: as `work_runs.excluded_items`
+            " ORDER BY item_id)", (row["workpackage_id"],)).fetchone()[0]
         corr = c.execute("SELECT COUNT(*), MAX(created_at) FROM run_item_corrections WHERE run_id=?", (run_id,)).fetchone()
         rsn: list[Any] = []
         subjects = [work_runs.review_subject(i) for i in json.loads(row["input"])["items"]]

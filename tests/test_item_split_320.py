@@ -199,3 +199,21 @@ def test_a_result_made_before_the_split_no_longer_counts_and_counts_again_after_
     assert original["item_id"] in counted() and work_runs.excluded_items(run()) == []
     marks.append(reconcile_package.inputs_mark(keep_seconds=10**9))
     assert len(set(marks)) == 3
+
+
+def test_an_unknown_source_an_undo_racing_a_new_split_and_a_too_large_pdf_are_refused(batch, monkeypatch) -> None:
+    wp, original = batch
+    with pytest.raises(ValueError, match="unknown source"):
+        item_split.split_item(wp["id"], original["item_id"], parts=[[1, 2], [3, 4]], expected_revision=wp["revision"],
+                              actor="tester", source="x")
+    split = item_split.split_item(wp["id"], original["item_id"], parts=[[1, 2], [3, 4]],
+                                  expected_revision=wp["revision"], actor="tester")
+    stale = {original["item_id"]: {**item_split.active(wp["id"])[original["item_id"]], "version": 99}}
+    monkeypatch.setattr(item_split, "active", lambda _wp: stale)  # another person split it again meanwhile
+    with pytest.raises(work.RevisionConflict, match="changed while it was being undone"):
+        item_split.undo_split(wp["id"], original["item_id"], expected_revision=split["revision"], actor="t", reason="x")
+    monkeypatch.undo()
+    assert item_split.active(wp["id"])[original["item_id"]]["version"] == 1  # nothing changed
+    monkeypatch.setattr(work, "max_source_bytes", lambda: 10)
+    with pytest.raises(ValueError, match="larger than the input limit"):
+        item_split.view(wp["id"], original["item_id"])
