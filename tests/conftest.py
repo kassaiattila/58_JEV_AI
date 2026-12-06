@@ -55,6 +55,33 @@ def _commit_read_once():
         yield
 
 
+@pytest.fixture(autouse=True)
+def _no_intake_follow_ups(monkeypatch):
+    """320: what other modules do after items are added to a package or restored (`work.after_add`, `after_restore`:
+    the batch scan split queues its boundary suggestion of each PDF) stays off, so a test's queue holds only the jobs it
+    made; the tests of a follow-up switch it on with `intake_follow_ups`. The follow-ups the registrations made are kept
+    first, as the service and the worker have them."""
+    from jav.app import work
+
+    _REGISTERED.setdefault("after_add", list(work._AFTER_ADD))
+    _REGISTERED.setdefault("after_restore", list(work._AFTER_RESTORE))
+    monkeypatch.setattr(work, "_AFTER_ADD", [])
+    monkeypatch.setattr(work, "_AFTER_RESTORE", [])
+
+
+_REGISTERED: dict[str, list] = {}  # 320: the follow-ups `registrations.load_all` registered, before a test clears them
+
+
+@pytest.fixture
+def intake_follow_ups(monkeypatch):
+    """320: the follow-ups after an intake and a restore exactly as the registrations made them (see
+    `_no_intake_follow_ups`), so a follow-up a module forgets to register fails its tests."""
+    from jav.app import work
+
+    monkeypatch.setattr(work, "_AFTER_ADD", list(_REGISTERED["after_add"]))
+    monkeypatch.setattr(work, "_AFTER_RESTORE", list(_REGISTERED["after_restore"]))
+
+
 @pytest.fixture(autouse=True, scope="session")
 def _no_ops_log(tmp_path_factory):
     with pytest.MonkeyPatch.context() as mp:

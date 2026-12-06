@@ -245,6 +245,16 @@ def recover_orphans(*, max_attempts: int = ORPHAN_MAX_ATTEMPTS) -> OrphanRecover
     return OrphanRecovery(requeued=requeued, dead=dead, cancelled=cancelled)
 
 
+def waiting_payloads(kind: str, *, claimed: bool = True) -> list[dict[str, Any]]:
+    """320: the payloads of a kind's jobs still waiting, and (`claimed`) being processed, oldest first: what a module
+    that queues its own jobs checks before queueing another for the same thing."""
+    statuses = ("queued", "claimed") if claimed else ("queued",)
+    with store.connect() as c:
+        rows = c.execute(f"SELECT payload FROM jobs WHERE kind=? AND status IN ({','.join('?' * len(statuses))})"
+                         " ORDER BY id", (kind, *statuses)).fetchall()
+    return [json.loads(r["payload"]) for r in rows]
+
+
 def active_run_ids() -> list[str]:
     """064: the runs that still have a queued or claimed job (store pruning skips these)."""
     with store.connect() as c:

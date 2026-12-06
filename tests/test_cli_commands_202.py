@@ -33,6 +33,7 @@ COMMANDS = {
     "stage-metrics", "statement-table",
     "store", "test-worktree", "trace", "type-activate", "type-candidate", "type-propose", "type-withdraw",
     "verifier-probe", "worker", "worker-status", "worker-stop", "wp-assign", "wp-create", "wp-list", "wp-show",
+    "wp-split",  # 320: the batch scan split
 }
 
 
@@ -49,7 +50,7 @@ def _registered() -> dict[str, dict[str, argparse.ArgumentParser]]:
 def test_the_command_line_has_the_same_commands_as_before_the_split():
     registered = _registered()
     names = [c for commands in registered.values() for c in commands]
-    assert len(names) == len(set(names)) == 97  # 290: answers-save; 289: budget, budget-set, budget-correct, budget-import; 281: stage-metrics; 231: test-worktree; C1c: cases-adopt; D0-e: cases-kept; D-c5: product-set;
+    assert len(names) == len(set(names)) == 98  # 320: wp-split; 290: answers-save; 289: budget, budget-set, budget-correct, budget-import; 281: stage-metrics; 231: test-worktree; C1c: cases-adopt; D0-e: cases-kept; D-c5: product-set;
     # D-c7e: rule-propose, rule-proposals, rule-proposal-decide; D-d5: invented-services; U0: examples; U-A2: condition-import, product-source; U-A3: rule-proposals-recheck
     assert set(names) == COMMANDS
 

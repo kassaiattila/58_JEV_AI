@@ -20,12 +20,14 @@ from typing import Any
 @dataclass(frozen=True)
 class JobKind:
     """One kind of job (`jobs.kind`): `process(job)` carries it through and returns the job's end state;
-    `abandon(job, error)` settles its owner when it ended without processing."""
+    `abandon(job, error)` settles its owner when it ended without processing. `background` (320): the worker claims it
+    only when no other job is waiting, so a run never waits behind it (a batch scan split's boundary suggestion)."""
 
     kind: str
     module: str
     process: Callable[[Any], str]
     abandon: Callable[[Any, str], None]
+    background: bool = False
 
 
 @dataclass(frozen=True)

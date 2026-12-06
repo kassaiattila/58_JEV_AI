@@ -23,6 +23,7 @@ python -m jav.cli detect <pdf> | detect-golden | detect-determinism --n 3 | dete
 python -m jav.cli email <folder> | email-golden | email-determinism --n 3 | email-inbox inbox/ | email-sample | email-injection-probe
 python -m jav.cli email-ingest-server --port 8931 --run [--jev-budget-usd X]   # receiver for scripts/outlook_bridge.ps1 (8901 = legacy Docker); without a budget only earlier answers
 python -m jav.cli recipes | wp-* | run-* | worker [--once] | worker-status | worker-stop   # work package → run (jav/cli/work_cli.py)
+python -m jav.cli wp-split <batch> <item> [--parts "1-2,3" --leave-out "4=blank page" | --undo --reason "..."]   # a batch scan's PDF item: its boundary suggestion and split, split it, or undo it
 python -m jav.cli calls-uncertain | calls-resolve <id> [--cost USD] --note N   # settle a paid call with an uncertain outcome by hand
 python -m jav.cli budget | budget-set <budget> <usd> --note N --actor A | budget-correct <budget> <usd> --note N --actor A   # the owner's overall budget: what is spent and left; set it; correct what is spent
 python -m jav.cli budget-import <folder|store> ...   # the paid calls of other store copies into the overall budget's account, once each (read only; backups and estimate stores left out)

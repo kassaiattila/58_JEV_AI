@@ -40,7 +40,8 @@ _loading = False
 DECISION_POINT_MODULES = ("jav.flows.flow_detect", "jav.ai.policy", "jav.documents.ocr")
 # 229 (MD1): the application modules that register log events, sources of the day's work and decision kinds on import;
 # loaded first, so a domain's entry finds the shared one it is placed by (until 229 the activity registry named them)
-ACTIVITY_MODULES = ("jav.app.work", "jav.app.package_release", "jav.app.workflows", "jav.app.activity", "jav.app.corrections")
+ACTIVITY_MODULES = ("jav.app.work", "jav.app.package_release", "jav.app.workflows", "jav.app.activity", "jav.app.corrections",
+                    "jav.app.item_split", "jav.app.split_suggestions")  # 320: the batch scan split's log, decisions, intake
 
 
 def order(domains: list[Any]) -> list[Callable[[], None]]:
@@ -48,8 +49,8 @@ def order(domains: list[Any]) -> list[Callable[[], None]]:
     workflows, the package scopes), then each further domain's in `DOMAINS` order. The registries keep the order they
     were given (party references, step kinds, logic packs), and this is the finance-workflows-email order of 180."""
     from jav.app import (approved_document, assessed_units, case_decisions, case_lists, document_processing, evaluation_steps,
-                         fact_claims, field_check, letters, lookups, missing_info, package_scope, process_runtime,
-                         product_sets, rated_offer, replies, sending, settings_lists, sub_cases, workflows)
+                         fact_claims, field_check, item_split, letters, lookups, missing_info, package_scope,
+                         process_runtime, product_sets, rated_offer, replies, sending, settings_lists, sub_cases, workflows)
 
     first, *others = domains
     # 231 (A6): the process packs' case container among the shared ones; (A7c, A7d) the general send and reply
@@ -71,6 +72,7 @@ def order(domains: list[Any]) -> list[Callable[[], None]]:
             letters.register,  # D-f8: a letter that goes with a printed document, and its message for the send step
             product_sets.register,  # 231 (U0): a product set installed as a process's example material
             settings_lists.register,  # 263 (E1): the lists of Settings as the shared table
+            item_split.register,  # 320: a part of a split no longer in force is not brought back on its own
             *(domain.register for domain in others), document_processing.register_workflow_steps]
 
 

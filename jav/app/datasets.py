@@ -130,7 +130,8 @@ def _run_fingerprint(scope: dict[str, str]) -> str:
         # 160-C (decision 163 D7): the items left out of the release (recorded at approval, until then the removed ones)
         left_out = row["excluded_items"] if row["approval"] else c.execute(
             "SELECT GROUP_CONCAT(item_id) FROM (SELECT item_id FROM workpackage_items WHERE workpackage_id=?"
-            " AND removed_revision IS NOT NULL ORDER BY item_id)", (row["workpackage_id"],)).fetchone()[0]
+            " AND (removed_revision IS NOT NULL OR split_revision IS NOT NULL)"  # 320: as `work_runs.excluded_items`
+            " ORDER BY item_id)", (row["workpackage_id"],)).fetchone()[0]
         corr = c.execute("SELECT COUNT(*), MAX(created_at) FROM run_item_corrections WHERE run_id=?", (run_id,)).fetchone()
         rsn: list[Any] = []
         subjects = [work_runs.review_subject(i) for i in json.loads(row["input"])["items"]]
@@ -423,15 +424,24 @@ def _workpackage_items(scope: dict[str, str]) -> Rows:
     open_by_subject = store.review_open_reasons_many([work_runs.review_subject(i) for i in wp["items"]])
     owners = work_views.run_packages()  # 153: not another package's runs' to-dos
     states = work_runs.item_states(wp["id"], wp["items"])
+    signals, pdf_pages = _split_signals(wp)
+    if signals:  # 320: only a package with a batch scan split or a suggestion of one shows its columns
+        after_state = next(n for n, c in enumerate(cols) if c.key == "state") + 1
+        cols[after_state:after_state] = [col("split", "Batch scan split", "enum", labels="item_split", badge=True),
+                                         col("split_parts", "Parts", "number")]
     rows = []
     for i in wp["items"]:
         st = states[i["item_id"]]
         reasons = len(work_views.own_reasons(open_by_subject[work_runs.review_subject(i)], wp["id"], owners))
+        signal, parts = signals.get(i["item_id"], (None, None))
         rows.append({"_key": i["item_id"], "_wp": wp["id"], "_removed": False, "_run": st["run_id"], "item_id": i["item_id"],
-                     **_name_fields(i, titles, names[i["item_id"]], choice), "state": st["state"], "run_mode": st["mode"],
+                     "_pages": pdf_pages.get(i["item_id"]),  # 320: a PDF's page count, once read (one page: no split)
+                     **_name_fields(i, titles, names[i["item_id"]], choice),
+                     "state": "split" if signal == "split" else st["state"], "run_mode": st["mode"],
                      "run_at": st["run_at"], "final_status": shown_final(st["final_status"], reasons),
                      "kind": i.get("kind") or "document", "source_path": i["source_path"], "sha256": i.get("sha256"),
-                     "added_revision": i.get("added_revision"), "open_reasons": reasons})
+                     "added_revision": i.get("added_revision"), "open_reasons": reasons,
+                     **({"split": signal, "split_parts": parts} if signals else {})})
     if scope.get("removed") == "1":  # 160-C S1 (decision 163 D3): the removed items too, with who, when and why
         removed = work.removed_items(wp["id"])
         titles.update(work_views.item_titles(removed, work_views.package_root(wp)))
@@ -443,8 +453,32 @@ def _workpackage_items(scope: dict[str, str]) -> Rows:
                   "final_status": None, "kind": i.get("kind") or "document",
                   "source_path": i["source_path"], "sha256": i.get("sha256"), "added_revision": i.get("added_revision"),
                   "open_reasons": None, "removed_by": i["removed_by"], "removed_at": i["removed_at"],
-                  "removed_reason": i["removed_reason"]} for i in removed]
+                  "removed_reason": i["removed_reason"], **({"split": None, "split_parts": None} if signals else {})}
+                 for i in removed]
     return cols, rows
+
+
+def _split_signals(wp: dict[str, Any]) -> tuple[dict[str, tuple[str, int | None]], dict[str, int]]:
+    """320: per item of the package, its batch scan split signal and number of parts: `split` (the original, split
+    into that many parts), `part` (a part of a split), `suggested` (a PDF whose kept boundary suggestion names several
+    documents, not split yet: a person looks at it); and each PDF's page count, once its suggestion read it."""
+    from jav.app import item_split, split_suggestions
+
+    splits = item_split.active(wp["id"])
+    out: dict[str, tuple[str, int | None]] = {}
+    for original, split in splits.items():
+        out[original] = ("split", len(split["parts"]))
+        for part in split["parts"]:
+            out[part["item_id"]] = ("part", None)
+    pdfs = [i["item_id"] for i in wp["items"] if str(i["source_path"]).lower().endswith(".pdf")]
+    pages: dict[str, int] = {}
+    for sha, kept in split_suggestions.of_many(pdfs).items():
+        if kept.get("page_count"):
+            pages[sha] = int(kept["page_count"])
+        s = kept.get("suggestion") or {}
+        if sha not in out and kept["state"] == "done" and s.get("several"):
+            out[sha] = ("suggested", len(s["parts"]))
+    return out, pages
 
 
 def shown_final(final_status: str | None, open_reasons: int) -> str | None:

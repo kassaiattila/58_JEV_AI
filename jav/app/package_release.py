@@ -58,7 +58,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from jav.app import corrections, export, human_tasks, logic_packs, package_result, work, work_runs, workflow_cases
+from jav.app import corrections, export, human_tasks, item_split, logic_packs, package_result, work, work_runs, workflow_cases
 from jav.core import activity_kinds, card_numbers, identity, rulebook, store
 from jav.app.outputs import parts, templates
 from jav.core.user_messages import explained
@@ -198,6 +198,12 @@ class ReleaseError(ValueError):
 
 # --- the package's result and its mark ---------------------------------------------------------------------------
 
+def _counting(wp_id: str) -> dict[str, Any]:
+    """320: the package as its result counts: without the originals of a batch scan split, whose parts' results stand
+    for them (an original's result from before its split is neither shown, nor in the workbook, nor released)."""
+    return item_split.runnable(work.get(wp_id))
+
+
 def _releasable(wp: dict[str, Any], counted: dict[str, package_result.Counted],
                 runs: dict[str, dict[str, Any]]) -> dict[str, str]:
     """The items whose counted result is an approved live run's released item: item -> run."""
@@ -267,7 +273,7 @@ def _state(latest: dict[str, Any] | None, releasable: dict[str, str], in_use: se
 def view(wp_id: str) -> dict[str, Any]:
     """The package's current result and its release: per item the counted result (tier, run, final status, whether the
     latest version holds it), the mark, the open live runs with what blocks them, the state and the versions."""
-    wp = work.get(wp_id)
+    wp = _counting(wp_id)
     has_runs = logic_packs.has_runs(wp["source_kind"])  # 176: a logic pack without runs is approved its own way
     with store.session(), store.connect() as c:
         counted, runs, reviewed, open_runs, hidden = _seen(wp, c)
@@ -413,7 +419,7 @@ def release(wp_id: str, *, actor: identity.Who, expected_mark: str, confirm_remo
     run's approval. Each run is approved in its own transaction (`work_runs.approve_run`, with the reviewed version shown):
     if a later one fails, the earlier ones stay approved and no version is recorded; the next view shows it."""
     current = view(wp_id)
-    wp = work.get(wp_id)
+    wp = _counting(wp_id)
     if (pack := logic_packs.of(wp["source_kind"])) is not None and not pack.has_runs:
         raise pack.release_refusal()  # 176: the logic pack says why (a reconciliation: in its own statement)
     if expected_mark != current["mark"]:
@@ -434,7 +440,7 @@ def release(wp_id: str, *, actor: identity.Who, expected_mark: str, confirm_remo
         work_runs.approve_run(rid, actor=actor, review_version=current["reviewed"].get(rid),
                          confirm_removed=len(work_runs.excluded_items(run)) or None)
         approved.append(rid)
-    wp = work.get(wp_id)
+    wp = _counting(wp_id)
     with store.session():
         mark, releasable, versions = _result(wp)
         if not releasable or (versions and dict(versions[0]["items"]) == releasable and not approved):
@@ -455,13 +461,13 @@ def release(wp_id: str, *, actor: identity.Who, expected_mark: str, confirm_remo
 def result_mark(wp_id: str) -> str:
     """172: the mark of the package's current result now (a page of the package's result table carries it, so Approve
     and release names the result the person saw)."""
-    return _result(work.get(wp_id))[0]
+    return _result(_counting(wp_id))[0]
 
 
 def current_workbook(wp_id: str) -> tuple[bytes, str]:
     """172: (content, file name) of the package's current result as a workbook: each item in use from its counted run,
     written as a released version's workbook is (an item of a trial too; only a release stores it)."""
-    wp = work.get(wp_id)
+    wp = _counting(wp_id)
     with store.session():
         current = {item: x.run_id for item, x in package_result.in_use(wp).items()}
         records, items, native = _records(current)
@@ -473,7 +479,7 @@ def current_output_workbook(wp_id: str, output: str) -> tuple[bytes, str]:
     """178 (DECISIONS 178): (content, file name) of a domain's own output of the package's current result (the utility
     cost), with the package's chosen template. `parts.UnknownOutput` for an output no domain registered."""
     own = parts.own_output(output)
-    wp = work.get(wp_id)
+    wp = _counting(wp_id)
     with store.session():
         current = {item: x.run_id for item, x in package_result.in_use(wp).items()}
         records, _mails, _native = _records(current)
@@ -819,7 +825,7 @@ def backfill(*, dry_run: bool = False) -> list[dict[str, Any]]:
             " ORDER BY r.workpackage_id" % ",".join("?" * len(without_runs)), without_runs)]  # placeholders
     out = []
     for wp_id in ids:
-        wp = work.get(wp_id)
+        wp = _counting(wp_id)
         with store.session():
             mark, releasable, versions = _result(wp)
             if versions or not releasable:

@@ -100,7 +100,7 @@ def _report(state: str, reason: str, *, memory_mb: int | None = None,
 
 def run(fn: Callable[..., Any], *, kind: Kind, **kwargs: Any) -> Any:
     """Runs one request function of this module (`extract_words`, `page_sizes`, `render_pages`, `render_page_png`,
-    `page_count`) in the helper, within the time limit of its `kind`."""
+    `page_count`, `copy_pages`) in the helper, within the time limit of its `kind`."""
     s = settings()
     if not s.isolated:
         if s.require_memory_limit:
@@ -443,7 +443,8 @@ def page_sizes(path: str) -> list[tuple[float, float]] | None:
         doc.close()
 
 
-def page_count(path: str) -> int:
+def page_count(path: str | bytes) -> int:
+    """The number of pages (PDFium); `path`: a path, or (320) the already verified bytes of the file."""
     import pypdfium2 as pdfium
 
     doc = pdfium.PdfDocument(path)
@@ -521,6 +522,31 @@ def _render_some(doc: Any, pages: list[int], *, max_pages: int, out_dir: str, sc
         finally:
             page.close()
     return {"pages": out, "numbers": numbers, "too_large": too_large, "over_cap": over_cap}
+
+
+def copy_pages(source: str | bytes, *, pages: list[int]) -> dict[str, Any]:
+    """320 (batch scan split): a new PDF of the listed 1-based pages, in the order given, copied unchanged (PDFium
+    imports the page objects: a scan's picture and a text layer stay as they are, nothing is drawn again): {"pdf":
+    bytes}. A page number outside the document copies nothing: {"outside": [page numbers], "page_count": n}. The bytes
+    carry PDFium's random file identifier and the time of saving; `jav.documents.page_split` settles both."""
+    import io
+
+    import pypdfium2 as pdfium
+
+    doc = pdfium.PdfDocument(source)
+    try:
+        if outside := [p for p in pages if not 1 <= p <= len(doc)]:
+            return {"outside": outside, "page_count": len(doc)}
+        part = pdfium.PdfDocument.new()
+        try:
+            part.import_pages(doc, pages=[p - 1 for p in pages])
+            buf = io.BytesIO()
+            part.save(buf)
+        finally:
+            part.close()
+    finally:
+        doc.close()
+    return {"pdf": buf.getvalue()}
 
 
 def render_page_png(source: str | bytes, *, page: int, dpi: int, max_megapixels: float) -> dict[str, Any]:

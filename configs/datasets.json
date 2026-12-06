@@ -1,8 +1,18 @@
 {
  "meta": {
   "name": "datasets",
-  "version": "1.45.0",
+  "version": "1.47.0",
   "changelog": [
+   {
+    "version": "1.47.0",
+    "date": "2026-12-06",
+    "note": "Package_item_state split - a batch scan's PDF split into parts stays in the item list with this state; item_split - an item's batch scan signal: split into parts, a part of a split PDF, or looks like several documents."
+   },
+   {
+    "version": "1.46.0",
+    "date": "2026-12-06",
+    "note": "The package log's names of a batch scan split and its undoing."
+   },
    {
     "version": "1.45.0",
     "date": "2026-11-01",
@@ -242,7 +252,8 @@
   "item_status": {"done": "Processed", "failed": "Failed (value)", "cancelled": "Stopped", "needs_review": "To-do", "needs_ocr": "OCR needed"},
   "final_status": {"done": "Closed, no to-dos", "needs_review": "To-do", "settled": "To-dos settled", "needs_ocr": "OCR needed", "jev_unavailable": "JEV was unavailable", "decisions_unavailable": "OpenAI Decisions was unavailable", "gpt_unavailable": "GPT was unavailable"},
   "mode": {"shadow": "Trial", "apply": "Live"},
-  "package_item_state": {"approved": "Approved", "live": "Processed live", "trial": "Processed in a trial", "running": "Being processed", "failed": "Failed with an error", "pending": "Pending", "removed": "Removed"},
+  "package_item_state": {"approved": "Approved", "live": "Processed live", "trial": "Processed in a trial", "running": "Being processed", "failed": "Failed with an error", "pending": "Pending", "removed": "Removed", "split": "Split into parts"},
+  "item_split": {"split": "Split into parts", "part": "A part of a split PDF", "suggested": "Looks like several documents"},
   "reconcile_input_kind": {"statement": "Statement", "incoming": "Incoming invoice", "outgoing": "Outgoing invoice"},
   "reconcile_input_source": {"approved": "Approved", "live": "Processed live", "trial": "Processed in a trial", "accepted": "Accepted as a source", "no_run": "Evaluation on the command line"},
   "reconcile_invoice_state": {"confirmed": "Paid", "credited": "Cancelled by a credit note", "proposed": "Proposed pair", "amount_only": "Same amount only", "partly_paid": "Partly paid", "amount_differs": "Related line, different amount", "rate_missing": "No exchange rate yet", "no_payment_found": "No payment found", "partly_covered": "Statements cover part of its period", "not_covered": "No statement for its period", "excluded": "Left out"},
@@ -266,7 +277,7 @@
    "suspected:variant": "Suspected modified version", "suspected:undecidable": "Possible duplicate (a compared value is missing)"},
   "activity_action": {"archive": "document batch hidden", "restore": "document batch restored", "rename": "document batch renamed",
    "delete": "document batch deleted", "owner": "owner set", "recipe": "saving the processing settings", "run_start": "run started",
-   "run_approve": "run approved", "run_cancel": "run stopped", "run_supersede": "run superseded", "retyped": "taken over as a case", "item_remove": "item removed", "item_restore": "item restored", "items_add": "items added", "items_remove": "items removed", "items_restore": "items restored","correction": "correction", "reason_resolve": "issue closed",
+   "run_approve": "run approved", "run_cancel": "run stopped", "run_supersede": "run superseded", "retyped": "taken over as a case", "item_remove": "item removed", "item_restore": "item restored", "item_split": "PDF split into parts", "item_split_undo": "PDF split undone", "items_add": "items added", "items_remove": "items removed", "items_restore": "items restored","correction": "correction", "reason_resolve": "issue closed",
    "task_decision": "task suggestion decided", "task_done": "task done", "mailbox_pull": "mailbox download", "reconcile_scope": "reconciliation scope set", "reconcile_allocate": "reconciliation: pairing", "reconcile_reject": "reconciliation: rejection", "reconcile_mark": "reconciliation: needs no invoice", "reconcile_revoke": "reconciliation: revocation",
    "reconcile_leave_out": "reconciliation: documents left out", "reconcile_restore": "reconciliation: documents restored",
    "reconcile_accept_sources": "reconciliation: command-line results accepted as sources", "reconcile_approve": "reconciliation: version approved",

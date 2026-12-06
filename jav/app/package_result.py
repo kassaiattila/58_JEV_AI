@@ -86,9 +86,11 @@ def counted_results(wp_id: str, c: sqlite3.Connection | None = None, *,
 
 def in_use(wp: Mapping[str, Any], c: sqlite3.Connection | None = None) -> dict[str, Counted]:
     """172: the counted result of each item in use (`wp["items"]`), in the package's item order; an item removed from
-    the package, or one no run has finished, is left out."""
+    the package, or one no run has finished, is left out, and (320) an original split into parts, whose parts' results
+    stand for it."""
     counted = counted_results(wp["id"], c)
-    return {i["item_id"]: counted[i["item_id"]] for i in wp["items"] if i["item_id"] in counted}
+    return {i["item_id"]: counted[i["item_id"]] for i in wp["items"]
+            if i["item_id"] in counted and not i.get("split_revision")}
 
 
 def effective_values(machine: Mapping[str, Any] | None, correction: Mapping[str, Any] | None) -> dict[str, Any]:
@@ -111,8 +113,9 @@ class CountedDocument:
 
 
 # Per document, the counted result row of a run across every package it is in use in, in the order of `_COUNTED`, of
-# the finished run items that left one. A run item whose package item was removed does not count (decision 160 D3); a
-# run item of no package item (only in synthetic test stores) does.
+# the finished run items that left one. A run item whose package item was removed does not count (decision 160 D3), nor
+# (320) one whose package item was split into parts since (its parts' results count instead); a run item of no package
+# item (only in synthetic test stores) does.
 _DOCUMENT_RUNS = """
 SELECT item_id, seq, run_id, mode, approval FROM (
     SELECT ri.item_id, d.rowid AS seq, r.run_id, r.mode, r.approval,
@@ -123,7 +126,7 @@ SELECT item_id, seq, run_id, mode, approval FROM (
     JOIN datapoints d ON d.run_id = ri.flow_run_id AND d.doc_id = ri.item_id
     WHERE r.status <> 'cancelled' AND ri.status = 'done' AND NOT EXISTS (
         SELECT 1 FROM workpackage_items wi WHERE wi.workpackage_id = r.workpackage_id AND wi.item_id = ri.item_id
-        AND wi.removed_revision IS NOT NULL){only})
+        AND (wi.removed_revision IS NOT NULL OR wi.split_revision IS NOT NULL)){only})
 WHERE pick = 1
 """
 

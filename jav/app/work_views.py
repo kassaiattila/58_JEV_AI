@@ -236,8 +236,11 @@ def _workpackage_view(wp_id: str) -> dict[str, Any]:
 
 def item_counts(wp: dict[str, Any]) -> dict[str, int]:
     """168 (plan F-item-list-and-adding): how many of the package's items are in each state (`work_runs.item_states`), and
-    how many were removed; a state without items is left out."""
-    states = Counter(s["state"] for s in work_runs.item_states(wp["id"], wp["items"]).values())
+    how many were removed; a state without items is left out. 320: a batch scan's original split into parts counts as
+    `split`, whatever its earlier state (it is not processed any more)."""
+    split = {i["item_id"] for i in wp["items"] if i.get("split_revision")}
+    states = Counter("split" if iid in split else s["state"]
+                     for iid, s in work_runs.item_states(wp["id"], wp["items"]).items())
     with store.connect() as c:
         removed = c.execute("SELECT COUNT(*) FROM workpackage_items WHERE workpackage_id=? AND removed_revision IS NOT NULL",
                             (wp["id"],)).fetchone()[0]
@@ -307,7 +310,8 @@ def _workpackage_list(*, include_archived: bool, batches_only: bool = False) -> 
     for r in rows:
         wp = packages[r["id"]]
         runs = work_runs.run_rows(r["id"])
-        r["open_reasons_all"] = sum(len(own_reasons(open_by_subject[work_runs.review_subject(i)], r["id"], owners)) for i in wp["items"])
+        r["open_reasons_all"] = sum(len(own_reasons(open_by_subject[work_runs.review_subject(i)], r["id"], owners))
+                                    for i in wp["items"] if not i.get("split_revision"))  # 320: its parts stand for it
         last = runs[0] if runs else None
         current = current_run(runs)  # 153: the to-dos and the next step of the run a later stopped run does not hide
         r["open_reasons"] = current["open_reasons"] if current else 0
@@ -332,7 +336,8 @@ def workpackage_reviews(wp_id: str) -> dict[str, Any]:
     open_by_subject = store.review_open_reasons_many([work_runs.review_subject(i) for i in wp["items"]])
     owners = run_packages()  # 153: not another package's runs' to-dos
     items = [{"item_id": i["item_id"], "source_path": i["source_path"],
-              "open_reasons": own_reasons(open_by_subject[work_runs.review_subject(i)], wp_id, owners)} for i in wp["items"]]
+              "open_reasons": own_reasons(open_by_subject[work_runs.review_subject(i)], wp_id, owners)}
+             for i in wp["items"] if not i.get("split_revision")]  # 320: a split original's to-dos are its parts' now
     return jsonable({"workpackage_id": wp_id, "items": items,
                      "open_reasons": sum(len(i["open_reasons"]) for i in items)})
 

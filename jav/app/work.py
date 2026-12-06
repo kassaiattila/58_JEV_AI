@@ -18,6 +18,7 @@ Rules:
 from __future__ import annotations
 
 import hashlib
+import logging
 import json
 import sqlite3
 import uuid
@@ -65,6 +66,8 @@ CREATE TABLE IF NOT EXISTS workpackage_items (
     removed_by  TEXT,
     removed_by_id TEXT,                        -- 229 (SZ2c): the stable ids beside the names (`jav.core.identity`)
     removed_reason TEXT,
+    split_revision INTEGER,                    -- 320: the revision it was split into parts at (it stays, but no run reads it
+                                               -- and its results do not count, as a removed item's); NULL: not split
     PRIMARY KEY (workpackage_id, item_id)
 );
 CREATE TABLE IF NOT EXISTS recipe_assignments (
@@ -144,6 +147,7 @@ def _migrate(conn) -> None:
         "instance": "TEXT",  # source instance: the unchanging copy made when the item was added
         # 160-C S1 (decision 163 D2): who removed an item, when and why
         "removed_at": "TEXT", "removed_by": "TEXT", "removed_reason": "TEXT",
+        "split_revision": "INTEGER",  # 320: split into parts (`jav/app/item_split.py`)
     })
     # 061: the person responsible for the package (a name from the name list)
     store.add_columns(conn, "workpackages", {"owner": "TEXT"})
@@ -171,6 +175,8 @@ store.register_migration("work", _migrate)
 
 
 # 227 (plan R3c): the shared decision handler's conflict error, the same class under the work package's name
+_log = logging.getLogger("jav.app.work")
+
 RevisionConflict = decisions.RevisionConflict
 
 
@@ -363,11 +369,14 @@ def add_items(wp_id: str, paths: list[Path], *, kind: str, expected_revision: in
 
 def add_entries(wp_id: str, entries: list[tuple[Path, str]], *, expected_revision: int,
                 parents: dict[Path, str] | None = None,
-                event: tuple[str, identity.Who, dict[str, Any]] | None = None) -> dict[str, Any]:
+                event: tuple[str, identity.Who, dict[str, Any]] | None = None,
+                within: Callable[[Any, int, list[str]], None] | None = None) -> dict[str, Any]:
     """`add_items` for items of several kinds in one revision step (140: a statement package holds the statements read
     from exports and the PDF statements together): (path, kind) pairs. `event` (160-C S2): (action, actor, detail)
     written to the package's log in the same transaction. A removed item added again is restored (its removal's who,
-    when and why are cleared)."""
+    when and why are cleared). `within` (320): called in the same transaction after the items are written, with the
+    connection, the new revision and the added items' fingerprints in the order given, so another module's record of
+    them (a batch scan split's) is written together with them, or not at all."""
     item_kinds.check([kind for _p, kind in entries])
     parents = {Path(k).resolve(): v for k, v in (parents or {}).items()}
     resolved: list[tuple[Path, str, str | None, str]] = []
@@ -397,12 +406,59 @@ def add_entries(wp_id: str, entries: list[tuple[Path, str]], *, expected_revisio
                           " source_path=excluded.source_path, parent_item_id=COALESCE(workpackage_items.parent_item_id, excluded.parent_item_id),"
                           " instance=COALESCE(workpackage_items.instance, excluded.instance)",
                           (wp_id, digest, kind, str(p), digest, rev, parents.get(p), instance))
+            if within is None:  # a module's own intake (`within`) restores its own items
+                for guard in _RESTORE_GUARDS:
+                    guard(c, wp_id, [digest for _p, digest, _i, _k in resolved])
+            else:
+                within(c, rev, [digest for _p, digest, _i, _k in resolved])
             if event is not None:
                 _event(c, wp_id, event[0], event[1], event[2])
     except BaseException:
         source_instances.release([i for _p, _d, i, _k in resolved if i] + made_again)
         raise
+    _follow_up(_AFTER_ADD, wp_id, [{"item_id": digest, "kind": kind, "source_path": str(p)}
+                                   for p, digest, _i, kind in resolved])
     return get(wp_id)
+
+
+# 320: what other modules do after items are added to a package, after the intake's transaction (the batch scan
+# split's boundary suggestion is queued); a failure there leaves the intake as it is, and the log names it
+_AFTER_ADD: list[Callable[[str, list[dict[str, Any]]], None]] = []
+
+
+def after_add(hook: Callable[[str, list[dict[str, Any]]], None]) -> None:
+    """Registers `hook(wp_id, items)` (fingerprint, kind, source path of each item just added), called after every
+    intake; the same hook again is not added twice."""
+    if hook not in _AFTER_ADD:
+        _AFTER_ADD.append(hook)
+
+
+_AFTER_RESTORE: list[Callable[[str, list[dict[str, Any]]], None]] = []
+_RESTORE_GUARDS: list[Callable[[sqlite3.Connection, str, list[str]], None]] = []
+
+
+def register_restore_guard(fn: Callable[[sqlite3.Connection, str, list[str]], None]) -> None:
+    """320: a module whose own rows tie a package's items together checks, inside the change's transaction, the items
+    about to be back in the package (restored, or added again by an intake); it raises a named error to refuse them.
+    The same guard again is not added twice."""
+    if fn not in _RESTORE_GUARDS:
+        _RESTORE_GUARDS.append(fn)
+
+
+def after_restore(hook: Callable[[str, list[dict[str, Any]]], None]) -> None:
+    """320: registers `hook(wp_id, items)`, called after removed items are restored (as `after_add`)."""
+    if hook not in _AFTER_RESTORE:
+        _AFTER_RESTORE.append(hook)
+
+
+def _follow_up(hooks: list[Callable[[str, list[dict[str, Any]]], None]], wp_id: str, items: list[dict[str, Any]]) -> None:
+    """Runs other modules' follow-ups after the change's transaction; a failure leaves the change as it is, logged."""
+    for hook in hooks:
+        try:
+            hook(wp_id, items)
+        except Exception as exc:  # noqa: BLE001 - the items are recorded; a follow-up's failure is named, not the change's
+            _log.warning("after changing the items of %s, %s failed: %s: %s", wp_id, getattr(hook, "__module__", hook),
+                         type(exc).__name__, exc, exc_info=True)
 
 
 def _copy_again(p: Path, digest: str, made: list[str]) -> str:
@@ -574,12 +630,36 @@ def _remove(wp_id: str, ids: list[str], *, expected_revision: int, actor: identi
             "SELECT item_id FROM workpackage_items WHERE workpackage_id=? AND removed_revision IS NULL", (wp_id,))}
         if missing := [i for i in ids if i not in in_use]:
             raise KeyError(missing[0])
-        now = _now()
-        by, by_id = identity.name_of(actor), identity.id_of(actor)
-        c.executemany("UPDATE workpackage_items SET removed_revision=?, removed_at=?, removed_by=?, removed_by_id=?,"
-                      " removed_reason=? WHERE workpackage_id=? AND item_id=?",
-                      [(rev, now, by, by_id, reason, wp_id, i) for i in ids])
+        mark_removed(c, wp_id, ids, rev, actor=actor, reason=reason)
         _event(c, wp_id, event[0], actor, {**event[1], "reason": reason})
+    return get(wp_id)
+
+
+def mark_removed(c: Any, wp_id: str, ids: Iterable[str], rev: int, *, actor: identity.Who, reason: str) -> None:
+    """Marks items removed at revision `rev` by `actor` with `reason`, in the caller's write transaction (`_remove`;
+    320: a batch scan split's parts, when the split is made again or undone)."""
+    now = _now()
+    by, by_id = identity.name_of(actor), identity.id_of(actor)
+    c.executemany("UPDATE workpackage_items SET removed_revision=?, removed_at=?, removed_by=?, removed_by_id=?,"
+                  " removed_reason=? WHERE workpackage_id=? AND item_id=? AND removed_revision IS NULL",
+                  [(rev, now, by, by_id, reason, wp_id, i) for i in ids])
+
+
+def mark_split(c: Any, wp_id: str, item_id: str, rev: int | None) -> None:
+    """320: the item is split into parts at revision `rev` (None: not any more), in the caller's write transaction. A
+    split item stays in the package, but no run reads it and its results do not count, as a removed item's
+    (`jav/app/item_split.py`)."""
+    c.execute("UPDATE workpackage_items SET split_revision=? WHERE workpackage_id=? AND item_id=?", (rev, wp_id, item_id))
+
+
+def in_revision(wp_id: str, expected_revision: int, step: Callable[[Any, int], None]) -> dict[str, Any]:
+    """320: `step(connection, new revision)` as one revision step of the package's input, under the write lock (a stale
+    page gets a conflict first); returns the package. For another module's change of the items (undoing a batch scan
+    split), which writes its own record and the package's log in the same transaction."""
+    with store.connect() as c:
+        _begin(c)
+        rev = _bump(c, wp_id, expected_revision)
+        step(c, rev)
     return get(wp_id)
 
 
@@ -604,11 +684,15 @@ def _restore(wp_id: str, ids: list[str], *, expected_revision: int, actor: ident
             "SELECT item_id FROM workpackage_items WHERE workpackage_id=? AND removed_revision IS NOT NULL", (wp_id,))}
         if missing := [i for i in ids if i not in removed]:
             raise KeyError(missing[0])
+        for guard in _RESTORE_GUARDS:
+            guard(c, wp_id, ids)
         c.executemany("UPDATE workpackage_items SET removed_revision=NULL, removed_at=NULL, removed_by=NULL,"
                       " removed_by_id=NULL, removed_reason=NULL WHERE workpackage_id=? AND item_id=?",
                       [(wp_id, i) for i in ids])
         _event(c, wp_id, event[0], actor, event[1])
-    return get(wp_id)
+    wp = get(wp_id)
+    _follow_up(_AFTER_RESTORE, wp_id, [i for i in wp["items"] if i["item_id"] in set(ids)])
+    return get(wp_id) if _AFTER_RESTORE else wp
 
 
 def removed_items(wp_id: str) -> list[dict[str, Any]]:
@@ -731,12 +815,13 @@ def get(wp_id: str) -> dict[str, Any]:
         if row is None:
             raise KeyError(wp_id)
         items = [dict(r) for r in c.execute(
-            "SELECT item_id, kind, source_path, sha256, added_revision, parent_item_id, instance FROM workpackage_items"
-            " WHERE workpackage_id=? AND removed_revision IS NULL ORDER BY source_path", (wp_id,))]
-    for i in items:  # 058 K5.2: only an attachment has a parent (the shape of old items is unchanged)
-        parent = i.pop("parent_item_id")
-        if parent:
-            i["parent_item_id"] = parent
+            "SELECT item_id, kind, source_path, sha256, added_revision, parent_item_id, instance, split_revision"
+            " FROM workpackage_items WHERE workpackage_id=? AND removed_revision IS NULL ORDER BY source_path", (wp_id,))]
+    for i in items:  # 058 K5.2: only an attachment has a parent (the shape of old items is unchanged); 320: likewise
+        for optional in ("parent_item_id", "split_revision"):  # only a split original has its split's revision
+            value = i.pop(optional)
+            if value:
+                i[optional] = value
     return {**dict(row), "items": items, "assignment": work_recipes.current_assignment(wp_id)}
 
 

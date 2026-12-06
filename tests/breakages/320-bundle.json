@@ -1,0 +1,480 @@
+{
+ "meta": {
+  "stage": "320",
+  "branch": "pdf-split-320",
+  "note": "The batch scan split: a part's bytes, the plan's checks, a split original out of the runs and the results, the suggestion at intake behind the runs, and the panel's parts."
+ },
+ "breakages": [
+  {
+   "id": "part-id-not-settled",
+   "file": "jav/documents/page_split.py",
+   "old": "    out = _FILE_ID.sub(b\"/ID[<\" + ident + b\"><\" + ident + b\">]\", pdf)",
+   "new": "    out = pdf",
+   "tests": [
+    "tests/test_page_split_320.py"
+   ],
+   "why": "the same pages always give the same part, byte for byte"
+  },
+  {
+   "id": "plan-gap-allowed",
+   "file": "jav/app/item_split.py",
+   "old": "        if part[-1] - part[0] != len(part) - 1:",
+   "new": "        if False:",
+   "tests": [
+    "tests/test_item_split_320.py"
+   ],
+   "why": "a part is a run of pages that follow one another"
+  },
+  {
+   "id": "plan-overlap-allowed",
+   "file": "jav/app/item_split.py",
+   "old": "    if any(b[0] <= a[-1] for a, b in zip(parts, parts[1:])):",
+   "new": "    if False:",
+   "tests": [
+    "tests/test_item_split_320.py"
+   ],
+   "why": "the parts are in page order, without overlap"
+  },
+  {
+   "id": "plan-nothing-to-split",
+   "file": "jav/app/item_split.py",
+   "old": "    if len(parts) == 1 and not left:",
+   "new": "    if False:",
+   "tests": [
+    "tests/test_item_split_320.py"
+   ],
+   "why": "a plan that keeps every page in one part changes nothing and is refused"
+  },
+  {
+   "id": "left-out-without-reason",
+   "file": "jav/app/item_split.py",
+   "old": "    if any(not reason for reason in left.values()):",
+   "new": "    if False:",
+   "tests": [
+    "tests/test_item_split_320.py"
+   ],
+   "why": "a page left out needs its reason"
+  },
+  {
+   "id": "part-split-again",
+   "file": "jav/app/item_split.py",
+   "old": "    if item_id in parts_of(wp_id):",
+   "new": "    if False:",
+   "tests": [
+    "tests/test_item_split_320.py"
+   ],
+   "why": "a part is split through its original"
+  },
+  {
+   "id": "same-split-written-again",
+   "file": "jav/app/item_split.py",
+   "old": "        return wp  # the same split again: nothing changes",
+   "new": "        pass",
+   "tests": [
+    "tests/test_item_split_320.py"
+   ],
+   "why": "the same plan again changes nothing (no new revision or version)"
+  },
+  {
+   "id": "old-parts-kept",
+   "file": "jav/app/item_split.py",
+   "old": "            gone = [p[\"item_id\"] for p in current[\"parts\"] if p[\"item_id\"] not in set(digests)]",
+   "new": "            gone = []",
+   "tests": [
+    "tests/test_item_split_320.py"
+   ],
+   "why": "a split made again removes the parts no longer in use"
+  },
+  {
+   "id": "original-not-marked",
+   "file": "jav/app/item_split.py",
+   "old": "        work.mark_split(c, wp_id, item_id, rev)",
+   "new": "        pass",
+   "tests": [
+    "tests/test_item_split_320.py",
+    "tests/test_item_split_service_320.py"
+   ],
+   "why": "a split original is marked, so no run reads it and its result does not count"
+  },
+  {
+   "id": "undo-keeps-mark",
+   "file": "jav/app/item_split.py",
+   "old": "        work.mark_split(c, wp_id, item_id, None)",
+   "new": "        pass",
+   "tests": [
+    "tests/test_item_split_320.py"
+   ],
+   "why": "an undone split's original is processed and counted again"
+  },
+  {
+   "id": "runs-read-original",
+   "file": "jav/app/item_split.py",
+   "old": "    return {**wp, \"items\": [i for i in wp[\"items\"] if not i.get(\"split_revision\")]}",
+   "new": "    return wp",
+   "tests": [
+    "tests/test_item_split_320.py"
+   ],
+   "why": "a run's input leaves out a split original"
+  },
+  {
+   "id": "old-result-counts",
+   "file": "jav/app/package_result.py",
+   "old": "        AND (wi.removed_revision IS NOT NULL OR wi.split_revision IS NOT NULL)){only})",
+   "new": "        AND wi.removed_revision IS NOT NULL){only})",
+   "tests": [
+    "tests/test_item_split_320.py"
+   ],
+   "why": "a result made before the split no longer counts"
+  },
+  {
+   "id": "released-with-run",
+   "file": "jav/app/work_runs.py",
+   "old": "                                               \" AND (removed_revision IS NOT NULL OR split_revision IS NOT NULL)\",",
+   "new": "                                               \" AND removed_revision IS NOT NULL\",",
+   "tests": [
+    "tests/test_item_split_320.py"
+   ],
+   "why": "a run not yet approved leaves a split original out of its release"
+  },
+  {
+   "id": "parts-queued",
+   "file": "jav/app/split_suggestions.py",
+   "old": "        skip = set(item_split.parts_of(wp_id)) | set(item_split.active(wp_id))",
+   "new": "        skip = set()",
+   "tests": [
+    "tests/test_split_suggestions_320.py"
+   ],
+   "why": "a split's parts get no suggestion of their own"
+  },
+  {
+   "id": "read-again",
+   "file": "jav/app/split_suggestions.py",
+   "old": "    if kept is None or kept[\"state\"] not in FINISHED:",
+   "new": "    if True:",
+   "tests": [
+    "tests/test_split_suggestions_320.py"
+   ],
+   "why": "a content with a kept suggestion is not read again"
+  },
+  {
+   "id": "background-first",
+   "file": "jav/runtime/worker.py",
+   "old": "    if job is None and (later := tuple(k.kind for k in known if k.background)):",
+   "new": "    if False and (later := tuple(k.kind for k in known if k.background)):",
+   "tests": [
+    "tests/test_split_suggestions_320.py"
+   ],
+   "why": "the worker takes a suggestion only when no other job is waiting"
+  },
+  {
+   "id": "ui-left-out-joins",
+   "file": "ui/src/logic/splitPlan.ts",
+   "old": "    if (page in plan.leftOut) {",
+   "new": "    if (false) {",
+   "tests": [
+    "ui/src/splitPanel320.test.tsx"
+   ],
+   "why": "a left-out page goes into no part and ends the part before it"
+  },
+  {
+   "id": "ui-start-ignored",
+   "file": "ui/src/logic/splitPlan.ts",
+   "old": "    if (plan.starts.has(page) && current.length) {",
+   "new": "    if (false) {",
+   "tests": [
+    "ui/src/splitPanel320.test.tsx"
+   ],
+   "why": "a page marked as a new document's start begins a part"
+  },
+  {
+   "id": "readiness-reads-original",
+   "file": "jav/app/work_readiness.py",
+   "old": "    wp = item_split.runnable(work.get(wp_id))  # 320: a split original stays visible, but no run reads it",
+   "new": "    wp = work.get(wp_id)",
+   "tests": [
+    "tests/test_item_split_counting_320.py"
+   ],
+   "why": "the readiness check counts and budgets the parts, not the original"
+  },
+  {
+   "id": "run-start-reads-original",
+   "file": "jav/app/work_runs.py",
+   "old": "        wp = item_split.runnable(work.get(wp_id))  # 320: as the readiness check read it",
+   "new": "        wp = work.get(wp_id)",
+   "tests": [
+    "tests/test_item_split_counting_320.py"
+   ],
+   "why": "a run's frozen input holds the parts, not the original"
+  },
+  {
+   "id": "result-table-takes-original",
+   "file": "jav/app/package_result.py",
+   "old": "            if i[\"item_id\"] in counted and not i.get(\"split_revision\")}",
+   "new": "            if i[\"item_id\"] in counted}",
+   "tests": [
+    "tests/test_item_split_counting_320.py"
+   ],
+   "why": "the package's result table and workbook leave out a split original's earlier result"
+  },
+  {
+   "id": "release-takes-original",
+   "file": "jav/app/package_release.py",
+   "old": "    return item_split.runnable(work.get(wp_id))",
+   "new": "    return work.get(wp_id)",
+   "tests": [
+    "tests/test_item_split_counting_320.py"
+   ],
+   "why": "a release leaves out a split original's earlier result"
+  },
+  {
+   "id": "run-todos-count-original",
+   "file": "jav/app/work_runs.py",
+   "old": "           \" AND (wi.removed_revision IS NOT NULL OR wi.split_revision IS NOT NULL)\"  # 320: a split original too",
+   "new": "           \" AND wi.removed_revision IS NOT NULL\"",
+   "tests": [
+    "tests/test_item_split_counting_320.py"
+   ],
+   "why": "a run's open to-dos leave out a split original's"
+  },
+  {
+   "id": "run-cache-misses-split",
+   "file": "jav/app/datasets.py",
+   "old": "            \" AND (removed_revision IS NOT NULL OR split_revision IS NOT NULL)\"  # 320: as `work_runs.excluded_items`",
+   "new": "            \" AND removed_revision IS NOT NULL\"",
+   "tests": [
+    "tests/test_item_split_counting_320.py"
+   ],
+   "why": "a run's cached records follow a split and its undo"
+  },
+  {
+   "id": "quote-offers-original",
+   "file": "jav/domains/quotes/quote_request.py",
+   "old": "                           \" AND wi.split_revision IS NULL\", (record_type,)):  # 320: its parts stand for a split one",
+   "new": "                           \"\", (record_type,)):",
+   "tests": [
+    "tests/test_item_split_counting_320.py"
+   ],
+   "why": "a split original read as a quote request is not offered"
+  },
+  {
+   "id": "parts-in-a-passing-folder",
+   "file": "jav/app/item_split.py",
+   "old": "    return store.current_path().parent / \"split-parts\" / wp_id / item_id[:16]",
+   "new": "    import tempfile\n    return Path(tempfile.mkdtemp(prefix=\"jav-split-\"))",
+   "tests": [
+    "tests/test_item_split_counting_320.py"
+   ],
+   "why": "a part's original file stays where it was written, beside the store"
+  },
+  {
+   "id": "restore-not-queued",
+   "file": "jav/app/split_suggestions.py",
+   "old": "work.after_restore(queue_for)  # a restored PDF is read again if it was never read (its job found it removed)",
+   "new": "",
+   "tests": [
+    "tests/test_split_suggestions_320.py"
+   ],
+   "why": "a restored PDF that was never read is queued again"
+  },
+  {
+   "id": "removed-item-waits",
+   "file": "jav/app/split_suggestions.py",
+   "old": "        _settle_unread(item_id)\n",
+   "new": "",
+   "tests": [
+    "tests/test_split_suggestions_320.py"
+   ],
+   "why": "a removed item's job leaves no content waiting for good"
+  },
+  {
+   "id": "failure-overwrites-kept",
+   "file": "jav/app/split_suggestions.py",
+   "old": "    if kept is not None and kept[\"state\"] in FINISHED:",
+   "new": "    if False:",
+   "tests": [
+    "tests/test_split_suggestions_320.py"
+   ],
+   "why": "a failure in one batch never takes another batch's suggestion away"
+  },
+  {
+   "id": "deleted-batch-fails",
+   "file": "jav/app/split_suggestions.py",
+   "old": "    except KeyError:  # the batch was deleted while the job waited",
+   "new": "    except LookupError if False else ():  # the batch was deleted while the job waited",
+   "tests": [
+    "tests/test_split_suggestions_320.py"
+   ],
+   "why": "a deleted batch's job settles quietly"
+  },
+  {
+   "id": "cli-undo-with-parts",
+   "file": "jav/cli/work_cli.py",
+   "old": "    if args.undo and (args.parts or args.leave_out):",
+   "new": "    if False:",
+   "tests": [
+    "tests/test_item_split_service_320.py"
+   ],
+   "why": "the command line refuses conflicting options"
+  },
+  {
+   "id": "release-step-takes-original",
+   "file": "jav/app/package_release.py",
+   "old": "        approved.append(rid)\n    wp = _counting(wp_id)",
+   "new": "        approved.append(rid)\n    wp = work.get(wp_id)",
+   "tests": [
+    "tests/test_item_split_counting_320.py"
+   ],
+   "why": "the release step itself records the parts, not the original approved before the split"
+  },
+  {
+   "id": "list-todos-count-original",
+   "file": "jav/app/work_views.py",
+   "old": "                                    for i in wp[\"items\"] if not i.get(\"split_revision\"))  # 320: its parts stand for it",
+   "new": "                                    for i in wp[\"items\"])",
+   "tests": [
+    "tests/test_item_split_counting_320.py"
+   ],
+   "why": "the package list's to-do count leaves out a split original's"
+  },
+  {
+   "id": "tab-todos-list-original",
+   "file": "jav/app/work_views.py",
+   "old": "             for i in wp[\"items\"] if not i.get(\"split_revision\")]  # 320: a split original's to-dos are its parts' now",
+   "new": "             for i in wp[\"items\"]]",
+   "tests": [
+    "tests/test_item_split_counting_320.py"
+   ],
+   "why": "the To-dos tab leaves out a split original's to-dos"
+  },
+  {
+   "id": "settle-deletes-finished",
+   "file": "jav/app/split_suggestions.py",
+   "old": "            c.execute(\"DELETE FROM page_split_suggestions WHERE sha256=? AND state='queued'\", (sha256,))",
+   "new": "            c.execute(\"DELETE FROM page_split_suggestions WHERE sha256=?\", (sha256,))",
+   "tests": [
+    "tests/test_split_suggestions_320.py"
+   ],
+   "why": "a removed item's job never deletes a finished suggestion"
+  },
+  {
+   "id": "auto-split-after-undo",
+   "file": "jav/app/split_suggestions.py",
+   "old": " and not item_split.ever_undone(wp_id, item_id)):",
+   "new": "):",
+   "tests": [
+    "tests/test_split_suggestions_320.py"
+   ],
+   "why": "a split a person undid is never made again by itself"
+  },
+  {
+   "id": "auto-split-gone-item-unexpected",
+   "file": "jav/app/split_suggestions.py",
+   "old": "        except (work.RevisionConflict, KeyError, ValueError, OSError) as exc:",
+   "new": "        except (work.RevisionConflict, ValueError, OSError) as exc:",
+   "tests": [
+    "tests/test_split_suggestions_320.py"
+   ],
+   "why": "an item gone before the automatic split keeps the signal"
+  },
+  {
+   "id": "same-name-parts-share-a-file",
+   "file": "jav/app/item_split.py",
+   "old": "    return store.current_path().parent / \"split-parts\" / wp_id / item_id[:16]",
+   "new": "    return store.current_path().parent / \"split-parts\" / wp_id",
+   "tests": [
+    "tests/test_item_split_counting_320.py"
+   ],
+   "why": "two originals of the same name keep their own parts' files"
+  },
+  {
+   "id": "cli-view-refusal-unnamed",
+   "file": "jav/cli/work_cli.py",
+   "old": "    except (KeyError, ValueError, work.RevisionConflict) as exc:",
+   "new": "    except (KeyError, ValueError) as exc:",
+   "tests": [
+    "tests/test_item_split_service_320.py"
+   ],
+   "why": "the command line names a refusal of the view"
+  },
+  {
+   "id": "queue-waits-on-claimed",
+   "file": "jav/app/split_suggestions.py",
+   "old": "        waiting = _waiting(claimed=False)  # a job being processed may already have found the item gone",
+   "new": "        waiting = _waiting()",
+   "tests": [
+    "tests/test_split_suggestions_320.py"
+   ],
+   "why": "adding a PDF again while its job is processed queues another"
+  },
+  {
+   "id": "backfill-takes-original",
+   "file": "jav/app/package_release.py",
+   "old": "    for wp_id in ids:\n        wp = _counting(wp_id)",
+   "new": "    for wp_id in ids:\n        wp = work.get(wp_id)",
+   "tests": [
+    "tests/test_item_split_counting_320.py"
+   ],
+   "why": "the backfill of a first version leaves out an original approved before its split"
+  },
+  {
+   "id": "restore-brings-stale-part",
+   "file": "jav/app/work.py",
+   "old": "        for guard in _RESTORE_GUARDS:\n            guard(c, wp_id, ids)\n",
+   "new": "",
+   "tests": [
+    "tests/test_item_split_counting_320.py"
+   ],
+   "why": "a part of a split no longer in force is not restored"
+  },
+  {
+   "id": "intake-brings-stale-part",
+   "file": "jav/app/work.py",
+   "old": "                for guard in _RESTORE_GUARDS:\n                    guard(c, wp_id, [digest for _p, digest, _i, _k in resolved])",
+   "new": "                pass",
+   "tests": [
+    "tests/test_item_split_counting_320.py"
+   ],
+   "why": "a part of a split no longer in force is not added again"
+  },
+  {
+   "id": "stale-part-guard-counts-current",
+   "file": "jav/app/item_split.py",
+   "old": "    if refused := [i for i in ids if i in stale - current]:",
+   "new": "    if refused := [i for i in ids if i in stale]:",
+   "tests": [
+    "tests/test_item_split_counting_320.py"
+   ],
+   "why": "a part a person removed from a split in force is restored, even when the replaced split had it too"
+  },
+  {
+   "id": "guard-not-registered",
+   "file": "jav/app/registrations.py",
+   "old": "            item_split.register,  # 320: a part of a split no longer in force is not brought back on its own\n",
+   "new": "",
+   "tests": [
+    "tests/test_split_suggestions_320.py"
+   ],
+   "why": "a fresh process registers the split's check of a restored part"
+  },
+  {
+   "id": "broken-pdf-unexpected",
+   "file": "jav/app/split_suggestions.py",
+   "old": "    except (PdfReaderLimit, PdfReaderError, work.RevisionConflict, OSError) as exc:",
+   "new": "    except (PdfReaderLimit, work.RevisionConflict, OSError) as exc:",
+   "tests": [
+    "tests/test_split_suggestions_320.py"
+   ],
+   "why": "a broken PDF is kept as failed by name"
+  },
+  {
+   "id": "settle-ignores-other-batch",
+   "file": "jav/app/split_suggestions.py",
+   "old": "    if not any(sha == sha256 for _wp, sha in _waiting(claimed=False)):",
+   "new": "    if True:",
+   "tests": [
+    "tests/test_split_suggestions_320.py"
+   ],
+   "why": "a removed item's job keeps the wait while another batch's job waits"
+  }
+ ]
+}
