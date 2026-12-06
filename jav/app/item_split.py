@@ -111,7 +111,7 @@ def _forget_batch(c: Any, wp_id: str) -> None:
 
 def _remove_parts(wp_id: str, _items: list[dict[str, Any]]) -> None:
     """After a batch is deleted, its parts' folder beside the store goes too (its items no longer refer to it)."""
-    root = (store.current_path().parent / "split-parts").resolve()
+    root = _parts_root().resolve()
     folder = (root / wp_id).resolve()
     if folder.parent == root and folder.is_dir():
         shutil.rmtree(folder)
@@ -189,11 +189,16 @@ def _source(item: dict[str, Any]) -> bytes:
     return work.read_verified(path, item["sha256"], max_bytes=work.max_source_bytes())
 
 
+def _parts_root() -> Path:
+    """The folder of every batch's parts, beside the store."""
+    return store.current_path().parent / "split-parts"
+
+
 def parts_folder(wp_id: str, item_id: str) -> Path:
     """Where the parts of a batch's original are written: beside the store (its source copies' neighbour), a folder
     per batch and original (two originals of the same name in one batch never share a part's file). A part is kept
     there as its original, so the item's original path stays valid and its instance is copied from it."""
-    return store.current_path().parent / "split-parts" / wp_id / item_id[:16]
+    return _parts_root() / wp_id / item_id[:16]
 
 
 def page_count(wp_id: str, item_id: str) -> int:

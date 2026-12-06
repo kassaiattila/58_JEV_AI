@@ -1104,6 +1104,8 @@ def delete_workpackage(wp_id: str, *, actor: identity.Who, expected_revision: in
         c.execute("DELETE FROM workpackages WHERE id=?", (wp_id,))
         _event(c, wp_id, "delete", actor, {**dict(row), "items": len(rows)})
         human_tasks.package_deleted(c, wp_id, actor)  # 215
-    source_instances.release(r["instance"] for r in rows if r["instance"])
-    _follow_up(_AFTER_DELETE, wp_id, [{"item_id": r["item_id"], "kind": r["kind"], "source_path": r["source_path"]}
-                                      for r in rows])
+    try:
+        source_instances.release(r["instance"] for r in rows if r["instance"])
+    finally:  # 321: the package is gone either way, so its files beside the store go too
+        _follow_up(_AFTER_DELETE, wp_id, [{"item_id": r["item_id"], "kind": r["kind"], "source_path": r["source_path"]}
+                                          for r in rows])

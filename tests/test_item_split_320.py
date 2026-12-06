@@ -239,3 +239,68 @@ def test_a_guard_registered_twice_is_asked_once(monkeypatch) -> None:
         work.after_delete(item_split._remove_parts)
     assert work._RESTORE_GUARDS == [item_split._no_stale_part]
     assert work._AFTER_DELETE == [item_split._remove_parts]
+
+
+def test_a_deleted_batch_leaves_another_batch_s_split_alone(batch, tmp_path, caplog) -> None:
+    import logging
+
+    wp, original = batch
+    item_split.split_item(wp["id"], original["item_id"], parts=[[1, 2], [3, 4]], expected_revision=wp["revision"],
+                          actor="tester")
+    wp = work.get(wp["id"])
+    item_split.split_item(wp["id"], original["item_id"], parts=[[1, 2], [3], [4]], expected_revision=wp["revision"],
+                          actor="tester")  # a replaced record too
+    other = work.create_from_files([write_mixed_pdf(tmp_path / "other.pdf", [("text", ["Page 1 of 1", "INVOICE"]),
+                                                                              ("text", ["Page 1 of 1", "LETTER"])])],
+                                   name="Other")
+    item_split.split_item(other["id"], other["items"][0]["item_id"], parts=[[1], [2]],
+                          expected_revision=other["revision"], actor="tester")
+    plain = work.create_from_files([write_mixed_pdf(tmp_path / "plain.pdf", [("text", ["one page"])])], name="Plain")
+    with caplog.at_level(logging.WARNING, logger="jav.app.work"):
+        work.delete_workpackage(wp["id"], actor="tester")
+        work.delete_workpackage(plain["id"], actor="tester")  # never split: nothing to remove, nothing to warn
+    assert "failed" not in caplog.text
+    root = store.current_path().parent / "split-parts"
+    assert not (root / wp["id"]).exists() and any((root / other["id"]).rglob("*.pdf"))
+    with store.connect() as c:
+        counts = dict(c.execute("SELECT workpackage_id, COUNT(*) FROM item_splits GROUP BY workpackage_id").fetchall())
+    assert counts == {other["id"]: 1}
+
+
+def test_a_failing_clean_up_leaves_the_deletion_done(batch, monkeypatch, caplog) -> None:
+    import logging
+
+    wp, original = batch
+    item_split.split_item(wp["id"], original["item_id"], parts=[[1, 2], [3, 4]], expected_revision=wp["revision"],
+                          actor="tester")
+    seen: list[tuple[str, list]] = []
+
+    def failing(wp_id, items):
+        seen.append((wp_id, items))
+        raise OSError("a part's file is held open")
+
+    monkeypatch.setattr(work, "_AFTER_DELETE", [failing])
+    with caplog.at_level(logging.WARNING, logger="jav.app.work"):
+        work.delete_workpackage(wp["id"], actor="tester")
+    assert "failed" in caplog.text and "held open" in caplog.text
+    with pytest.raises(KeyError):
+        work.get(wp["id"])
+    [(wp_id, items)] = seen
+    assert wp_id == wp["id"] and {i["kind"] for i in items} == {"document"} and len(items) == 3  # the original, 2 parts
+    assert all(set(i) == {"item_id", "kind", "source_path"} for i in items)
+
+
+def test_the_clean_up_runs_when_releasing_the_copies_fails(batch, monkeypatch) -> None:
+    from jav.documents import source_instances
+
+    wp, original = batch
+    item_split.split_item(wp["id"], original["item_id"], parts=[[1, 2], [3, 4]], expected_revision=wp["revision"],
+                          actor="tester")
+
+    def locked(_instances):
+        raise RuntimeError("database is locked")
+
+    monkeypatch.setattr(source_instances, "release", locked)
+    with pytest.raises(RuntimeError):
+        work.delete_workpackage(wp["id"], actor="tester")
+    assert not (store.current_path().parent / "split-parts" / wp["id"]).exists()

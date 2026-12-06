@@ -66,16 +66,6 @@
    "why": "a deleted batch takes its split records with it"
   },
   {
-   "id": "deleted-batch-keeps-parts",
-   "file": "jav/app/work.py",
-   "old": "    _follow_up(_AFTER_DELETE, wp_id, [{\"item_id\": r[\"item_id\"], \"kind\": r[\"kind\"], \"source_path\": r[\"source_path\"]}\n                                      for r in rows])",
-   "new": "",
-   "tests": [
-    "tests/test_item_split_320.py"
-   ],
-   "why": "a deleted batch's parts' folder goes with it"
-  },
-  {
    "id": "after-delete-twice",
    "file": "jav/app/work.py",
    "old": "    if hook not in _AFTER_DELETE:\n        _AFTER_DELETE.append(hook)",
@@ -84,6 +74,86 @@
     "tests/test_item_split_320.py"
    ],
    "why": "a hook registered twice is asked once"
+  },
+  {
+   "id": "deleted-batch-keeps-parts",
+   "file": "jav/app/work.py",
+   "old": "        _follow_up(_AFTER_DELETE, wp_id, [{\"item_id\": r[\"item_id\"], \"kind\": r[\"kind\"], \"source_path\": r[\"source_path\"]}\n                                          for r in rows])",
+   "new": "        pass",
+   "tests": [
+    "tests/test_item_split_320.py"
+   ],
+   "why": "a deleted batch's parts' folder goes with it"
+  },
+  {
+   "id": "zero-led-for-quantities",
+   "file": "jav/ai/jev_verify.py",
+   "old": "                if kind == \"money\" and grounding.zero_led(m.group(1)):",
+   "new": "                if grounding.zero_led(m.group(1)):",
+   "tests": [
+    "tests/test_evidence_zero_led_321.py"
+   ],
+   "why": "a quantity printed with a leading zero keeps its evidence"
+  },
+  {
+   "id": "label-comma-not-skipped",
+   "file": "jav/ai/grounding.py",
+   "old": "_ZERO_LED = re.compile(r\"^(?:[^\\d.,]|[.,](?!\\d))*0\\d\")",
+   "new": "_ZERO_LED = re.compile(r\"^(?:[^\\d.,]|\\.(?!\\d))*0\\d\")",
+   "tests": [
+    "tests/test_grounding.py"
+   ],
+   "why": "a label's comma before a zero-led group too"
+  },
+  {
+   "id": "remove-every-batch-s-parts",
+   "file": "jav/app/item_split.py",
+   "old": "        shutil.rmtree(folder)\n",
+   "new": "        shutil.rmtree(root)\n",
+   "tests": [
+    "tests/test_item_split_320.py"
+   ],
+   "why": "a deleted batch leaves another batch's parts alone"
+  },
+  {
+   "id": "remove-without-folder",
+   "file": "jav/app/item_split.py",
+   "old": "    if folder.parent == root and folder.is_dir():",
+   "new": "    if folder.parent == root:",
+   "tests": [
+    "tests/test_item_split_320.py"
+   ],
+   "why": "a batch never split is deleted without a warning"
+  },
+  {
+   "id": "forget-active-only",
+   "file": "jav/app/item_split.py",
+   "old": "    c.execute(\"DELETE FROM item_splits WHERE workpackage_id=?\", (wp_id,))",
+   "new": "    c.execute(\"DELETE FROM item_splits WHERE workpackage_id=? AND state='active'\", (wp_id,))",
+   "tests": [
+    "tests/test_item_split_320.py"
+   ],
+   "why": "a deleted batch takes its replaced records too"
+  },
+  {
+   "id": "hooks-get-no-items",
+   "file": "jav/app/work.py",
+   "old": "        _follow_up(_AFTER_DELETE, wp_id, [{\"item_id\": r[\"item_id\"], \"kind\": r[\"kind\"], \"source_path\": r[\"source_path\"]}\n                                          for r in rows])",
+   "new": "        _follow_up(_AFTER_DELETE, wp_id, [])",
+   "tests": [
+    "tests/test_item_split_320.py"
+   ],
+   "why": "the after-delete hooks get the deleted items"
+  },
+  {
+   "id": "clean-up-skipped-on-release-failure",
+   "file": "jav/app/work.py",
+   "old": "    try:\n        source_instances.release(r[\"instance\"] for r in rows if r[\"instance\"])\n    finally:",
+   "new": "    source_instances.release(r[\"instance\"] for r in rows if r[\"instance\"])\n    if True:",
+   "tests": [
+    "tests/test_item_split_320.py"
+   ],
+   "why": "the clean-up runs when releasing the copies fails"
   }
  ]
 }

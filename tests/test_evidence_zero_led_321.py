@@ -29,6 +29,7 @@ def test_a_printed_zero_and_other_amounts_are_still_found() -> None:
 def test_a_quantity_keeps_its_own_reading() -> None:
     lines = _lines(["Fogyasztas: 0,5 m3", "Meroora: 000123"])
     assert find_evidence("quantity", "0.5", lines, kind="number") == ["L01: Fogyasztas: 0,5 m3"]
+    assert find_evidence("meter", "123", lines, kind="number") == ["L02: Meroora: 000123"]  # the rule is money's only
 
 
 def test_the_rule_is_the_source_finder_s() -> None:
