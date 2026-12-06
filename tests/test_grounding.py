@@ -79,6 +79,10 @@ def test_a_group_of_an_account_number_is_not_an_amount():
     assert grounding.search(printed, "money", "-0.50")[0][0].text == "-0,50"
     assert [w.text for w in grounding.search(printed, "money", "10000")[0]] == ["10", "000"]
     assert len(grounding.search(printed, "money", "0")) == 2  # "0" and "0,00"; not the "000" of "10 000"
+    cents = layer_of([[("Dij:", 20), ("$.05", 200)], [("Kerekites:", 20), (".07", 200)]])  # below one, without its zero
+    assert cents is not None
+    assert grounding.search(cents, "money", "0.05")[0][0].text == "$.05"
+    assert grounding.search(cents, "money", "0.07")[0][0].text == ".07"
 
 
 def test_name_wrapped_to_two_lines_is_found():

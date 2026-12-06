@@ -8,8 +8,8 @@
   {
    "id": "stale-build-loop-guard",
    "file": "ui/src/staleBuild.ts",
-   "old": "  if (store === null || seen === null || now - seen.last < RELOAD_WINDOW_MS || (part !== \"\" && seen.parts.includes(part))) {",
-   "new": "  if (store === null || seen === null || (part !== \"\" && seen.parts.includes(part))) {",
+   "old": "  if (store === null || seen === null || now - seen.last < RELOAD_WINDOW_MS || seen.parts.includes(part)) {",
+   "new": "  if (store === null || seen === null || seen.parts.includes(part)) {",
    "tests": [
     "ui/src/staleBuild318.test.tsx"
    ],
@@ -129,7 +129,7 @@
   {
    "id": "stale-build-same-part-later",
    "file": "ui/src/staleBuild.ts",
-   "old": "  if (store === null || seen === null || now - seen.last < RELOAD_WINDOW_MS || (part !== \"\" && seen.parts.includes(part))) {",
+   "old": "  if (store === null || seen === null || now - seen.last < RELOAD_WINDOW_MS || seen.parts.includes(part)) {",
    "new": "  if (store === null || seen === null || now - seen.last < RELOAD_WINDOW_MS) {",
    "tests": [
     "ui/src/staleBuild318.test.tsx"
@@ -139,12 +139,52 @@
   {
    "id": "stale-build-parts-kept",
    "file": "ui/src/staleBuild.ts",
-   "old": "    store.setItem(PARTS_KEY, JSON.stringify([...seen.parts, part].slice(-PARTS_KEPT)));",
-   "new": "    store.setItem(PARTS_KEY, JSON.stringify([...seen.parts, part]));",
+   "old": "    store.setItem(PARTS_KEY, JSON.stringify([...parts, pending].slice(-PARTS_KEPT)));",
+   "new": "    store.setItem(PARTS_KEY, JSON.stringify([...parts, pending]));",
    "tests": [
     "ui/src/staleBuild318.test.tsx"
    ],
    "why": "only the latest parts are kept (319)"
+  },
+  {
+   "id": "stale-build-empty-part-kept",
+   "file": "ui/src/staleBuild.ts",
+   "old": "    if (pending === \"\") return;",
+   "new": "    if (pending === \"nothing\") return;",
+   "tests": [
+    "ui/src/staleBuild318.test.tsx"
+   ],
+   "why": "a failure that names no part is held back by the short window alone, never for good (319 review)"
+  },
+  {
+   "id": "stale-build-damaged-list",
+   "file": "ui/src/staleBuild.ts",
+   "old": "  return Array.isArray(parts) ? parts.filter((p): p is string => typeof p === \"string\" && p !== \"\") : [];",
+   "new": "  return parts as string[];",
+   "tests": [
+    "ui/src/staleBuild318.test.tsx"
+   ],
+   "why": "a stored list that is not a list, or holds other things, is read as its named parts (319 review)"
+  },
+  {
+   "id": "stale-build-noted-before-reload",
+   "file": "ui/src/staleBuild.ts",
+   "old": "    store.setItem(PENDING_KEY, part);",
+   "new": "    store.setItem(PARTS_KEY, JSON.stringify([...seen.parts, part]));",
+   "tests": [
+    "ui/src/staleBuild318.test.tsx"
+   ],
+   "why": "a part joins the never-again list only once the reload happened, so a cancelled reload may come again (319 review)"
+  },
+  {
+   "id": "stale-build-not-confirmed-at-start",
+   "file": "ui/src/staleBuild.ts",
+   "old": "  confirmStaleBuildReload(storage);\n  const handler",
+   "new": "  const handler",
+   "tests": [
+    "ui/src/staleBuild318.test.tsx"
+   ],
+   "why": "the interface's start notes the part the tab reloaded for (319 review)"
   }
  ]
 }

@@ -52,8 +52,8 @@ def _squash(text: str) -> str:
 
 # 319 (the 153 audit's zero amount): an amount is never printed with a leading zero, but a group of an
 # account number or an IBAN is ("00000000", "0000", "0123"); read as money, such a group was the source location of an
-# amount corrected to 0
-_ZERO_LED = re.compile(r"^\D*0\d")
+# amount corrected to 0. A decimal separator before the zero is not skipped: ".05" is an amount below one
+_ZERO_LED = re.compile(r"^[^\d.,]*0\d")
 
 
 def _money(text: str) -> Decimal | None:
