@@ -23,7 +23,7 @@ cd C:\JAV
 Open a new PowerShell window after the installs, so the new programs are on the PATH. Clone into a short folder (for example `C:\JAV`): the deepest file of the Python environment is about 140 characters below the project folder, so the folder's own path should stay under about 100 characters unless long paths are switched on in Windows. The folder's name does not matter.
 
 ```powershell
-uv venv --python 3.12.15 .venv   # the 3.12 patch release the tests run on; uv fetches it if it is missing (an older uv may not know it: uv self update)
+uv venv --python 3.12.16 .venv   # the 3.12 patch release the tests run on; uv fetches it if it is missing (an older uv may not know it: uv self update)
 uv pip install --require-hashes -r requirements-dev.lock   # the runtime packages and the development tools, each with its hash
 .\.venv\Scripts\Activate.ps1
 python -m jav.cli hooks-install      # data guard: a check before every commit and push; once per clone
