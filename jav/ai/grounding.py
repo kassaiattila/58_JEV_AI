@@ -52,12 +52,19 @@ def _squash(text: str) -> str:
 
 # 319 (the 153 audit's zero amount): an amount is never printed with a leading zero, but a group of an
 # account number or an IBAN is ("00000000", "0000", "0123"); read as money, such a group was the source location of an
-# amount corrected to 0. A decimal separator before the zero is not skipped: ".05" is an amount below one
-_ZERO_LED = re.compile(r"^[^\d.,]*0\d")
+# amount corrected to 0. A decimal separator before the zero is not skipped: ".05" is an amount below one. 321
+# (T-uto-319): a separator followed by no digit (a label's "sz. 0000") is skipped like any other sign
+_ZERO_LED = re.compile(r"^(?:[^\d.,]|[.,](?!\d))*0\d")
+
+
+def zero_led(text: str) -> bool:
+    """Whether a printed token starts with a leading zero (an account number's or an IBAN's group), so it is no amount;
+    the source verification's line search uses the same rule (321)."""
+    return _ZERO_LED.match(text) is not None
 
 
 def _money(text: str) -> Decimal | None:
-    return None if _ZERO_LED.match(text) else normalize_money(text)
+    return None if zero_led(text) else normalize_money(text)
 
 
 def _canon_fn(kind: str) -> Callable[[str], Any]:

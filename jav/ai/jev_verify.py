@@ -171,6 +171,8 @@ def find_evidence(
             # the same tokenisation as in the candidate finder (does not run across cell boundaries)
             # 081: whole numbers only (a quantity may have more decimals); the same reader as the candidate finder
             for m in (QUANTITY_RE if kind == "number" else prof.money_re).finditer(ln.text):
+                if kind == "money" and grounding.zero_led(m.group(1)):  # 321: an account number's group, no amount
+                    continue
                 parsed = parse_money(m.group(1), intl=intl, kind="number" if kind == "number" else "money", convention=convention)
                 if parsed.value is not None and money_label(parsed.value) in targets:
                     (exact if re.sub(r"\D", "", m.group(1)) == digits else hits).append(f"L{ln.no:02d}: {ln.text}")
@@ -180,6 +182,7 @@ def find_evidence(
             for ln in lines:
                 row = f"L{ln.no:02d}: {ln.text}"
                 if row not in exact and any(re.sub(r"\D", "", t) == digits and any(r == a for r in _readings(t) for a in amounts)
+                                            and not (kind == "money" and grounding.zero_led(t))
                                             for t in re.findall(r"\d(?:[\d.,]*\d)?", ln.text)):
                     exact.append(row)
         hits = exact + [h for h in hits if h not in exact]

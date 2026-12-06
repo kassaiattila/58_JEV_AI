@@ -217,3 +217,120 @@ def test_an_unknown_source_an_undo_racing_a_new_split_and_a_too_large_pdf_are_re
     monkeypatch.setattr(work, "max_source_bytes", lambda: 10)
     with pytest.raises(ValueError, match="larger than the input limit"):
         item_split.view(wp["id"], original["item_id"])
+
+
+def test_a_deleted_batch_takes_its_split_records_and_parts_folder_with_it(batch) -> None:
+    wp, original = batch
+    item_split.split_item(wp["id"], original["item_id"], parts=[[1, 2], [3, 4]], expected_revision=wp["revision"],
+                          actor="tester")
+    folder = store.current_path().parent / "split-parts" / wp["id"]
+    assert any(folder.rglob("*.pdf"))
+    work.delete_workpackage(wp["id"], actor="tester")
+    assert not folder.exists()
+    with store.connect() as c:
+        assert c.execute("SELECT COUNT(*) FROM item_splits WHERE workpackage_id=?", (wp["id"],)).fetchone()[0] == 0
+
+
+def test_a_guard_registered_twice_is_asked_once(monkeypatch) -> None:
+    monkeypatch.setattr(work, "_RESTORE_GUARDS", [])
+    monkeypatch.setattr(work, "_AFTER_DELETE", [])
+    for _ in range(2):
+        work.register_restore_guard(item_split._no_stale_part)
+        work.after_delete(item_split._remove_parts)
+    assert work._RESTORE_GUARDS == [item_split._no_stale_part]
+    assert work._AFTER_DELETE == [item_split._remove_parts]
+
+
+def test_a_deleted_batch_leaves_another_batch_s_split_alone(batch, tmp_path, caplog) -> None:
+    import logging
+
+    wp, original = batch
+    item_split.split_item(wp["id"], original["item_id"], parts=[[1, 2], [3, 4]], expected_revision=wp["revision"],
+                          actor="tester")
+    wp = work.get(wp["id"])
+    item_split.split_item(wp["id"], original["item_id"], parts=[[1, 2], [3], [4]], expected_revision=wp["revision"],
+                          actor="tester")  # a replaced record too
+    other = work.create_from_files([write_mixed_pdf(tmp_path / "other.pdf", [("text", ["Page 1 of 1", "INVOICE"]),
+                                                                              ("text", ["Page 1 of 1", "LETTER"])])],
+                                   name="Other")
+    item_split.split_item(other["id"], other["items"][0]["item_id"], parts=[[1], [2]],
+                          expected_revision=other["revision"], actor="tester")
+    plain = work.create_from_files([write_mixed_pdf(tmp_path / "plain.pdf", [("text", ["one page"])])], name="Plain")
+    with caplog.at_level(logging.WARNING, logger="jav.app.work"):
+        work.delete_workpackage(wp["id"], actor="tester")
+        work.delete_workpackage(plain["id"], actor="tester")  # never split: nothing to remove, nothing to warn
+    assert "failed" not in caplog.text
+    root = store.current_path().parent / "split-parts"
+    assert not (root / wp["id"]).exists() and any((root / other["id"]).rglob("*.pdf"))
+    with store.connect() as c:
+        counts = dict(c.execute("SELECT workpackage_id, COUNT(*) FROM item_splits GROUP BY workpackage_id").fetchall())
+    assert counts == {other["id"]: 1}
+
+
+def test_a_failing_clean_up_leaves_the_deletion_done(batch, monkeypatch, caplog) -> None:
+    import logging
+
+    wp, original = batch
+    item_split.split_item(wp["id"], original["item_id"], parts=[[1, 2], [3, 4]], expected_revision=wp["revision"],
+                          actor="tester")
+    seen: list[tuple[str, list]] = []
+
+    def failing(wp_id, items):
+        seen.append((wp_id, items))
+        raise OSError("a part's file is held open")
+
+    monkeypatch.setattr(work, "_AFTER_DELETE", [failing])
+    with caplog.at_level(logging.WARNING, logger="jav.app.work"):
+        work.delete_workpackage(wp["id"], actor="tester")
+    assert "failed" in caplog.text and "held open" in caplog.text
+    with pytest.raises(KeyError):
+        work.get(wp["id"])
+    [(wp_id, items)] = seen
+    assert wp_id == wp["id"] and {i["kind"] for i in items} == {"document"} and len(items) == 3  # the original, 2 parts
+    assert all(set(i) == {"item_id", "kind", "source_path"} for i in items)
+
+
+def test_the_clean_up_runs_when_releasing_the_copies_fails(batch, monkeypatch) -> None:
+    from jav.documents import source_instances
+
+    wp, original = batch
+    item_split.split_item(wp["id"], original["item_id"], parts=[[1, 2], [3, 4]], expected_revision=wp["revision"],
+                          actor="tester")
+
+    def locked(_instances):
+        raise RuntimeError("database is locked")
+
+    monkeypatch.setattr(source_instances, "release", locked)
+    with pytest.raises(RuntimeError):
+        work.delete_workpackage(wp["id"], actor="tester")
+    assert not (store.current_path().parent / "split-parts" / wp["id"]).exists()
+
+
+def test_a_refused_deletion_keeps_the_batch_s_parts_and_records(batch) -> None:
+    import json as _json
+
+    wp, original = batch
+    item_split.split_item(wp["id"], original["item_id"], parts=[[1, 2], [3, 4]], expected_revision=wp["revision"],
+                          actor="tester")
+    with store.connect() as c:  # a run of the batch: it can only be hidden
+        c.execute("INSERT INTO runs(run_id, workpackage_id, dedup_key, mode, assignment_revision, recipe_id, recipe_version,"
+                  " recipe_hash, recipe, params, input, input_hash, status, approval, actor, created_at)"
+                  " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                  ("run-x", wp["id"], "run-x", "shadow", 1, "processing", 1, "h", "{}", "{}", _json.dumps({"items": []}),
+                   "h", "done", None, "tester", "2026-12-06T09:00:00+00:00"))
+    with pytest.raises(work.NotReady):
+        work.delete_workpackage(wp["id"], actor="tester")
+    folder = store.current_path().parent / "split-parts" / wp["id"]
+    assert any(folder.rglob("*.pdf"))  # the parts are its items' originals
+    with store.connect() as c:
+        assert c.execute("SELECT COUNT(*) FROM item_splits WHERE workpackage_id=?", (wp["id"],)).fetchone()[0] == 1
+
+
+def test_the_clean_up_never_leaves_the_parts_root(batch) -> None:
+    wp, original = batch
+    item_split.split_item(wp["id"], original["item_id"], parts=[[1, 2], [3, 4]], expected_revision=wp["revision"],
+                          actor="tester")
+    root = store.current_path().parent / "split-parts"
+    for odd in ("", ".", ".."):
+        item_split._remove_parts(odd, [])
+    assert any((root / wp["id"]).rglob("*.pdf")) and store.current_path().is_file()

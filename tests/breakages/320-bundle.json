@@ -259,7 +259,7 @@
   {
    "id": "parts-in-a-passing-folder",
    "file": "jav/app/item_split.py",
-   "old": "    return store.current_path().parent / \"split-parts\" / wp_id / item_id[:16]",
+   "old": "    return _parts_root() / wp_id / item_id[:16]",
    "new": "    import tempfile\n    return Path(tempfile.mkdtemp(prefix=\"jav-split-\"))",
    "tests": [
     "tests/test_item_split_counting_320.py"
@@ -379,8 +379,8 @@
   {
    "id": "same-name-parts-share-a-file",
    "file": "jav/app/item_split.py",
-   "old": "    return store.current_path().parent / \"split-parts\" / wp_id / item_id[:16]",
-   "new": "    return store.current_path().parent / \"split-parts\" / wp_id",
+   "old": "    return _parts_root() / wp_id / item_id[:16]",
+   "new": "    return _parts_root() / wp_id",
    "tests": [
     "tests/test_item_split_counting_320.py"
    ],

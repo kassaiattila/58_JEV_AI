@@ -38,7 +38,11 @@ function storedParts(raw: string | null): string[] {
     console.warn("the tab's list of parts it reloaded for is damaged; it is read as empty", e);
     return [];
   }
-  return Array.isArray(parts) ? parts.filter((p): p is string => typeof p === "string" && p !== "") : [];
+  if (!Array.isArray(parts)) {
+    console.warn("the tab's list of parts it reloaded for is not a list; it is read as empty", parts);
+    return [];
+  }
+  return parts.filter((p): p is string => typeof p === "string" && p !== "");
 }
 
 /** When this tab last reloaded for a part it could not load, and the parts it reloaded for; null when the tab's storage
