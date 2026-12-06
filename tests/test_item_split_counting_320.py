@@ -252,7 +252,8 @@ def test_a_part_a_person_removed_from_a_split_in_force_can_be_restored(split_env
     e = split_env
     wp_id = e["wp"]["id"]
     _split(e)
-    part = sorted(_part_ids(e))[0]
+    _split(e, parts=((1,), (2,), (3,)))  # page 1's part is in the replaced split too: it is still in force
+    part = next(p["item_id"] for p in item_split.active(wp_id)[e["scan"]]["parts"] if p["pages"] == [1])
     wp = work.remove_item(wp_id, part, expected_revision=work.get(wp_id)["revision"], actor="tester", reason="look")
     work.restore_item(wp_id, part, expected_revision=wp["revision"], actor="tester")
     assert part in {i["item_id"] for i in item_split.runnable(work.get(wp_id))["items"]}

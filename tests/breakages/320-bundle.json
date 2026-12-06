@@ -444,7 +444,7 @@
    "tests": [
     "tests/test_item_split_counting_320.py"
    ],
-   "why": "the same plan again after an undo brings its parts back"
+   "why": "a part a person removed from a split in force is restored, even when the replaced split had it too"
   },
   {
    "id": "guard-not-registered",
