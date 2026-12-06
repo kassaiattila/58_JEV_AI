@@ -1,7 +1,9 @@
 // 318 (Q-regi-lap-frissites): a tab left open across a new build reloads once when a part file cannot be loaded, never
 // in a loop, and never without the tab's storage; the real error is not held back. The browser's reload is a spy.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { RELOAD_KEY, RELOAD_WINDOW_MS, installStaleBuildReload, reloadForStaleBuild } from "./staleBuild";
+import {
+  PARTS_KEY, PENDING_KEY, RELOAD_KEY, RELOAD_WINDOW_MS, confirmStaleBuildReload, installStaleBuildReload, reloadForStaleBuild,
+} from "./staleBuild";
 
 const failed = (payload: unknown = new Error("404 invented")) => {
   const e = new Event("vite:preloadError", { cancelable: true }) as Event & { payload?: unknown };
@@ -57,17 +59,97 @@ describe("a part file that cannot be loaded", () => {
     expect(reload).toHaveBeenCalledTimes(1);
   });
 
-  it.each(["getItem", "setItem"] as const)("does not reload without the tab's storage (%s refused)", (on) => {
+  it.each([["getItem", "cannot be read"], ["setItem", "could not be kept"]] as const)(
+    "does not reload without the tab's storage (%s refused), and says why in the developer's log", (on, said) => {
+      const reload = vi.fn();
+      expect(reloadForStaleBuild(failed(), { now: 1_000_000, storage: broken(on), reload })).toBe(false);
+      expect(reload).not.toHaveBeenCalled();
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining(said), expect.any(DOMException));  // 319 (T-uto-318)
+    });
+
+  it("does not reload twice for the same part, however much later it fails again (319, T-uto-318)", () => {
     const reload = vi.fn();
-    expect(reloadForStaleBuild(failed(), { now: 1_000_000, storage: broken(on), reload })).toBe(false);
-    expect(reload).not.toHaveBeenCalled();
+    const storage = memory();
+    const part = () => failed(new Error("Failed to fetch dynamically imported module: /assets/Placement-a1.js"));
+    expect(reloadForStaleBuild(part(), { now: 1_000_000, storage, reload })).toBe(true);
+    confirmStaleBuildReload(storage);  // the interface starts again after the reload
+    // a part loaded only on a person's action, opened long after the reload: still missing in the new build
+    expect(reloadForStaleBuild(part(), { now: 1_000_000 + 10 * RELOAD_WINDOW_MS, storage, reload })).toBe(false);
+    expect(reload).toHaveBeenCalledTimes(1);
+    // another part (the next new build's file) still reloads once
+    expect(reloadForStaleBuild(failed(new Error("Failed to fetch dynamically imported module: /assets/Placement-b2.js")),
+      { now: 1_000_000 + 20 * RELOAD_WINDOW_MS, storage, reload })).toBe(true);
+    confirmStaleBuildReload(storage);
+    expect(reload).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(storage.getItem(PARTS_KEY) ?? "[]")).toHaveLength(2);
   });
+
+  it("lets a part reload the tab once more when the reload did not happen (the person stayed on the page; review)", () => {
+    const reload = vi.fn();
+    const storage = memory();
+    const part = () => failed(new Error("Placement-a1.js"));
+    expect(reloadForStaleBuild(part(), { now: 1_000_000, storage, reload })).toBe(true);
+    expect(storage.getItem(PENDING_KEY)).toBe("Placement-a1.js");
+    expect(storage.getItem(PARTS_KEY)).toBeNull();  // not yet: the page is still the old one
+    expect(reloadForStaleBuild(part(), { now: 1_000_000 + RELOAD_WINDOW_MS - 1, storage, reload })).toBe(false);
+    expect(reloadForStaleBuild(part(), { now: 1_000_000 + RELOAD_WINDOW_MS, storage, reload })).toBe(true);
+    expect(reload).toHaveBeenCalledTimes(2);
+  });
+
+  it("notes nothing at start without a reload, and says why when it cannot note the part (review)", () => {
+    const storage = memory({ [PARTS_KEY]: JSON.stringify(["old"]) });
+    confirmStaleBuildReload(storage);
+    expect(storage.getItem(PARTS_KEY)).toBe(JSON.stringify(["old"]));
+    const full = { ...memory({ [PENDING_KEY]: "p" }), setItem: () => { throw new DOMException("full", "QuotaExceededError"); } };
+    expect(() => confirmStaleBuildReload(full as Storage)).not.toThrow();
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("could not be noted"), expect.any(DOMException));
+  });
+
+  it("keeps only the latest parts", () => {
+    const reload = vi.fn();
+    const storage = memory({ [PARTS_KEY]: JSON.stringify(Array.from({ length: 25 }, (_, i) => `part-${i}`)) });
+    expect(reloadForStaleBuild(failed(new Error("new part")), { now: 2_000_000, storage, reload })).toBe(true);
+    confirmStaleBuildReload(storage);
+    const kept = JSON.parse(storage.getItem(PARTS_KEY) ?? "[]") as string[];
+    expect(kept).toHaveLength(20);
+    expect(kept.at(-1)).toBe("new part");
+  });
+
+  it.each([["not JSON", "not json"], ["not a list", "{}"], ["a text", '"Placement-a1.js"']])(
+    "reads a damaged list (%s) as empty, so the tab reloads once and writes a whole one (review)", (_, raw) => {
+      const reload = vi.fn();
+      const storage = memory({ [PARTS_KEY]: raw });
+      expect(reloadForStaleBuild(failed(new Error("Placement-a1.js")), { now: 1_000_000, storage, reload })).toBe(true);
+      confirmStaleBuildReload(storage);
+      expect(JSON.parse(storage.getItem(PARTS_KEY) ?? "")).toEqual(["Placement-a1.js"]);
+    });
+
+  it("keeps only the named parts of a stored list (review)", () => {
+    const reload = vi.fn();
+    const storage = memory({ [PARTS_KEY]: JSON.stringify([1, "old", null, "", { part: "x" }]) });
+    expect(reloadForStaleBuild(failed(new Error("new")), { now: 1_000_000, storage, reload })).toBe(true);
+    confirmStaleBuildReload(storage);
+    expect(JSON.parse(storage.getItem(PARTS_KEY) ?? "")).toEqual(["old", "new"]);
+  });
+
+  it.each([["no payload", null], ["an error without a message", new Error("")]])(
+    "holds a failure that names no part back by the short window alone (%s; review)", (_, payload) => {
+      const reload = vi.fn();
+      const storage = memory();
+      expect(reloadForStaleBuild(failed(payload), { now: 1_000_000, storage, reload })).toBe(true);
+      confirmStaleBuildReload(storage);
+      expect(storage.getItem(PARTS_KEY)).toBeNull();  // an empty name is never kept
+      expect(reloadForStaleBuild(failed(payload), { now: 1_000_000 + RELOAD_WINDOW_MS - 1, storage, reload })).toBe(false);
+      expect(reloadForStaleBuild(failed(payload), { now: 1_000_000 + RELOAD_WINDOW_MS, storage, reload })).toBe(true);
+      expect(reload).toHaveBeenCalledTimes(2);
+    });
 
   it("does not reload, nor throw, when the browser refuses the tab's storage itself (review)", () => {
     vi.spyOn(window, "sessionStorage", "get").mockImplementation(() => { throw new DOMException("blocked", "SecurityError"); });
     const reload = vi.fn();
     expect(reloadForStaleBuild(failed(), { now: 1_000_000, reload })).toBe(false);
     expect(reload).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("cannot be used"), expect.any(DOMException));  // 319
   });
 
   it("is answered on the window's event once installed, and no more once removed", () => {
@@ -76,8 +158,11 @@ describe("a part file that cannot be loaded", () => {
     const stop = installStaleBuildReload(window, { storage, reload });
     window.dispatchEvent(failed());
     expect(reload).toHaveBeenCalledTimes(1);
+    expect(storage.getItem(RELOAD_KEY)).not.toBeNull();  // 319 (T-uto-318): the storage it was given, not the tab's
     stop();
-    storage.removeItem(RELOAD_KEY);  // review: past the loop guard, so only a listener left behind could answer
+    installStaleBuildReload(window, { storage, reload })();  // the new page installs it again and notes the part
+    expect(JSON.parse(storage.getItem(PARTS_KEY) ?? "[]")).toEqual(["404 invented"]);
+    storage.clear();  // review: past both loop guards, so only a listener left behind could answer
     window.dispatchEvent(failed());
     expect(reload).toHaveBeenCalledTimes(1);
   });

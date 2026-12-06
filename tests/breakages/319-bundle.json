@@ -1,0 +1,49 @@
+{
+ "meta": {
+  "stage": "319",
+  "branch": "bundle-319",
+  "note": "A number printed with a leading zero is never an amount's source location; the 318 leftovers are in the 318 kit."
+ },
+ "breakages": [
+  {
+   "id": "zero-led-money-off",
+   "file": "jav/ai/grounding.py",
+   "old": "    return None if _ZERO_LED.match(text) else normalize_money(text)",
+   "new": "    return normalize_money(text)",
+   "tests": [
+    "tests/test_grounding.py"
+   ],
+   "why": "an account number's or an IBAN's group is not the source location of an amount"
+  },
+  {
+   "id": "zero-led-any-zero",
+   "file": "jav/ai/grounding.py",
+   "old": "_ZERO_LED = re.compile(r\"^[^\\d.,]*0\\d\")",
+   "new": "_ZERO_LED = re.compile(r\".*0\\d\")",
+   "tests": [
+    "tests/test_grounding.py"
+   ],
+   "why": "only the first number's leading zero counts, so \"10 000\" and \"0,00\" are still amounts"
+  },
+  {
+   "id": "zero-led-not-at-start",
+   "file": "jav/ai/grounding.py",
+   "old": "_ZERO_LED = re.compile(r\"^[^\\d.,]*0\\d\")",
+   "new": "_ZERO_LED = re.compile(r\"^0\\d\")",
+   "tests": [
+    "tests/test_grounding.py"
+   ],
+   "why": "a zero-led number after a sign (\"#0012\", an item's number) is caught too"
+  },
+  {
+   "id": "zero-led-skips-separator",
+   "file": "jav/ai/grounding.py",
+   "old": "_ZERO_LED = re.compile(r\"^[^\\d.,]*0\\d\")",
+   "new": "_ZERO_LED = re.compile(r\"^\\D*0\\d\")",
+   "tests": [
+    "tests/test_grounding.py"
+   ],
+   "why": "a decimal separator before the zero is not skipped, so \".05\" is still an amount (319 review)"
+  }
+ ]
+}

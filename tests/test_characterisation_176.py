@@ -246,6 +246,9 @@ def test_neither_kind_takes_documents_the_shared_way(db) -> None:
 # category suggestions (the statement's content is the same, its rule fingerprint is not; an approved statement notes
 # the rule change and does not warn, `since_approval`)
 APPROVAL_FINGERPRINT = "f7d1611785a9ec94479211acd8066c751e6662d0964f7ffaf7d6a167ef45df2f"
+# 319 (T-uto-318): the content without the rules it was computed with, so a rule-file change alone re-pins only the
+# fingerprint above and this one stays
+CONTENT_FINGERPRINT = "cd20b99f8fd35f57c8b5233d9a69696afa50fa01d6348f4ecfa4b409b7a5a009"
 
 
 def test_the_statement_a_reconciliation_approves_has_this_fingerprint(db) -> None:
@@ -256,3 +259,4 @@ def test_the_statement_a_reconciliation_approves_has_this_fingerprint(db) -> Non
                                                                 default=str).encode("utf-8")).hexdigest()
     content["package"]["id"] = "wp-000000000000"
     assert rs.fingerprint(content) == APPROVAL_FINGERPRINT, json.dumps(content, ensure_ascii=False, indent=1)
+    assert rs.content_fingerprint(content) == CONTENT_FINGERPRINT, "content: " + rs.content_fingerprint(content)

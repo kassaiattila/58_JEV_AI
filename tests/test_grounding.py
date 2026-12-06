@@ -59,6 +59,32 @@ def test_part_of_a_bigger_number_is_not_a_match():
     assert grounding.locate_value(layer, "money", "700", field="gross_total")["status"] == "not_found"
 
 
+def test_a_group_of_an_account_number_is_not_an_amount():
+    """319 (the 153 audit's zero amount): an amount corrected to 0 was located on an account number's
+    "00000000" group, and an IBAN's "0000" groups, a "0123" group or an item's "#0012" read as amounts too; an amount
+    is never printed with a leading zero."""
+    layer = layer_of([
+        [("Bankszamla:", 20), ("11773016-", 110), ("01234567-", 180), ("00000000", 250)],
+        [("IBAN:", 20), ("HU42", 110), ("1177", 140), ("3016", 170), ("0000", 200), ("0000", 230), ("0123", 260)],
+        [("Tetel", 20), ("#0012", 110)],  # an item's number after a sign
+        [("Brutto:", 20), ("12", 200), ("700", 218), ("Ft", 242)],
+    ])
+    for value in (0, "0", "0,00", "123", "12"):
+        assert grounding.locate_value(layer, "money", value, field="gross_total")["status"] == "not_found", value
+        assert not grounding.printed(layer, "money", value), value
+    printed = layer_of([[("Fizetendo:", 20), ("0", 200), ("Ft", 212)], [("Kedvezmeny:", 20), ("-0,50", 200)],
+                        [("Egyenleg:", 20), ("0,00", 200)], [("Brutto:", 20), ("10", 200), ("000", 218)]])
+    assert printed is not None
+    assert grounding.locate_value(printed, "money", 0)["quote"] == "0"  # the first in reading order
+    assert grounding.search(printed, "money", "-0.50")[0][0].text == "-0,50"
+    assert [w.text for w in grounding.search(printed, "money", "10000")[0]] == ["10", "000"]
+    assert len(grounding.search(printed, "money", "0")) == 2  # "0" and "0,00"; not the "000" of "10 000"
+    cents = layer_of([[("Dij:", 20), ("$.05", 200)], [("Kerekites:", 20), (".07", 200)]])  # below one, without its zero
+    assert cents is not None
+    assert grounding.search(cents, "money", "0.05")[0][0].text == "$.05"
+    assert grounding.search(cents, "money", "0.07")[0][0].text == ".07"
+
+
 def test_name_wrapped_to_two_lines_is_found():
     layer = layer_of([[("Elado:", 20), ("Minta", 80), ("Kereskedelmi", 116)], [("Korlatolt", 80), ("Kft.", 140)]])
     r = grounding.locate_value(layer, "name", "Minta Kereskedelmi Korlatolt Kft.", field="supplier_name")

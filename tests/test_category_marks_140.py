@@ -21,7 +21,7 @@ db = p131.db
     ("Átváltás", "own_transfer"), ("ATVALTAS", "own_transfer"), ("Feltöltés", "own_transfer"), ("ATM", "cash"),
     ("Egyéb", None), ("Kereskedő", None), ("Kártya Használat", None), ("ATM díj visszatérítés", None), (None, None), ("", None),
     # 318 (F-erste-dij-kamat-kategoria): a bank's own kinds of a fee or interest line, as the Erste export names them
-    ("HAVI SZÁMLAVEZETÉSI DÍJ", "fee"), ("Átutalás jutaléka", "fee"), ("KAMAT", "fee"),
+    ("HAVI SZÁMLAVEZETÉSI DÍJ", "fee"), ("Átutalás jutaléka", "fee"), ("KAMAT", "fee"), ("Jutaléka", "fee"),
     ("Kamatmentes vásárlás", None), ("HAVI SZÁMLAVEZETÉSI DÍJ VISSZATÉRÍTÉS", None), ("jutalék", None),
     ("Betéti kamat", None), ("Ügynökjutaléka", None), ("Nem havi számlavezetési díj", None),  # review: the start too
 ])

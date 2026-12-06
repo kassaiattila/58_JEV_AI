@@ -8,8 +8,8 @@
   {
    "id": "stale-build-loop-guard",
    "file": "ui/src/staleBuild.ts",
-   "old": "  if (store === null || last === null || now - last < RELOAD_WINDOW_MS) return false;",
-   "new": "  if (store === null || last === null) return false;",
+   "old": "  if (store === null || seen === null || now - seen.last < RELOAD_WINDOW_MS || seen.parts.includes(part)) {",
+   "new": "  if (store === null || seen === null || seen.parts.includes(part)) {",
    "tests": [
     "ui/src/staleBuild318.test.tsx"
    ],
@@ -18,8 +18,8 @@
   {
    "id": "stale-build-no-storage",
    "file": "ui/src/staleBuild.ts",
-   "old": "    return null; // a private window without storage",
-   "new": "    return 0; // a private window without storage",
+   "old": "    console.warn(\"the tab's own storage cannot be read, so a part that cannot be loaded does not reload the tab\", e);\n    return null;",
+   "new": "    console.warn(\"the tab's own storage cannot be read, so a part that cannot be loaded does not reload the tab\", e);\n    return { last: 0, parts: [] };",
    "tests": [
     "ui/src/staleBuild318.test.tsx"
    ],
@@ -48,8 +48,8 @@
   {
    "id": "stale-build-blocked-storage",
    "file": "ui/src/staleBuild.ts",
-   "old": "    return null; // the tab cannot tell a loop, so it does not reload by itself",
-   "new": "    return window.localStorage; // the tab cannot tell a loop, so it does not reload by itself",
+   "old": "    console.warn(\"the tab's own storage cannot be used, so a part that cannot be loaded does not reload the tab\", e);\n    return null;",
+   "new": "    console.warn(\"the tab's own storage cannot be used, so a part that cannot be loaded does not reload the tab\", e);\n    return window.localStorage;",
    "tests": [
     "ui/src/staleBuild318.test.tsx"
    ],
@@ -125,6 +125,66 @@
     "tests/test_select_keys_231.py"
    ],
    "why": "a G-only pack's golden case changes no S path pin"
+  },
+  {
+   "id": "stale-build-same-part-later",
+   "file": "ui/src/staleBuild.ts",
+   "old": "  if (store === null || seen === null || now - seen.last < RELOAD_WINDOW_MS || seen.parts.includes(part)) {",
+   "new": "  if (store === null || seen === null || now - seen.last < RELOAD_WINDOW_MS) {",
+   "tests": [
+    "ui/src/staleBuild318.test.tsx"
+   ],
+   "why": "the same part failing again later does not reload the tab twice (319)"
+  },
+  {
+   "id": "stale-build-parts-kept",
+   "file": "ui/src/staleBuild.ts",
+   "old": "    store.setItem(PARTS_KEY, JSON.stringify([...parts, pending].slice(-PARTS_KEPT)));",
+   "new": "    store.setItem(PARTS_KEY, JSON.stringify([...parts, pending]));",
+   "tests": [
+    "ui/src/staleBuild318.test.tsx"
+   ],
+   "why": "only the latest parts are kept (319)"
+  },
+  {
+   "id": "stale-build-empty-part-kept",
+   "file": "ui/src/staleBuild.ts",
+   "old": "    if (pending === \"\") return;",
+   "new": "    if (pending === \"nothing\") return;",
+   "tests": [
+    "ui/src/staleBuild318.test.tsx"
+   ],
+   "why": "a failure that names no part is held back by the short window alone, never for good (319 review)"
+  },
+  {
+   "id": "stale-build-damaged-list",
+   "file": "ui/src/staleBuild.ts",
+   "old": "  return Array.isArray(parts) ? parts.filter((p): p is string => typeof p === \"string\" && p !== \"\") : [];",
+   "new": "  return parts as string[];",
+   "tests": [
+    "ui/src/staleBuild318.test.tsx"
+   ],
+   "why": "a stored list that is not a list, or holds other things, is read as its named parts (319 review)"
+  },
+  {
+   "id": "stale-build-noted-before-reload",
+   "file": "ui/src/staleBuild.ts",
+   "old": "    store.setItem(PENDING_KEY, part);",
+   "new": "    store.setItem(PARTS_KEY, JSON.stringify([...seen.parts, part]));",
+   "tests": [
+    "ui/src/staleBuild318.test.tsx"
+   ],
+   "why": "a part joins the never-again list only once the reload happened, so a cancelled reload may come again (319 review)"
+  },
+  {
+   "id": "stale-build-not-confirmed-at-start",
+   "file": "ui/src/staleBuild.ts",
+   "old": "  confirmStaleBuildReload(storage);\n  const handler",
+   "new": "  const handler",
+   "tests": [
+    "ui/src/staleBuild318.test.tsx"
+   ],
+   "why": "the interface's start notes the part the tab reloaded for (319 review)"
   }
  ]
 }

@@ -50,10 +50,20 @@ def _squash(text: str) -> str:
     return re.sub(r"\s+", "", text).casefold().strip(_EDGE_PUNCT)
 
 
+# 319 (the 153 audit's zero amount): an amount is never printed with a leading zero, but a group of an
+# account number or an IBAN is ("00000000", "0000", "0123"); read as money, such a group was the source location of an
+# amount corrected to 0. A decimal separator before the zero is not skipped: ".05" is an amount below one
+_ZERO_LED = re.compile(r"^[^\d.,]*0\d")
+
+
+def _money(text: str) -> Decimal | None:
+    return None if _ZERO_LED.match(text) else normalize_money(text)
+
+
 def _canon_fn(kind: str) -> Callable[[str], Any]:
     """The comparable form of a value by the field's kind (None = cannot be interpreted)."""
     if kind == "money":
-        return lambda s: normalize_money(s)
+        return _money
     if kind == "date":
         return lambda s: normalize_date(s)
     if kind == "tax_id":
