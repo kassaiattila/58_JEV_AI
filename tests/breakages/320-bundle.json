@@ -1,0 +1,190 @@
+{
+ "meta": {
+  "stage": "320",
+  "branch": "pdf-split-320",
+  "note": "The batch scan split: a part's bytes, the plan's checks, a split original out of the runs and the results, the suggestion at intake behind the runs, and the panel's parts."
+ },
+ "breakages": [
+  {
+   "id": "part-id-not-settled",
+   "file": "jav/documents/page_split.py",
+   "old": "    out = _FILE_ID.sub(b\"/ID[<\" + ident + b\"><\" + ident + b\">]\", pdf)",
+   "new": "    out = pdf",
+   "tests": [
+    "tests/test_page_split_320.py"
+   ],
+   "why": "the same pages always give the same part, byte for byte"
+  },
+  {
+   "id": "plan-gap-allowed",
+   "file": "jav/app/item_split.py",
+   "old": "        if part[-1] - part[0] != len(part) - 1:",
+   "new": "        if False:",
+   "tests": [
+    "tests/test_item_split_320.py"
+   ],
+   "why": "a part is a run of pages that follow one another"
+  },
+  {
+   "id": "plan-overlap-allowed",
+   "file": "jav/app/item_split.py",
+   "old": "    if any(b[0] <= a[-1] for a, b in zip(parts, parts[1:])):",
+   "new": "    if False:",
+   "tests": [
+    "tests/test_item_split_320.py"
+   ],
+   "why": "the parts are in page order, without overlap"
+  },
+  {
+   "id": "plan-nothing-to-split",
+   "file": "jav/app/item_split.py",
+   "old": "    if len(parts) == 1 and not left:",
+   "new": "    if False:",
+   "tests": [
+    "tests/test_item_split_320.py"
+   ],
+   "why": "a plan that keeps every page in one part changes nothing and is refused"
+  },
+  {
+   "id": "left-out-without-reason",
+   "file": "jav/app/item_split.py",
+   "old": "    if any(not reason for reason in left.values()):",
+   "new": "    if False:",
+   "tests": [
+    "tests/test_item_split_320.py"
+   ],
+   "why": "a page left out needs its reason"
+  },
+  {
+   "id": "part-split-again",
+   "file": "jav/app/item_split.py",
+   "old": "    if item_id in parts_of(wp_id):",
+   "new": "    if False:",
+   "tests": [
+    "tests/test_item_split_320.py"
+   ],
+   "why": "a part is split through its original"
+  },
+  {
+   "id": "same-split-written-again",
+   "file": "jav/app/item_split.py",
+   "old": "        return wp  # the same split again: nothing changes",
+   "new": "        pass",
+   "tests": [
+    "tests/test_item_split_320.py"
+   ],
+   "why": "the same plan again changes nothing (no new revision or version)"
+  },
+  {
+   "id": "old-parts-kept",
+   "file": "jav/app/item_split.py",
+   "old": "                gone = [p[\"item_id\"] for p in current[\"parts\"] if p[\"item_id\"] not in set(digests)]",
+   "new": "                gone = []",
+   "tests": [
+    "tests/test_item_split_320.py"
+   ],
+   "why": "a split made again removes the parts no longer in use"
+  },
+  {
+   "id": "original-not-marked",
+   "file": "jav/app/item_split.py",
+   "old": "            work.mark_split(c, wp_id, item_id, rev)",
+   "new": "            pass",
+   "tests": [
+    "tests/test_item_split_320.py",
+    "tests/test_item_split_service_320.py"
+   ],
+   "why": "a split original is marked, so no run reads it and its result does not count"
+  },
+  {
+   "id": "undo-keeps-mark",
+   "file": "jav/app/item_split.py",
+   "old": "        work.mark_split(c, wp_id, item_id, None)",
+   "new": "        pass",
+   "tests": [
+    "tests/test_item_split_320.py"
+   ],
+   "why": "an undone split's original is processed and counted again"
+  },
+  {
+   "id": "runs-read-original",
+   "file": "jav/app/item_split.py",
+   "old": "    return {**wp, \"items\": [i for i in wp[\"items\"] if not i.get(\"split_revision\")]}",
+   "new": "    return wp",
+   "tests": [
+    "tests/test_item_split_320.py"
+   ],
+   "why": "a run's input leaves out a split original"
+  },
+  {
+   "id": "old-result-counts",
+   "file": "jav/app/package_result.py",
+   "old": "        AND (wi.removed_revision IS NOT NULL OR wi.split_revision IS NOT NULL)){only})",
+   "new": "        AND wi.removed_revision IS NOT NULL){only})",
+   "tests": [
+    "tests/test_item_split_320.py"
+   ],
+   "why": "a result made before the split no longer counts"
+  },
+  {
+   "id": "released-with-run",
+   "file": "jav/app/work_runs.py",
+   "old": "                                               \" AND (removed_revision IS NOT NULL OR split_revision IS NOT NULL)\",",
+   "new": "                                               \" AND removed_revision IS NOT NULL\",",
+   "tests": [
+    "tests/test_item_split_320.py"
+   ],
+   "why": "a run not yet approved leaves a split original out of its release"
+  },
+  {
+   "id": "parts-queued",
+   "file": "jav/app/split_suggestions.py",
+   "old": "        skip = set(item_split.parts_of(wp_id)) | set(item_split.active(wp_id))",
+   "new": "        skip = set()",
+   "tests": [
+    "tests/test_split_suggestions_320.py"
+   ],
+   "why": "a split's parts get no suggestion of their own"
+  },
+  {
+   "id": "read-again",
+   "file": "jav/app/split_suggestions.py",
+   "old": "    if kept is None or kept[\"state\"] not in FINISHED:",
+   "new": "    if True:",
+   "tests": [
+    "tests/test_split_suggestions_320.py"
+   ],
+   "why": "a content with a kept suggestion is not read again"
+  },
+  {
+   "id": "background-first",
+   "file": "jav/runtime/worker.py",
+   "old": "    if job is None and (later := tuple(k.kind for k in known if k.background)):",
+   "new": "    if False and (later := tuple(k.kind for k in known if k.background)):",
+   "tests": [
+    "tests/test_split_suggestions_320.py"
+   ],
+   "why": "the worker takes a suggestion only when no other job is waiting"
+  },
+  {
+   "id": "ui-left-out-joins",
+   "file": "ui/src/logic/splitPlan.ts",
+   "old": "    if (page in plan.leftOut) {",
+   "new": "    if (false) {",
+   "tests": [
+    "ui/src/splitPanel320.test.tsx"
+   ],
+   "why": "a left-out page goes into no part and ends the part before it"
+  },
+  {
+   "id": "ui-start-ignored",
+   "file": "ui/src/logic/splitPlan.ts",
+   "old": "    if (plan.starts.has(page) && current.length) {",
+   "new": "    if (false) {",
+   "tests": [
+    "ui/src/splitPanel320.test.tsx"
+   ],
+   "why": "a page marked as a new document's start begins a part"
+  }
+ ]
+}
