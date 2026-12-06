@@ -23,6 +23,7 @@ undone split's original is processed again.
 from __future__ import annotations
 
 import json
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -103,9 +104,25 @@ def _no_stale_part(c: Any, wp_id: str, ids: list[str]) -> None:
                         name=Path(row["source_path"]).name if row else refused[0][:12])
 
 
+def _forget_batch(c: Any, wp_id: str) -> None:
+    """A batch being deleted (it has no run, or it could only be hidden) takes its splits' records with it."""
+    c.execute("DELETE FROM item_splits WHERE workpackage_id=?", (wp_id,))
+
+
+def _remove_parts(wp_id: str, _items: list[dict[str, Any]]) -> None:
+    """After a batch is deleted, its parts' folder beside the store goes too (its items no longer refer to it)."""
+    root = (store.current_path().parent / "split-parts").resolve()
+    folder = (root / wp_id).resolve()
+    if folder.parent == root and folder.is_dir():
+        shutil.rmtree(folder)
+
+
 def register() -> None:
-    """The split's registration (`jav.app.registrations`): the check of an item about to be back in its batch."""
+    """The split's registration (`jav.app.registrations`): the check of an item about to be back in its batch, and a
+    deleted batch's split records and parts' folder going with it."""
     work.register_restore_guard(_no_stale_part)
+    work.register_delete_guard(_forget_batch)
+    work.after_delete(_remove_parts)
 
 
 def parts_of(wp_id: str) -> dict[str, dict[str, Any]]:

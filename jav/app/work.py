@@ -435,6 +435,14 @@ def after_add(hook: Callable[[str, list[dict[str, Any]]], None]) -> None:
 
 _AFTER_RESTORE: list[Callable[[str, list[dict[str, Any]]], None]] = []
 _RESTORE_GUARDS: list[Callable[[sqlite3.Connection, str, list[str]], None]] = []
+_AFTER_DELETE: list[Callable[[str, list[dict[str, Any]]], None]] = []
+
+
+def after_delete(hook: Callable[[str, list[dict[str, Any]]], None]) -> None:
+    """321: registers `hook(wp_id, items)`, called after a package is deleted (its files beside the store go with it);
+    the same hook again is not added twice."""
+    if hook not in _AFTER_DELETE:
+        _AFTER_DELETE.append(hook)
 
 
 def register_restore_guard(fn: Callable[[sqlite3.Connection, str, list[str]], None]) -> None:
@@ -1084,7 +1092,8 @@ def delete_workpackage(wp_id: str, *, actor: identity.Who, expected_revision: in
         if c.execute("SELECT 1 FROM runs WHERE workpackage_id=? LIMIT 1", (wp_id,)).fetchone() is not None:
             raise explained(NotReady, "a work package with runs can only be archived",
                             [{"code": "has_runs", "message": display.text("The batch has runs: it can only be hidden.")}])
-        rows = c.execute("SELECT instance FROM workpackage_items WHERE workpackage_id=?", (wp_id,)).fetchall()
+        rows = c.execute("SELECT item_id, kind, source_path, instance FROM workpackage_items WHERE workpackage_id=?",
+                         (wp_id,)).fetchall()
         pack = logic_packs.of(row["source_kind"])  # 176: an unknown kind is refused, not deleted unguarded
         if pack is not None and pack.delete_guard is not None:  # 131: a reconciliation with decisions is hidden
             pack.delete_guard(c, wp_id)
@@ -1096,3 +1105,5 @@ def delete_workpackage(wp_id: str, *, actor: identity.Who, expected_revision: in
         _event(c, wp_id, "delete", actor, {**dict(row), "items": len(rows)})
         human_tasks.package_deleted(c, wp_id, actor)  # 215
     source_instances.release(r["instance"] for r in rows if r["instance"])
+    _follow_up(_AFTER_DELETE, wp_id, [{"item_id": r["item_id"], "kind": r["kind"], "source_path": r["source_path"]}
+                                      for r in rows])

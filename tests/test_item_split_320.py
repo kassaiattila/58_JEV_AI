@@ -217,3 +217,25 @@ def test_an_unknown_source_an_undo_racing_a_new_split_and_a_too_large_pdf_are_re
     monkeypatch.setattr(work, "max_source_bytes", lambda: 10)
     with pytest.raises(ValueError, match="larger than the input limit"):
         item_split.view(wp["id"], original["item_id"])
+
+
+def test_a_deleted_batch_takes_its_split_records_and_parts_folder_with_it(batch) -> None:
+    wp, original = batch
+    item_split.split_item(wp["id"], original["item_id"], parts=[[1, 2], [3, 4]], expected_revision=wp["revision"],
+                          actor="tester")
+    folder = store.current_path().parent / "split-parts" / wp["id"]
+    assert any(folder.rglob("*.pdf"))
+    work.delete_workpackage(wp["id"], actor="tester")
+    assert not folder.exists()
+    with store.connect() as c:
+        assert c.execute("SELECT COUNT(*) FROM item_splits WHERE workpackage_id=?", (wp["id"],)).fetchone()[0] == 0
+
+
+def test_a_guard_registered_twice_is_asked_once(monkeypatch) -> None:
+    monkeypatch.setattr(work, "_RESTORE_GUARDS", [])
+    monkeypatch.setattr(work, "_AFTER_DELETE", [])
+    for _ in range(2):
+        work.register_restore_guard(item_split._no_stale_part)
+        work.after_delete(item_split._remove_parts)
+    assert work._RESTORE_GUARDS == [item_split._no_stale_part]
+    assert work._AFTER_DELETE == [item_split._remove_parts]

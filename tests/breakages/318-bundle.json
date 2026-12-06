@@ -159,7 +159,7 @@
   {
    "id": "stale-build-damaged-list",
    "file": "ui/src/staleBuild.ts",
-   "old": "  return Array.isArray(parts) ? parts.filter((p): p is string => typeof p === \"string\" && p !== \"\") : [];",
+   "old": "  return parts.filter((p): p is string => typeof p === \"string\" && p !== \"\");",
    "new": "  return parts as string[];",
    "tests": [
     "ui/src/staleBuild318.test.tsx"

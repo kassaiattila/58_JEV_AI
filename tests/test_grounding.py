@@ -83,6 +83,20 @@ def test_a_group_of_an_account_number_is_not_an_amount():
     assert cents is not None
     assert grounding.search(cents, "money", "0.05")[0][0].text == "$.05"
     assert grounding.search(cents, "money", "0.07")[0][0].text == ".07"
+    comma = layer_of([[("Dij:", 20), (",05", 200)]])  # 321 (T-uto-319): the decimal comma's branch too
+    assert comma is not None
+    assert grounding.search(comma, "money", "0.05")[0][0].text == ",05"
+
+
+def test_a_label_s_dot_before_a_zero_led_group_does_not_make_it_an_amount():
+    """321 (T-uto-319, failures F4): a label ending with a dot or a comma right before an all-zero group ("sz. 0000")
+    read as ".0000", so 0 found its source there; a separator followed by no digit is skipped like any other sign."""
+    layer = layer_of([[("Bankszamla", 20), ("sz.", 100), ("0000", 130)], [("Ugyfel", 20), ("az.,", 100), ("0012", 140)]])
+    for value in (0, "0", "12"):
+        assert grounding.locate_value(layer, "money", value, field="gross_total")["status"] == "not_found", value
+    printed = layer_of([[("Bankszamla", 20), ("sz.", 100), ("0000", 130)], [("Fizetendo:", 20), ("0", 200)]])
+    assert printed is not None
+    assert [[w.text for w in hit] for hit in grounding.search(printed, "money", "0")] == [["0"]]
 
 
 def test_name_wrapped_to_two_lines_is_found():

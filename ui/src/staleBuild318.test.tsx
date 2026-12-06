@@ -124,6 +124,24 @@ describe("a part file that cannot be loaded", () => {
       expect(JSON.parse(storage.getItem(PARTS_KEY) ?? "")).toEqual(["Placement-a1.js"]);
     });
 
+  it.each([["not JSON", "not json", "is damaged"], ["JSON but no list", JSON.stringify({ part: "x" }), "is not a list"]])(
+    "reads a stored list that is %s as empty, and says so (321, T-uto-319)", (_, raw, said) => {
+      const storage = memory({ [PARTS_KEY]: raw, [PENDING_KEY]: "new" });
+      confirmStaleBuildReload(storage);
+      expect(JSON.parse(storage.getItem(PARTS_KEY) ?? "")).toEqual(["new"]);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining(said), expect.anything());
+    });
+
+  it("forgets the pending part once noted, and notes nothing without the tab's storage (321, T-uto-319)", () => {
+    const storage = memory({ [PENDING_KEY]: "p" });
+    confirmStaleBuildReload(storage);
+    expect(storage.getItem(PENDING_KEY)).toBeNull();
+    expect(JSON.parse(storage.getItem(PARTS_KEY) ?? "")).toEqual(["p"]);
+    vi.spyOn(window, "sessionStorage", "get").mockImplementation(() => { throw new DOMException("blocked", "SecurityError"); });
+    expect(() => confirmStaleBuildReload()).not.toThrow();
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("cannot be used"), expect.any(DOMException));
+  });
+
   it("keeps only the named parts of a stored list (review)", () => {
     const reload = vi.fn();
     const storage = memory({ [PARTS_KEY]: JSON.stringify([1, "old", null, "", { part: "x" }]) });

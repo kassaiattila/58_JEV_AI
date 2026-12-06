@@ -263,7 +263,7 @@ from jav.app import registrations
 registrations.load_all()
 names = lambda hooks: sorted(f"{h.__module__}.{h.__name__}" for h in hooks)
 print(json.dumps({"add": names(work._AFTER_ADD), "restore": names(work._AFTER_RESTORE),
-                  "guards": names(work._RESTORE_GUARDS)}))
+                  "guards": names(work._RESTORE_GUARDS), "deleted": names(work._AFTER_DELETE)}))
 """
 
 
@@ -279,6 +279,7 @@ def test_a_fresh_process_s_registrations_queue_the_suggestion() -> None:
     assert "jav.app.split_suggestions.queue_for" in seen["add"]
     assert "jav.app.split_suggestions.queue_for" in seen["restore"]
     assert seen["guards"] == ["jav.app.item_split._no_stale_part"]  # the split's check of a restored part
+    assert seen["deleted"] == ["jav.app.item_split._remove_parts"]  # a deleted batch's parts' folder goes too
 
 
 def test_a_removed_item_s_job_never_deletes_a_finished_suggestion(db) -> None:
@@ -337,5 +338,5 @@ def test_a_broken_pdf_is_kept_as_failed_by_name(db, caplog) -> None:
     with caplog.at_level(logging.WARNING, logger="jav.app.split_suggestions"):
         assert split_suggestions.process_job(job) == "done"
     kept = split_suggestions.of(wp["items"][0]["item_id"])
-    assert kept["state"] == "failed" and not kept["error"].startswith("unexpected")
+    assert kept["state"] == "failed" and kept["error"].startswith("PdfReaderError")
     assert "no boundary suggestion" in caplog.text

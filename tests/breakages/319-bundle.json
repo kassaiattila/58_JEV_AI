@@ -8,8 +8,8 @@
   {
    "id": "zero-led-money-off",
    "file": "jav/ai/grounding.py",
-   "old": "    return None if _ZERO_LED.match(text) else normalize_money(text)",
-   "new": "    return normalize_money(text)",
+   "old": "    return _ZERO_LED.match(text) is not None",
+   "new": "    return False",
    "tests": [
     "tests/test_grounding.py"
    ],
@@ -18,7 +18,7 @@
   {
    "id": "zero-led-any-zero",
    "file": "jav/ai/grounding.py",
-   "old": "_ZERO_LED = re.compile(r\"^[^\\d.,]*0\\d\")",
+   "old": "_ZERO_LED = re.compile(r\"^(?:[^\\d.,]|[.,](?!\\d))*0\\d\")",
    "new": "_ZERO_LED = re.compile(r\".*0\\d\")",
    "tests": [
     "tests/test_grounding.py"
@@ -28,7 +28,7 @@
   {
    "id": "zero-led-not-at-start",
    "file": "jav/ai/grounding.py",
-   "old": "_ZERO_LED = re.compile(r\"^[^\\d.,]*0\\d\")",
+   "old": "_ZERO_LED = re.compile(r\"^(?:[^\\d.,]|[.,](?!\\d))*0\\d\")",
    "new": "_ZERO_LED = re.compile(r\"^0\\d\")",
    "tests": [
     "tests/test_grounding.py"
@@ -38,7 +38,7 @@
   {
    "id": "zero-led-skips-separator",
    "file": "jav/ai/grounding.py",
-   "old": "_ZERO_LED = re.compile(r\"^[^\\d.,]*0\\d\")",
+   "old": "_ZERO_LED = re.compile(r\"^(?:[^\\d.,]|[.,](?!\\d))*0\\d\")",
    "new": "_ZERO_LED = re.compile(r\"^\\D*0\\d\")",
    "tests": [
     "tests/test_grounding.py"

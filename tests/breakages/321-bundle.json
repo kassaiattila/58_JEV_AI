@@ -1,0 +1,89 @@
+{
+ "meta": {
+  "stage": "321",
+  "branch": "bundle-321",
+  "note": "The 320 and 319 review leftovers: a deleted batch's splits, the stored parts list's log lines, a label's dot before a zero-led group, and the source verification's line search with the leading-zero rule."
+ },
+ "breakages": [
+  {
+   "id": "line-search-takes-zero-group",
+   "file": "jav/ai/jev_verify.py",
+   "old": "                if kind == \"money\" and grounding.zero_led(m.group(1)):  # 321: an account number's group, no amount\n                    continue\n",
+   "new": "",
+   "tests": [
+    "tests/test_evidence_zero_led_321.py"
+   ],
+   "why": "an account number's zero group is no evidence for a zero amount"
+  },
+  {
+   "id": "digit-search-takes-zero-group",
+   "file": "jav/ai/jev_verify.py",
+   "old": "                                            and not (kind == \"money\" and grounding.zero_led(t))\n",
+   "new": "",
+   "tests": [
+    "tests/test_evidence_zero_led_321.py"
+   ],
+   "why": "the digit-exact search takes no zero-led group either"
+  },
+  {
+   "id": "label-dot-not-skipped",
+   "file": "jav/ai/grounding.py",
+   "old": "_ZERO_LED = re.compile(r\"^(?:[^\\d.,]|[.,](?!\\d))*0\\d\")",
+   "new": "_ZERO_LED = re.compile(r\"^[^\\d.,]*0\\d\")",
+   "tests": [
+    "tests/test_grounding.py"
+   ],
+   "why": "a label's dot before a zero-led group does not make it an amount"
+  },
+  {
+   "id": "not-a-list-silent",
+   "file": "ui/src/staleBuild.ts",
+   "old": "    console.warn(\"the tab's list of parts it reloaded for is not a list; it is read as empty\", parts);\n",
+   "new": "",
+   "tests": [
+    "ui/src/staleBuild318.test.tsx"
+   ],
+   "why": "a stored list that is no list says so"
+  },
+  {
+   "id": "pending-kept",
+   "file": "ui/src/staleBuild.ts",
+   "old": "    store.removeItem(PENDING_KEY);\n",
+   "new": "",
+   "tests": [
+    "ui/src/staleBuild318.test.tsx"
+   ],
+   "why": "the pending part is forgotten once noted"
+  },
+  {
+   "id": "deleted-batch-keeps-splits",
+   "file": "jav/app/item_split.py",
+   "old": "    c.execute(\"DELETE FROM item_splits WHERE workpackage_id=?\", (wp_id,))",
+   "new": "    pass",
+   "tests": [
+    "tests/test_item_split_320.py"
+   ],
+   "why": "a deleted batch takes its split records with it"
+  },
+  {
+   "id": "deleted-batch-keeps-parts",
+   "file": "jav/app/work.py",
+   "old": "    _follow_up(_AFTER_DELETE, wp_id, [{\"item_id\": r[\"item_id\"], \"kind\": r[\"kind\"], \"source_path\": r[\"source_path\"]}\n                                      for r in rows])",
+   "new": "",
+   "tests": [
+    "tests/test_item_split_320.py"
+   ],
+   "why": "a deleted batch's parts' folder goes with it"
+  },
+  {
+   "id": "after-delete-twice",
+   "file": "jav/app/work.py",
+   "old": "    if hook not in _AFTER_DELETE:\n        _AFTER_DELETE.append(hook)",
+   "new": "    _AFTER_DELETE.append(hook)",
+   "tests": [
+    "tests/test_item_split_320.py"
+   ],
+   "why": "a hook registered twice is asked once"
+  }
+ ]
+}
