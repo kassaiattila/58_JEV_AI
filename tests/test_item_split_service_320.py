@@ -152,7 +152,9 @@ def test_the_command_line_refuses_conflicting_options(env, capsys) -> None:
         return args.fn(args)
 
     wp_id, item = env["wp"]["id"], env["item"]
-    assert run("wp-split", wp_id, item, "--undo", "--reason", "x", "--parts", "1,2") == 2
     assert run("wp-split", wp_id, item, "--leave-out", "3=blank") == 2
     assert item_split.active(wp_id) == {}
     assert "--leave-out needs --parts" in capsys.readouterr().out
+    assert run("wp-split", wp_id, item, "--parts", "1,2-3") == 0
+    assert run("wp-split", wp_id, item, "--undo", "--reason", "x", "--parts", "1,2") == 2  # which one was meant?
+    assert item_split.active(wp_id)[item]["version"] == 1  # the split stays
