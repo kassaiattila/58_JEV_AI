@@ -55,6 +55,24 @@ def _commit_read_once():
         yield
 
 
+@pytest.fixture(autouse=True)
+def _no_intake_follow_ups(monkeypatch):
+    """320: what other modules do after items are added to a package (`work.after_add`: the batch scan split queues its
+    boundary suggestion of each PDF) stays off, so a test's queue holds only the jobs it made; the tests of a follow-up
+    switch it on with `intake_follow_ups`."""
+    from jav.app import work
+
+    monkeypatch.setattr(work, "_AFTER_ADD", [])
+
+
+@pytest.fixture
+def intake_follow_ups(monkeypatch):
+    """320: the follow-ups after an intake as the service and the worker have them (see `_no_intake_follow_ups`)."""
+    from jav.app import split_suggestions, work
+
+    monkeypatch.setattr(work, "_AFTER_ADD", [split_suggestions.queue_for])
+
+
 @pytest.fixture(autouse=True, scope="session")
 def _no_ops_log(tmp_path_factory):
     with pytest.MonkeyPatch.context() as mp:

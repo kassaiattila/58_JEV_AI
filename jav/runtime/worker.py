@@ -552,6 +552,16 @@ def _recover() -> dict[str, int]:
             "uncertain_marked": uncertain}
 
 
+def claim_next(worker: str, holder: str | None) -> queue.Job | None:
+    """The next job: a run's item or a kind a domain registered; 320: a background kind only when none of those is
+    waiting (`job_kinds.JobKind.background`)."""
+    known = job_kinds.kinds()
+    job = queue.claim(worker, kinds=(work.JOB_KIND, *(k.kind for k in known if not k.background)), holder=holder)
+    if job is None and (later := tuple(k.kind for k in known if k.background)):
+        job = queue.claim(worker, kinds=later, holder=holder)
+    return job
+
+
 def handle(job: queue.Job) -> str:
     """One claimed job carried through: a run's item, or a kind a domain registered (`job_kinds`). 231 (B3): a job
     about a case (its package's id in the payload) runs with the case's own rule values over the rule files."""
@@ -617,7 +627,7 @@ def run_worker(*, once: bool = False, idle_sleep_s: float = 2.0, max_jobs: int |
                     log.exception("%s failed", name)
                     info["errors"] += 1
             try:
-                job = queue.claim(worker, kinds=(work.JOB_KIND, *(k.kind for k in job_kinds.kinds())), holder=holder)
+                job = claim_next(worker, holder)
             except Exception:  # e.g. a store locked for long: wait, then try again
                 log.exception("claim failed")
                 info["errors"] += 1

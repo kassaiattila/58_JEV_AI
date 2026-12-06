@@ -1,0 +1,165 @@
+"""320 (batch scan split): a PDF added to a batch gets the code's boundary suggestion in the background, kept by its
+content; a sure one splits it by itself only when the owner's switch is on; the worker takes these jobs only when no
+run is waiting. Invented PDFs."""
+
+import copy
+import json
+import logging
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from jav.ai import page_boundaries
+from jav.app import item_split, split_suggestions, work
+from jav.core import queue, store
+from jav.runtime import worker
+from tests.pdfgen import write_mixed_pdf, write_text_pdf
+
+
+@pytest.fixture
+def db(tmp_path: Path, intake_follow_ups):
+    with store.use_store(tmp_path / "suggest.sqlite"):
+        yield tmp_path
+
+
+def _jobs() -> list[dict]:
+    with store.connect() as c:
+        return [dict(r) for r in c.execute("SELECT id, kind, dedup_key, payload, status FROM jobs WHERE kind=? ORDER BY id",
+                                           (split_suggestions.JOB_KIND,))]
+
+
+def _two_invoices(path: Path) -> Path:
+    return write_mixed_pdf(path, [("text", ["Page 1 of 1", "INVOICE", "Number: MINTA-001"]),
+                                  ("text", ["Page 1 of 1", "INVOICE", "Number: MINTA-002"])])
+
+
+def _rules(monkeypatch, **changes):
+    conf = copy.deepcopy(page_boundaries.rules())
+    conf.update(changes)
+    monkeypatch.setattr(split_suggestions, "_rules", lambda: conf)
+    return conf
+
+
+def test_a_pdf_added_to_a_batch_is_queued_for_a_suggestion(db) -> None:
+    pdf = _two_invoices(db / "scan.pdf")
+    text = db / "note.txt"
+    text.write_text("a note", encoding="utf-8")
+    wp = work.create_from_files([pdf, text], name="Batch")
+    item = next(i for i in wp["items"] if i["source_path"].endswith(".pdf"))
+    assert [json.loads(j["payload"]) for j in _jobs()] == [{"workpackage_id": wp["id"], "item_id": item["item_id"]}]
+    assert split_suggestions.of(item["item_id"])["state"] == "queued"
+    split_suggestions.queue_for(wp["id"], [item])  # the same item of the same batch: not again
+    assert len(_jobs()) == 1
+
+
+def test_the_suggestion_is_kept_by_the_file_s_content_and_read_once(db, monkeypatch) -> None:
+    wp = work.create_from_files([_two_invoices(db / "scan.pdf")], name="Batch")
+    item = wp["items"][0]
+    kept = split_suggestions.process(wp["id"], item["item_id"])
+    assert kept["state"] == "done" and kept["page_count"] == 2
+    assert kept["suggestion"]["parts"] == [[1], [2]] and kept["suggestion"]["sure"] and kept["suggestion"]["several"]
+    assert kept["rules_version"] == page_boundaries.rules()["meta"]["version"]
+    assert item_split.active(wp["id"]) == {}  # the owner's switch is off: a sure suggestion only signals
+    other = work.create_from_files([_two_invoices(db / "again.pdf")], name="Another batch")
+    assert other["items"][0]["item_id"] == item["item_id"]
+    assert len(_jobs()) == 2 and split_suggestions.of(item["item_id"]) == kept  # queued, still done
+
+    def no_reading(*_a, **_k):
+        raise AssertionError("read again")
+
+    monkeypatch.setattr(split_suggestions, "_read", no_reading)
+    assert split_suggestions.process(other["id"], item["item_id"]) == kept
+
+
+def test_a_single_page_and_a_long_pdf_are_not_read_through(db, monkeypatch) -> None:
+    one = work.create_from_files([write_text_pdf(db / "one.pdf", ["INVOICE"])], name="One")
+    assert split_suggestions.process(one["id"], one["items"][0]["item_id"])["state"] == "single_page"
+    _rules(monkeypatch, max_pages_to_read=1)
+    two = work.create_from_files([_two_invoices(db / "scan.pdf")], name="Two")
+    kept = split_suggestions.process(two["id"], two["items"][0]["item_id"])
+    assert kept["state"] == "too_many_pages" and kept["page_count"] == 2 and kept["suggestion"] is None
+
+
+def test_a_sure_suggestion_splits_by_itself_only_when_switched_on(db, monkeypatch) -> None:
+    _rules(monkeypatch, auto_split=True)
+    wp = work.create_from_files([_two_invoices(db / "scan.pdf")], name="Batch")
+    item = wp["items"][0]
+    split_suggestions.process(wp["id"], item["item_id"])
+    split = item_split.active(wp["id"])[item["item_id"]]
+    assert [p["pages"] for p in split["parts"]] == [[1], [2]]
+    assert split["source"] == "suggestion" and split["rules_version"] == page_boundaries.rules()["meta"]["version"]
+    assert split["created_by"] == split_suggestions.MACHINE.name
+    assert len(_jobs()) == 1  # the parts the split added are not queued for a suggestion of their own
+    split_suggestions.process(wp["id"], item["item_id"])  # a repeated job changes nothing
+    assert item_split.active(wp["id"])[item["item_id"]]["version"] == 1
+
+
+def test_an_unsure_suggestion_is_never_applied(db, monkeypatch) -> None:
+    _rules(monkeypatch, auto_split=True)
+    pdf = write_mixed_pdf(db / "scan.pdf", [("text", ["INVOICE", "Number: MINTA-001"]), ("text", ["more lines"])])
+    wp = work.create_from_files([pdf], name="Batch")
+    kept = split_suggestions.process(wp["id"], wp["items"][0]["item_id"])
+    assert kept["suggestion"]["sure"] is False and item_split.active(wp["id"]) == {}
+
+
+def test_a_removed_item_s_job_does_nothing(db) -> None:
+    wp = work.create_from_files([_two_invoices(db / "scan.pdf")], name="Batch")
+    item = wp["items"][0]
+    work.remove_item(wp["id"], item["item_id"], expected_revision=wp["revision"], actor="tester", reason="wrong file")
+    assert split_suggestions.process(wp["id"], item["item_id"]) is None
+
+
+def test_a_refused_reading_is_kept_as_failed_and_the_job_completes(db, monkeypatch) -> None:
+    from jav.documents.isolated_pdf import PdfReaderLimit
+
+    wp = work.create_from_files([_two_invoices(db / "scan.pdf")], name="Batch")
+    item = wp["items"][0]
+
+    def refused(*_a, **_k):
+        raise PdfReaderLimit("the reader stopped", reason="timeout")
+
+    monkeypatch.setattr(split_suggestions, "_read", refused)
+    job = queue.claim("w1", kinds=(split_suggestions.JOB_KIND,))
+    assert split_suggestions.process_job(job) == "done"
+    kept = split_suggestions.of(item["item_id"])
+    assert kept["state"] == "failed" and kept["error"].startswith("PdfReaderLimit:")
+    again = work.create_from_files([_two_invoices(db / "again.pdf")], name="Again")
+    assert split_suggestions.of(again["items"][0]["item_id"])["state"] == "queued"  # a failed one is tried again
+
+
+def test_a_failing_follow_up_leaves_the_intake_as_it_is(db, monkeypatch, caplog) -> None:
+    def broken(wp_id, items):
+        raise RuntimeError("queue unavailable")
+
+    monkeypatch.setattr(work, "_AFTER_ADD", [broken])
+    with caplog.at_level(logging.WARNING, logger="jav.app.work"):
+        added = work.create_from_files([write_text_pdf(db / "late.pdf", ["LETTER"])], name="Late")
+    assert len(added["items"]) == 1
+    assert "queue unavailable" in caplog.text
+
+
+def test_a_suggestion_made_with_other_rules_counts_as_missing(db, monkeypatch) -> None:
+    wp = work.create_from_files([_two_invoices(db / "scan.pdf")], name="Batch")
+    sha = wp["items"][0]["item_id"]
+    split_suggestions.process(wp["id"], sha)
+    conf = _rules(monkeypatch)
+    conf["meta"] = {**conf["meta"], "version": "9.9.9"}
+    assert split_suggestions.of(sha) is None
+
+
+def test_the_worker_takes_a_suggestion_only_when_no_other_job_is_waiting(db) -> None:
+    wp = work.create_from_files([_two_invoices(db / "scan.pdf")], name="Batch")
+    first = _jobs()[0]
+    other = queue.enqueue(work.JOB_KIND, run_id="run-x", payload={"run_id": "run-x", "item_id": "i"})
+    assert other.id > first["id"]  # queued later, still claimed first
+    assert worker.claim_next("w1", None).id == other.id
+    taken = worker.claim_next("w1", None)
+    assert taken.id == first["id"] and taken.kind == split_suggestions.JOB_KIND
+    assert worker.handle(taken) == "done"
+    assert split_suggestions.of(wp["items"][0]["item_id"])["state"] == "done"
+
+
+def test_abandon_keeps_the_reason(db) -> None:
+    split_suggestions.abandon(SimpleNamespace(payload={"item_id": "a" * 64}), "unexpected: boom")
+    assert split_suggestions.of("a" * 64)["error"] == "unexpected: boom"

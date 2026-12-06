@@ -40,7 +40,8 @@ _loading = False
 DECISION_POINT_MODULES = ("jav.flows.flow_detect", "jav.ai.policy", "jav.documents.ocr")
 # 229 (MD1): the application modules that register log events, sources of the day's work and decision kinds on import;
 # loaded first, so a domain's entry finds the shared one it is placed by (until 229 the activity registry named them)
-ACTIVITY_MODULES = ("jav.app.work", "jav.app.package_release", "jav.app.workflows", "jav.app.activity", "jav.app.corrections")
+ACTIVITY_MODULES = ("jav.app.work", "jav.app.package_release", "jav.app.workflows", "jav.app.activity", "jav.app.corrections",
+                    "jav.app.item_split", "jav.app.split_suggestions")  # 320: the batch scan split's log, decisions, intake
 
 
 def order(domains: list[Any]) -> list[Callable[[], None]]:

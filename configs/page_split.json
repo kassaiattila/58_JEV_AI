@@ -1,9 +1,14 @@
 {
  "meta": {
   "name": "page_split",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "The batch scan split's boundary suggestion, read by jav/ai/page_boundaries.py. For each page after the first, the evidence that a new document starts there (a positive weight) or that the page goes on with the one before (a negative weight) is summed; a sum at `boundary_at` or above suggests a boundary, at `strong_at` or above a sure one, and a sum at `continuation_at` or below is a sure continuation. A suggestion is sure only when every page is sure either way and no page is unread. `auto_split`: whether a sure suggestion splits the PDF by itself at intake; off until the owner decides on it with the measured numbers.",
   "changelog": [
+   {
+    "version": "1.1.0",
+    "date": "2026-12-06",
+    "note": "max_pages_to_read: a PDF of more pages is not read through for a suggestion when it is added (a person can still split it)."
+   },
    {
     "version": "1.0.0",
     "date": "2026-12-06",
@@ -42,5 +47,6 @@
  "boundary_at": 2,
  "strong_at": 3,
  "continuation_at": -2,
- "auto_split": false
+ "auto_split": false,
+ "max_pages_to_read": 60
 }
