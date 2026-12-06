@@ -88,6 +88,26 @@ def ever_undone(wp_id: str, item_id: str) -> bool:
                          (wp_id, item_id)).fetchone() is not None
 
 
+def _no_stale_part(c: Any, wp_id: str, ids: list[str]) -> None:
+    """A part of a split no longer in force (undone, or made again without it) is not restored or added again on its
+    own: its pages are the original's or the new parts' now, so they would be processed twice. Splitting the original
+    again brings it back (that intake is the split's own)."""
+    stale: set[str] = set()
+    current: set[str] = set()
+    for r in c.execute("SELECT state, parts FROM item_splits WHERE workpackage_id=?", (wp_id,)):
+        (current if r["state"] == "active" else stale).update(p["item_id"] for p in json.loads(r["parts"]))
+    if refused := [i for i in ids if i in stale - current]:
+        row = c.execute("SELECT source_path FROM workpackage_items WHERE workpackage_id=? AND item_id=?",
+                        (wp_id, refused[0])).fetchone()
+        raise explained(ValueError, "{{name}} is a part of a split no longer in force: split the original again instead",
+                        name=Path(row["source_path"]).name if row else refused[0][:12])
+
+
+def register() -> None:
+    """The split's registration (`jav.app.registrations`): the check of an item about to be back in its batch."""
+    work.register_restore_guard(_no_stale_part)
+
+
 def parts_of(wp_id: str) -> dict[str, dict[str, Any]]:
     """The parts of the batch's splits in force, by fingerprint: their original and pages."""
     return {part["item_id"]: {"original": original, "pages": part["pages"]}
@@ -275,4 +295,4 @@ def undo_split(wp_id: str, item_id: str, *, expected_revision: int, actor: ident
 
 
 __all__ = ["AGAIN_REASON", "DECISION_KIND", "active", "check_plan", "ever_undone", "page_count", "parts_folder",
-           "parts_of", "runnable", "split_item", "undo_split", "view"]
+           "parts_of", "register", "runnable", "split_item", "undo_split", "view"]

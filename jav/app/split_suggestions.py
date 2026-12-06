@@ -198,15 +198,16 @@ def process(wp_id: str, item_id: str) -> dict[str, Any] | None:
 
 
 def process_job(job: Any) -> str:
-    """The worker's job (`process`); it always completes. A PDF the reader refuses, or a file changed or gone, is kept
+    """The worker's job (`process`); it always completes. A PDF the reader refuses (over its limits, or broken), or a
+    file changed or gone, is kept
     as a failed suggestion with its reason (a person can still split it); any other error goes to the worker's safety
     net, which settles it the same way (`abandon`)."""
     from jav.core import queue
-    from jav.documents.isolated_pdf import PdfReaderLimit
+    from jav.documents.isolated_pdf import PdfReaderError, PdfReaderLimit
 
     try:
         process(job.payload["workpackage_id"], job.payload["item_id"])
-    except (PdfReaderLimit, work.RevisionConflict, OSError) as exc:
+    except (PdfReaderLimit, PdfReaderError, work.RevisionConflict, OSError) as exc:
         log.warning("no boundary suggestion for %s: %s: %s", job.payload["item_id"], type(exc).__name__, exc)
         abandon(job, f"{type(exc).__name__}: {exc}")
     return queue.complete(job.id)

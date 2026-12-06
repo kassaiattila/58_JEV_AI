@@ -215,3 +215,53 @@ def test_a_release_after_the_split_holds_the_parts_not_the_original_approved_bef
     version = package_release.release(wp_id, actor="tester", expected_mark=view["mark"])
     released = dict(version["items"])
     assert set(released) == _part_ids(e) and e["scan"] not in released
+
+
+def test_the_backfill_of_a_first_version_leaves_out_an_original_approved_before_its_split(split_env) -> None:
+    e = split_env
+    wp_id = e["wp"]["id"]
+    _processed(wp_id, e["scan"], "run-approved", mode="apply", approved=True)
+    assert [b["workpackage_id"] for b in package_release.backfill(dry_run=True)] == [wp_id]
+    _split(e)
+    assert package_release.backfill(dry_run=True) == []  # nothing approved is left to release: the parts are new
+
+
+@pytest.mark.parametrize("how", ["undone", "made again"])
+def test_a_part_of_a_split_no_longer_in_force_is_never_restored_or_added_again(split_env, how) -> None:
+    e = split_env
+    c, wp_id = e["client"], e["wp"]["id"]
+    first = _split(e)
+    old = next(i for i in first["items"] if i["item_id"] in _part_ids(e) and i["source_path"].endswith("(2-3).pdf"))
+    if how == "undone":
+        _undo(e)
+    else:
+        _split(e, parts=((1,), (2,), (3,)))
+    wp = work.get(wp_id)
+    with pytest.raises(ValueError, match="part of a split no longer in force"):
+        work.restore_item(wp_id, old["item_id"], expected_revision=wp["revision"], actor="tester")
+    r = c.post(f"/api/workpackages/{wp_id}/items/{old['item_id']}/restore", headers=HUMAN,
+               json={"expected_revision": wp["revision"]})
+    assert r.status_code == 422 and "split the original again" in r.text
+    with pytest.raises(ValueError, match="part of a split no longer in force"):  # its file added again by an intake
+        work.add_items(wp_id, [Path(old["source_path"])], kind="document", expected_revision=wp["revision"])
+    assert work.get(wp_id)["revision"] == wp["revision"]  # nothing changed
+    assert old["item_id"] not in {i["item_id"] for i in item_split.runnable(work.get(wp_id))["items"]}
+
+
+def test_a_part_a_person_removed_from_a_split_in_force_can_be_restored(split_env) -> None:
+    e = split_env
+    wp_id = e["wp"]["id"]
+    _split(e)
+    part = sorted(_part_ids(e))[0]
+    wp = work.remove_item(wp_id, part, expected_revision=work.get(wp_id)["revision"], actor="tester", reason="look")
+    work.restore_item(wp_id, part, expected_revision=wp["revision"], actor="tester")
+    assert part in {i["item_id"] for i in item_split.runnable(work.get(wp_id))["items"]}
+
+
+def test_the_same_plan_again_after_an_undo_brings_its_parts_back(split_env) -> None:
+    e = split_env
+    _split(e)
+    parts = _part_ids(e)
+    _undo(e)
+    _split(e)  # the split's own intake: not refused
+    assert _part_ids(e) == parts

@@ -1599,6 +1599,7 @@
   "the plan keeps every page in one part: there is nothing to split": "Minden oldal egy részben maradna: nincs mit szétvágni",
   "this is a part of a split: split its original again instead": "Ez egy szétvágás része: az eredetit vágd szét újra",
   "this item is not split": "Ez a tétel nincs szétvágva",
+  "{{name}} is a part of a split no longer in force: split the original again instead": "{{name}} egy már nem érvényes szétvágás része: helyette vágja szét újra az eredetit",
   "{{name}} is larger than the input limit, so it cannot be split": "{{name}} nagyobb a bemeneti korlátnál, ezért nem vágható szét",
   "the split changed while it was being undone": "A szétvágás közben megváltozott; nézd meg újra",
   "{{name}} changed while it was being added; add it again": "A(z) {{name}} fájl a felvétel közben megváltozott; vedd fel újra",

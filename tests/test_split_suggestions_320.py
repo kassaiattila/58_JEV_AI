@@ -262,7 +262,8 @@ from jav.app import work
 from jav.app import registrations
 registrations.load_all()
 names = lambda hooks: sorted(f"{h.__module__}.{h.__name__}" for h in hooks)
-print(json.dumps({"add": names(work._AFTER_ADD), "restore": names(work._AFTER_RESTORE)}))
+print(json.dumps({"add": names(work._AFTER_ADD), "restore": names(work._AFTER_RESTORE),
+                  "guards": names(work._RESTORE_GUARDS)}))
 """
 
 
@@ -277,6 +278,7 @@ def test_a_fresh_process_s_registrations_queue_the_suggestion() -> None:
     seen = json.loads(out.stdout.strip().splitlines()[-1])
     assert "jav.app.split_suggestions.queue_for" in seen["add"]
     assert "jav.app.split_suggestions.queue_for" in seen["restore"]
+    assert seen["guards"] == ["jav.app.item_split._no_stale_part"]  # the split's check of a restored part
 
 
 def test_a_removed_item_s_job_never_deletes_a_finished_suggestion(db) -> None:
@@ -312,3 +314,28 @@ def test_a_sure_split_that_fails_keeps_the_signal(db, monkeypatch, caplog, error
         kept = split_suggestions.process(wp["id"], wp["items"][0]["item_id"])
     assert kept["state"] == "done" and item_split.active(wp["id"]) == {}
     assert "was not applied" in caplog.text
+
+
+def test_a_removed_item_s_job_keeps_the_wait_while_another_batch_s_job_waits(db) -> None:
+    pdf = _two_invoices(db / "scan.pdf")
+    one = work.create_from_files([pdf], name="One")
+    work.create_from_files([pdf], name="Two")
+    sha = one["items"][0]["item_id"]
+    assert len(_jobs()) == 2 and split_suggestions.of(sha)["state"] == "queued"
+    work.remove_item(one["id"], sha, expected_revision=work.get(one["id"])["revision"], actor="t", reason="wrong")
+    job = queue.claim("w1", kinds=(split_suggestions.JOB_KIND,))
+    assert job.payload["workpackage_id"] == one["id"]
+    assert split_suggestions.process_job(job) == "done"
+    assert split_suggestions.of(sha)["state"] == "queued"  # the other batch's job still reads it
+
+
+def test_a_broken_pdf_is_kept_as_failed_by_name(db, caplog) -> None:
+    broken = db / "broken.pdf"
+    broken.write_bytes(b"%PDF-1.4\nthis is not a PDF body\n%%EOF\n")
+    wp = work.create_from_files([broken], name="Batch")
+    job = queue.claim("w1", kinds=(split_suggestions.JOB_KIND,))
+    with caplog.at_level(logging.WARNING, logger="jav.app.split_suggestions"):
+        assert split_suggestions.process_job(job) == "done"
+    kept = split_suggestions.of(wp["items"][0]["item_id"])
+    assert kept["state"] == "failed" and not kept["error"].startswith("unexpected")
+    assert "no boundary suggestion" in caplog.text

@@ -406,7 +406,10 @@ def add_entries(wp_id: str, entries: list[tuple[Path, str]], *, expected_revisio
                           " source_path=excluded.source_path, parent_item_id=COALESCE(workpackage_items.parent_item_id, excluded.parent_item_id),"
                           " instance=COALESCE(workpackage_items.instance, excluded.instance)",
                           (wp_id, digest, kind, str(p), digest, rev, parents.get(p), instance))
-            if within is not None:
+            if within is None:  # a module's own intake (`within`) restores its own items
+                for guard in _RESTORE_GUARDS:
+                    guard(c, wp_id, [digest for _p, digest, _i, _k in resolved])
+            else:
                 within(c, rev, [digest for _p, digest, _i, _k in resolved])
             if event is not None:
                 _event(c, wp_id, event[0], event[1], event[2])
@@ -431,6 +434,15 @@ def after_add(hook: Callable[[str, list[dict[str, Any]]], None]) -> None:
 
 
 _AFTER_RESTORE: list[Callable[[str, list[dict[str, Any]]], None]] = []
+_RESTORE_GUARDS: list[Callable[[sqlite3.Connection, str, list[str]], None]] = []
+
+
+def register_restore_guard(fn: Callable[[sqlite3.Connection, str, list[str]], None]) -> None:
+    """320: a module whose own rows tie a package's items together checks, inside the change's transaction, the items
+    about to be back in the package (restored, or added again by an intake); it raises a named error to refuse them.
+    The same guard again is not added twice."""
+    if fn not in _RESTORE_GUARDS:
+        _RESTORE_GUARDS.append(fn)
 
 
 def after_restore(hook: Callable[[str, list[dict[str, Any]]], None]) -> None:
@@ -672,6 +684,8 @@ def _restore(wp_id: str, ids: list[str], *, expected_revision: int, actor: ident
             "SELECT item_id FROM workpackage_items WHERE workpackage_id=? AND removed_revision IS NOT NULL", (wp_id,))}
         if missing := [i for i in ids if i not in removed]:
             raise KeyError(missing[0])
+        for guard in _RESTORE_GUARDS:
+            guard(c, wp_id, ids)
         c.executemany("UPDATE workpackage_items SET removed_revision=NULL, removed_at=NULL, removed_by=NULL,"
                       " removed_by_id=NULL, removed_reason=NULL WHERE workpackage_id=? AND item_id=?",
                       [(wp_id, i) for i in ids])
