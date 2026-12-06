@@ -12,10 +12,10 @@ This list shows what each release brought. `v1.0.0` was the first stable version
 
 Two known vulnerabilities in the interface's build tools are fixed, and Python moves to its latest patch release.
 
-- **Interface build tools:** `cross-spawn` 7.1.2 and `minimatch` 11.0.10 (pinned through npm overrides, as before);
-  the dependency audit finds no known vulnerability. The interface itself does not change.
-- **Python:** 3.12.16, the latest patch release of the 3.12 line; the setup guide names it, and the full test suite
-  passed on it.
+- **Interface build tools:** `cross-spawn` 7.1.2 through the lock file, and `minimatch` 11.0.10 through the npm
+  override that already pinned it; the dependency audit finds no known vulnerability. The interface itself does not
+  change.
+- **Python:** 3.12.16, the latest patch release of the 3.12 line, named by the setup guide.
 
 ## v1.98.1 — 2026-12-06
 
