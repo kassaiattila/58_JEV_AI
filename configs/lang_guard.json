@@ -1,9 +1,14 @@
 {
   "meta": {
     "name": "lang_guard",
-    "version": "1.0.201",
+    "version": "1.0.202",
     "description": "Language guard (jav/devtools/lang_guard.py): a ratchet on the number of lines with Hungarian letters per tracked file. A file may not exceed its baseline entry; a file without an entry may not contain any. The baseline only shrinks (lang-guard --update); raising an entry needs lang-guard --accept <path> (document vocabulary, test data). allow: patterns that are never counted (UI translation files).",
     "changelog": [
+      {
+        "version": "1.0.202",
+        "date": "2026-12-06",
+        "note": "baseline: 5716 -> 5719 Hungarian lines in 470 files; accepted: docs/GLOSSARY.md"
+      },
       {
         "version": "1.0.201",
         "date": "2026-12-05",
@@ -1165,7 +1170,7 @@
     "configs/types/viz_szamla.json": 26,
     "configs/types/vizmuvek_szamla.json": 27,
     "docs/BANK_FILES.md": 2,
-    "docs/GLOSSARY.md": 409,
+    "docs/GLOSSARY.md": 412,
     "docs/SECURITY.md": 2,
     "docs/architecture/execution.md": 4,
     "docs/architecture/inputs-and-safeguards.md": 2,
