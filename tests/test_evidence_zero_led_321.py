@@ -34,3 +34,9 @@ def test_a_quantity_keeps_its_own_reading() -> None:
 def test_the_rule_is_the_source_finder_s() -> None:
     assert grounding.zero_led("00000000") and grounding.zero_led("0123") and grounding.zero_led("sz. 0000")
     assert not grounding.zero_led("0") and not grounding.zero_led("0,00") and not grounding.zero_led(",05")
+
+
+def test_the_digit_exact_search_takes_no_zero_led_group_either() -> None:
+    lines = _lines(["Ugyfelkod: 000", "Fizetendo: 12 700 Ft"])
+    assert find_evidence("discount", "0.00", lines, kind="money") == []
+    assert find_evidence("discount", "0.00", _lines(["Kedvezmeny: 0,00 Ft"]), kind="money") == ["L01: Kedvezmeny: 0,00 Ft"]
