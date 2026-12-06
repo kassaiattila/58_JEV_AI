@@ -176,7 +176,9 @@ class Golden:
     - `count()`: its number of cases, without measuring;
     - `measure(options)`: measures it, printing its own report, and returns the `Outcome`;
     - `module`: the module that describes it;
-    - `jev_again` (231, F1): whether it can ask JEV again while keeping the earlier GPT answers (`Options.jev_again`).
+    - `jev_again` (231, F1): whether it can ask JEV again while keeping the earlier GPT answers (`Options.jev_again`);
+    - `suggests` (320): a code-only set that measures how good a suggestion is (the batch scan split's boundaries), so a
+      case it gets wrong is a figure to follow, not a failure of the code (`_exit_code`).
     """
 
     key: str
@@ -188,6 +190,7 @@ class Golden:
     measure: Callable[[Options], Outcome]
     module: str
     jev_again: bool = False
+    suggests: bool = False
 
     def __post_init__(self) -> None:
         if not self.key or any(ch.isspace() for ch in self.key):
@@ -386,9 +389,28 @@ def _measure_quote_requests(options: Options) -> Outcome:
                    unit="judgements")
 
 
+def _split_golden(name: str) -> Golden:
+    """320: a batch scan split's golden set (`jav/evals/split_golden.py`): the code's boundary suggestion against the
+    legacy project's page-level ground truth; code only, always free."""
+    from jav.evals import split_golden
+
+    def count() -> int:
+        return len(split_golden.cases(name))
+
+    def measure(options: Options) -> Outcome:
+        found = split_golden.measure(name)
+        return Outcome(cases=found["cases"], answered=found["read"], right=found["right"], scored=found["read"],
+                       unit="cases", failures=tuple(found["failures"]))
+
+    return Golden(key=f"split:{name}", layer="type", owner="doc_detect", what=split_golden.SETS[name][1], engines=(),
+                  count=count, measure=measure, module="jav.evals.split_golden", suggests=True)
+
+
 FLOW_GOLDENS = (
     Golden(key="types", layer="type", owner="doc_detect", what="the document type recognition on the legacy golden "
            "documents", engines=ENGINES, count=_count_types, measure=_measure_types, module=__name__),
+    _split_golden("composites"),
+    _split_golden("statements"),
     Golden(key="intents", layer="intent", owner="email_intent", what="the email intent on the legacy golden emails",
            engines=ENGINES, count=_count_intents, measure=_measure_intents, module=__name__),
     # 190 (plan 189 A2g): the quote request's invented golden set (configs/golden_quotes.json, jav/evals/evals_quotes.py)
@@ -699,10 +721,12 @@ def unchecked(results: list[Result], *, no_case: bool = True) -> dict[str, list[
 
 
 def _exit_code(results: list[Result]) -> int:
-    """1: a set broke off, or a code-only set got a case wrong (a model's wrong answer is not a failure); 3: a case
+    """1: a set broke off, or a code-only set got a case wrong (a model's wrong answer, or a code-only suggestion's
+    miss, 320, is not a failure); 3: a case
     without a result, so the figures are not comparable; 2: nothing was measured (every set refused or, 303, found no
     case at all, as the type recognition without the legacy project); 0 otherwise."""
-    if any(r.outcome.error or (not r.golden.engines and r.outcome.right < r.outcome.scored) for r in results):
+    if any(r.outcome.error or (not r.golden.engines and not r.golden.suggests and r.outcome.right < r.outcome.scored)
+           for r in results):
         return 1
     if any(r.outcome.without_result for r in results):
         return 3
