@@ -1320,6 +1320,7 @@
   "Mark where a new document starts, or leave a page out.": "Jelöld, hol kezdődik új irat, vagy hagyj ki egy oldalt.",
   "Mark where a new document starts. Every page goes into one part or is left out with its reason; the pages are copied unchanged, and the original stays in the batch without being processed.": "Jelöld, hol kezdődik új irat. Minden oldal egy részbe kerül, vagy okkal kimarad; az oldalak változatlanul másolódnak, az eredeti pedig az iratkötegben marad, de nem dolgozzuk fel.",
   "New document from here": "Innen új irat",
+  "Join to the previous document": "Hozzáfűzés az előző irathoz",
   "No suggestion yet.": "Még nincs határjavaslat.",
   "Pages left out": "Kihagyott oldalak",
   "Split again into {{n}} parts": "Újravágás {{n}} részre",

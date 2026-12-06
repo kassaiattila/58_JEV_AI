@@ -198,7 +198,7 @@ export function PackageItems({ view, adding, onAddingChange, onChanged, pendingA
             <a className="small" href={api.sourceUrl(wp.id, String(row.item_id))} target="_blank" rel="noreferrer">{t("Open document")}</a>
             <a className="small" href={api.sourceUrl(wp.id, String(row.item_id))} download>{t("Download")}</a>
             {/* 320: a PDF can be split into one part per document; a part is split through its original */}
-            {String(row.source_path ?? "").toLowerCase().endsWith(".pdf") && row.split !== "part" ? (
+            {String(row.source_path ?? "").toLowerCase().endsWith(".pdf") && row.split !== "part" && row._pages !== 1 ? (
               <button type="button" className="quiet small-btn" disabled={busy}
                 onClick={() => { setSplitting(String(row.item_id)); setRemoving(null); close(); }}>{t("Split…")}</button>
             ) : null}

@@ -60,10 +60,10 @@ it("the suggestion is the starting point; a boundary and a left-out page change 
   expect(within(panel).getByText(/The suggestion: 2 documents; check the boundaries/)).toBeTruthy();
   expect(within(panel).getByRole("heading", { name: "Document 1 · pages 1–2" })).toBeTruthy();
   expect(within(panel).getByRole("heading", { name: "Document 2 · pages 3–4" })).toBeTruthy();
-  const pressed = within(panel).getAllByRole("button", { name: "New document from here" })
-    .map((b) => b.getAttribute("aria-pressed"));
-  expect(pressed).toEqual(["false", "true", "false"]); // pages 2, 3 and 4 (page 1 always starts one)
-  fireEvent.click(within(panel).getAllByRole("button", { name: "New document from here" })[2]); // page 4 starts one
+  // pages 2 and 4 may start a document; page 3 starts one and may join the one before (page 1 always starts one)
+  expect(within(panel).getAllByRole("button", { name: "New document from here" })).toHaveLength(2);
+  expect(within(panel).getAllByRole("button", { name: "Join to the previous document" })).toHaveLength(1);
+  fireEvent.click(within(panel).getAllByRole("button", { name: "New document from here" })[1]); // page 4 starts one
   fireEvent.click(within(panel).getAllByRole("button", { name: "Leave out" })[1]); // page 2
   const submit = within(panel).getByRole("button", { name: "Split into 3 parts" }) as HTMLButtonElement;
   expect(submit.disabled).toBe(true);
@@ -112,6 +112,7 @@ it("the item list offers the split on a PDF but not on a part, and the tally cou
     { _key: "scan", item_id: "scan", source_path: "C:/in/scan.pdf", name: "scan.pdf", split: "split" },
     { _key: "part", item_id: "part", source_path: "C:/tmp/scan (pages 1-2).pdf", name: "part", split: "part" },
     { _key: "mail", item_id: "mail", source_path: "C:/in/letter.eml", name: "letter.eml", split: null },
+    { _key: "one", item_id: "one", source_path: "C:/in/one.pdf", name: "one.pdf", split: null, _pages: 1 },
   ];
   vi.spyOn(api, "itemSplit").mockResolvedValue(splitView());
   const { container } = render(<PackageItemsPanel view={VIEW} onChanged={() => {}} />);
@@ -119,6 +120,7 @@ it("the item list offers the split on a PDF but not on a part, and the tally cou
   expect(within(screen.getByTestId("row-scan")).getByRole("button", { name: "Split…" })).toBeTruthy();
   expect(within(screen.getByTestId("row-part")).queryByRole("button", { name: "Split…" })).toBeNull();
   expect(within(screen.getByTestId("row-mail")).queryByRole("button", { name: "Split…" })).toBeNull();
+  expect(within(screen.getByTestId("row-one")).queryByRole("button", { name: "Split…" })).toBeNull(); // a single page
   fireEvent.click(within(screen.getByTestId("row-scan")).getByRole("button", { name: "Split…" }));
   expect(await screen.findByRole("form", { name: "Split the PDF" })).toBeTruthy();
 });

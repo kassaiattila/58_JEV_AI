@@ -423,7 +423,7 @@ def _workpackage_items(scope: dict[str, str]) -> Rows:
     open_by_subject = store.review_open_reasons_many([work_runs.review_subject(i) for i in wp["items"]])
     owners = work_views.run_packages()  # 153: not another package's runs' to-dos
     states = work_runs.item_states(wp["id"], wp["items"])
-    signals = _split_signals(wp)
+    signals, pdf_pages = _split_signals(wp)
     if signals:  # 320: only a package with a batch scan split or a suggestion of one shows its columns
         after_state = next(n for n, c in enumerate(cols) if c.key == "state") + 1
         cols[after_state:after_state] = [col("split", "Batch scan split", "enum", labels="item_split", badge=True),
@@ -434,6 +434,7 @@ def _workpackage_items(scope: dict[str, str]) -> Rows:
         reasons = len(work_views.own_reasons(open_by_subject[work_runs.review_subject(i)], wp["id"], owners))
         signal, parts = signals.get(i["item_id"], (None, None))
         rows.append({"_key": i["item_id"], "_wp": wp["id"], "_removed": False, "_run": st["run_id"], "item_id": i["item_id"],
+                     "_pages": pdf_pages.get(i["item_id"]),  # 320: a PDF's page count, once read (one page: no split)
                      **_name_fields(i, titles, names[i["item_id"]], choice),
                      "state": "split" if signal == "split" else st["state"], "run_mode": st["mode"],
                      "run_at": st["run_at"], "final_status": shown_final(st["final_status"], reasons),
@@ -456,10 +457,10 @@ def _workpackage_items(scope: dict[str, str]) -> Rows:
     return cols, rows
 
 
-def _split_signals(wp: dict[str, Any]) -> dict[str, tuple[str, int | None]]:
+def _split_signals(wp: dict[str, Any]) -> tuple[dict[str, tuple[str, int | None]], dict[str, int]]:
     """320: per item of the package, its batch scan split signal and number of parts: `split` (the original, split
     into that many parts), `part` (a part of a split), `suggested` (a PDF whose kept boundary suggestion names several
-    documents, not split yet: a person looks at it)."""
+    documents, not split yet: a person looks at it); and each PDF's page count, once its suggestion read it."""
     from jav.app import item_split, split_suggestions
 
     splits = item_split.active(wp["id"])
@@ -468,12 +469,15 @@ def _split_signals(wp: dict[str, Any]) -> dict[str, tuple[str, int | None]]:
         out[original] = ("split", len(split["parts"]))
         for part in split["parts"]:
             out[part["item_id"]] = ("part", None)
-    pdfs = [i["item_id"] for i in wp["items"] if str(i["source_path"]).lower().endswith(".pdf") and i["item_id"] not in out]
+    pdfs = [i["item_id"] for i in wp["items"] if str(i["source_path"]).lower().endswith(".pdf")]
+    pages: dict[str, int] = {}
     for sha, kept in split_suggestions.of_many(pdfs).items():
+        if kept.get("page_count"):
+            pages[sha] = int(kept["page_count"])
         s = kept.get("suggestion") or {}
-        if kept["state"] == "done" and s.get("several"):
+        if sha not in out and kept["state"] == "done" and s.get("several"):
             out[sha] = ("suggested", len(s["parts"]))
-    return out
+    return out, pages
 
 
 def shown_final(final_status: str | None, open_reasons: int) -> str | None:

@@ -116,7 +116,7 @@ def test_the_item_list_shows_the_split_signal_only_where_there_is_one(env) -> No
     columns, rows = _rows(env)
     keys = [c["key"] for c in columns]
     assert keys[keys.index("state") + 1:keys.index("state") + 3] == ["split", "split_parts"]
-    assert (rows[0]["split"], rows[0]["split_parts"]) == ("suggested", 2)
+    assert (rows[0]["split"], rows[0]["split_parts"], rows[0]["_pages"]) == ("suggested", 2, 3)
     c = env["client"]
     r = c.post(_url(env), headers=HUMAN, json={"expected_revision": env["wp"]["revision"], "parts": [[1], [2]],
                                                "left_out": {"3": "blank page"}})

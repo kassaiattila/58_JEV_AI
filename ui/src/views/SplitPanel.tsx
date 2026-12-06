@@ -1,7 +1,8 @@
 // 320 (batch scan split; the owner's decisions of 2026-12-06): a batch's PDF in which several documents were scanned
 // one after another is cut into one part per document. The panel opens above the item list, as the removal form does:
 // each document's pages in a row of their own, each page with "New document from here" and "Leave out" (a left-out page
-// needs its reason); the code's suggestion is the starting point when the PDF is not split yet. Saving writes the parts
+// needs its reason; a document's first page offers "Join to the previous document" instead); the code's suggestion
+// is the starting point when the PDF is not split yet. Saving writes the parts
 // as items of the batch; the original stays in the list, marked, and no run processes it. A split can be made again or
 // undone with a reason.
 import { useState, type FormEvent } from "react";
@@ -193,8 +194,8 @@ function PageTile({ n, src, starts, suggested, onToggleStart, onLeaveOut }: {
       <img className="split-thumb" src={src} alt={t("Page {{n}}", { n })} loading="lazy" />
       <span className="small">{t("Page {{n}}", { n })}{suggested ? <span className="muted"> · {t("suggested start")}</span> : null}</span>
       {onToggleStart ? (
-        <button type="button" className="secondary small-btn" aria-pressed={starts} onClick={onToggleStart}>
-          {t("New document from here")}</button>
+        <button type="button" className="secondary small-btn" onClick={onToggleStart}>
+          {starts ? t("Join to the previous document") : t("New document from here")}</button>
       ) : null}
       <button type="button" className="quiet small-btn" onClick={onLeaveOut}>{t("Leave out")}</button>
     </li>
