@@ -154,6 +154,26 @@
     "tests/test_item_split_320.py"
    ],
    "why": "the clean-up runs when releasing the copies fails"
+  },
+  {
+   "id": "clean-up-before-refusal",
+   "file": "jav/app/work.py",
+   "old": "        if c.execute(\"SELECT 1 FROM runs WHERE workpackage_id=? LIMIT 1\", (wp_id,)).fetchone() is not None:",
+   "new": "        _follow_up(_AFTER_DELETE, wp_id, [])\n        if c.execute(\"SELECT 1 FROM runs WHERE workpackage_id=? LIMIT 1\", (wp_id,)).fetchone() is not None:",
+   "tests": [
+    "tests/test_item_split_320.py"
+   ],
+   "why": "a refused deletion keeps the batch's parts"
+  },
+  {
+   "id": "clean-up-leaves-root",
+   "file": "jav/app/item_split.py",
+   "old": "    if folder.parent == root and folder.is_dir():",
+   "new": "    if folder.is_dir():",
+   "tests": [
+    "tests/test_item_split_320.py"
+   ],
+   "why": "the clean-up never removes the parts' root or above"
   }
  ]
 }

@@ -304,3 +304,33 @@ def test_the_clean_up_runs_when_releasing_the_copies_fails(batch, monkeypatch) -
     with pytest.raises(RuntimeError):
         work.delete_workpackage(wp["id"], actor="tester")
     assert not (store.current_path().parent / "split-parts" / wp["id"]).exists()
+
+
+def test_a_refused_deletion_keeps_the_batch_s_parts_and_records(batch) -> None:
+    import json as _json
+
+    wp, original = batch
+    item_split.split_item(wp["id"], original["item_id"], parts=[[1, 2], [3, 4]], expected_revision=wp["revision"],
+                          actor="tester")
+    with store.connect() as c:  # a run of the batch: it can only be hidden
+        c.execute("INSERT INTO runs(run_id, workpackage_id, dedup_key, mode, assignment_revision, recipe_id, recipe_version,"
+                  " recipe_hash, recipe, params, input, input_hash, status, approval, actor, created_at)"
+                  " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                  ("run-x", wp["id"], "run-x", "shadow", 1, "processing", 1, "h", "{}", "{}", _json.dumps({"items": []}),
+                   "h", "done", None, "tester", "2026-12-06T09:00:00+00:00"))
+    with pytest.raises(work.NotReady):
+        work.delete_workpackage(wp["id"], actor="tester")
+    folder = store.current_path().parent / "split-parts" / wp["id"]
+    assert any(folder.rglob("*.pdf"))  # the parts are its items' originals
+    with store.connect() as c:
+        assert c.execute("SELECT COUNT(*) FROM item_splits WHERE workpackage_id=?", (wp["id"],)).fetchone()[0] == 1
+
+
+def test_the_clean_up_never_leaves_the_parts_root(batch) -> None:
+    wp, original = batch
+    item_split.split_item(wp["id"], original["item_id"], parts=[[1, 2], [3, 4]], expected_revision=wp["revision"],
+                          actor="tester")
+    root = store.current_path().parent / "split-parts"
+    for odd in ("", ".", ".."):
+        item_split._remove_parts(odd, [])
+    assert any((root / wp["id"]).rglob("*.pdf")) and store.current_path().is_file()
