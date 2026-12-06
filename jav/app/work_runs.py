@@ -173,7 +173,8 @@ def run_rows(wp_id: str | None = None) -> list[dict[str, Any]]:
            " AND x.run_id < r.run_id || ';'"
            # 160-C (decision 163 D7): not the to-dos of an item left out of the release (as `excluded_items` says)
            " AND NOT EXISTS (SELECT 1 FROM workpackage_items wi WHERE r.approval IS NULL AND wi.workpackage_id=r.workpackage_id"
-           " AND wi.removed_revision IS NOT NULL AND x.run_id = r.run_id || ':' || substr(wi.item_id, 1, 16))"
+           " AND (wi.removed_revision IS NOT NULL OR wi.split_revision IS NOT NULL)"  # 320: a split original too
+           " AND x.run_id = r.run_id || ':' || substr(wi.item_id, 1, 16))"
            " AND NOT EXISTS (SELECT 1 FROM json_each(COALESCE(r.excluded_items, '[]')) e WHERE r.approval IS NOT NULL"
            " AND x.run_id = r.run_id || ':' || substr(e.value, 1, 16))) AS open_reasons"
            " FROM runs r JOIN workpackages w ON w.id=r.workpackage_id")
@@ -339,16 +340,17 @@ def trial_runs(flow_run_ids: Iterable[str | None]) -> set[str]:
 
 
 def _removed_from_package(c: sqlite3.Connection, run: dict[str, Any]) -> list[str]:
-    """The run's input items that are removed from its package now, in input order."""
+    """The run's input items that are removed from its package now, or (320) split into parts since, in input order."""
     removed = {r["item_id"] for r in c.execute("SELECT item_id FROM workpackage_items WHERE workpackage_id=?"
-                                               " AND removed_revision IS NOT NULL", (run["workpackage_id"],))}
+                                               " AND (removed_revision IS NOT NULL OR split_revision IS NOT NULL)",
+                                               (run["workpackage_id"],))}
     return [i["item_id"] for i in run["input"]["items"] if i["item_id"] in removed]
 
 
 def excluded_items(run: dict[str, Any]) -> list[str]:
     """160-C (decision 163 D7): the run's items whose result is not released. For an approved run, those removed from
     its package before the approval (recorded with it, so a later removal or restore changes nothing: decision 160
-    D1); for any other run, those removed now."""
+    D1); for any other run, those removed now, and (320) those split into parts since."""
     if run.get("approval"):
         return list(run.get("excluded_items") or [])
     with store.connect() as c:

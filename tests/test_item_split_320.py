@@ -148,3 +148,53 @@ def test_a_stale_page_and_a_part_are_refused_without_a_change(batch) -> None:
     with pytest.raises(KeyError):
         item_split.split_item(wp["id"], "0" * 64, parts=[[1]], expected_revision=after["revision"], actor="tester")
     assert item_split.page_count(wp["id"], original["item_id"]) == 4
+
+
+def _processed(wp_id: str, item_id: str, run_id: str = "run-before") -> None:
+    """A finished trial run of the package that left a result for the item (as before its split)."""
+    from jav.core import store as st
+
+    at = "2026-12-06T09:00:00+00:00"
+    flow = work_runs.flow_run_id(run_id, item_id)
+    with st.connect() as c:
+        c.execute("INSERT INTO runs(run_id, workpackage_id, dedup_key, mode, assignment_revision, recipe_id, recipe_version,"
+                  " recipe_hash, recipe, params, input, input_hash, status, approval, actor, created_at)"
+                  " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                  (run_id, wp_id, run_id, "shadow", 1, "processing", 1, "h", "{}", "{}",
+                   json.dumps({"items": [{"item_id": item_id, "kind": "document"}]}), "h", "done", None, "tester", at))
+        c.execute("INSERT INTO run_items(run_id, item_id, status, final_status, flow_run_id, updated_at) VALUES (?,?,?,?,?,?)",
+                  (run_id, item_id, "done", "done", flow, at))
+    st.insert_datapoints(run_id=flow, doc_id=item_id, doc_type="invoice_hu", arm="S",
+                         datapoints={"invoice_number": "MINTA-001"}, field_conf={}, validation=[], route="auto",
+                         review_reasons=[], final_status="done")
+
+
+def test_a_result_made_before_the_split_no_longer_counts_and_counts_again_after_an_undo(batch) -> None:
+    from jav.app import package_result
+    from jav.domains.finance import reconcile_package
+
+    wp, original = batch
+    _processed(wp["id"], original["item_id"])
+
+    def counted() -> set[str]:
+        with store.connect() as c:
+            return set(package_result.counted_documents(c))
+
+    def run() -> dict:
+        return {"workpackage_id": wp["id"], "approval": None, "input": {"items": [{"item_id": original["item_id"]}]}}
+
+    assert original["item_id"] in counted() and work_runs.excluded_items(run()) == []
+    marks = [reconcile_package.inputs_mark(keep_seconds=10**9)]
+    split = item_split.split_item(wp["id"], original["item_id"], parts=[[1, 2], [3, 4]],
+                                  expected_revision=wp["revision"], actor="tester")
+    marked = next(i for i in split["items"] if i["item_id"] == original["item_id"])
+    assert marked["split_revision"] == split["revision"]
+    assert original["item_id"] not in counted()  # the parts stand for it now
+    assert work_runs.excluded_items(run()) == [original["item_id"]]  # an unapproved run does not release it
+    marks.append(reconcile_package.inputs_mark(keep_seconds=10**9))
+    undone = item_split.undo_split(wp["id"], original["item_id"], expected_revision=split["revision"], actor="tester",
+                                   reason="one document after all")
+    assert "split_revision" not in undone["items"][0]
+    assert original["item_id"] in counted() and work_runs.excluded_items(run()) == []
+    marks.append(reconcile_package.inputs_mark(keep_seconds=10**9))
+    assert len(set(marks)) == 3

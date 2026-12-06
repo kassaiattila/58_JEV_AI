@@ -134,6 +134,74 @@ def cmd_wp_assign(args):
     return _out(args, a, f"Assigned: {a['recipe_id']} {a['params']} (assignment {a['revision']})")
 
 
+def _pages_plan(text: str) -> list[list[int]]:
+    """320: "1-2,3,5-7" -> [[1, 2], [3], [5, 6, 7]]."""
+    parts = []
+    for chunk in text.split(","):
+        first, _, last = chunk.strip().partition("-")
+        try:
+            a, b = int(first), int(last or first)
+        except ValueError as exc:
+            raise argparse.ArgumentTypeError(f"not a page or a page range: {chunk.strip()!r}") from exc
+        parts.append(list(range(a, b + 1)))
+    return parts
+
+
+def _left_out(texts: list[str]) -> dict[int, str]:
+    """320: ["4=blank page"] -> {4: "blank page"}."""
+    out = {}
+    for text in texts:
+        page, _, reason = text.partition("=")
+        try:
+            out[int(page)] = reason.strip()
+        except ValueError as exc:
+            raise argparse.ArgumentTypeError(f"not a page=reason: {text!r}") from exc
+    return out
+
+
+def cmd_wp_split(args):
+    """320: a batch's PDF item - its suggestion and split shown, split by the given parts, or the split undone."""
+    from jav.app import item_split, work
+    try:
+        if args.undo:
+            if not args.reason:
+                print("an undo needs --reason")
+                return 2
+            wp = item_split.undo_split(args.wp, args.item, expected_revision=work.get(args.wp)["revision"],
+                                       actor=args.actor, reason=args.reason)
+            return _out(args, wp, f"Split undone; the batch is at version {wp['revision']}")
+        if args.parts:
+            wp = item_split.split_item(args.wp, args.item, parts=_pages_plan(args.parts),
+                                       left_out=_left_out(args.leave_out or []),
+                                       expected_revision=work.get(args.wp)["revision"], actor=args.actor)
+            split = item_split.active(args.wp).get(args.item) or {}
+            return _out(args, split, f"Split into {len(split.get('parts', []))} part(s); the batch is at version "
+                                     f"{wp['revision']}")
+    except (KeyError, ValueError, argparse.ArgumentTypeError, work.RevisionConflict) as exc:
+        print(f"refused: {exc}")
+        return 2
+    try:
+        view = item_split.view(args.wp, args.item)
+    except (KeyError, ValueError) as exc:
+        print(f"refused: {exc}")
+        return 2
+    lines = [f"{view['name']}: {view['page_count']} page(s)"]
+    kept = view["suggestion"]
+    if kept is None:
+        lines.append("Suggestion: not made yet")
+    elif kept["suggestion"]:
+        s = kept["suggestion"]
+        lines.append(f"Suggestion: {len(s['parts'])} part(s) {s['parts']}" + (" (sure)" if s["sure"] else " (not sure)"))
+    else:
+        lines.append(f"Suggestion: none ({kept['state']})")
+    if view["split"]:
+        lines.append(f"Split (version {view['split']['version']}): " + ", ".join(str(p["pages"]) for p in view["split"]["parts"])
+                     + "".join(f"; page {k} left out: {v}" for k, v in view["split"]["left_out"].items()))
+    if view["part_of"]:
+        lines.append(f"A part of {view['part_of']['original']} (pages {view['part_of']['pages']})")
+    return _out(args, view, "\n".join(lines))
+
+
 def cmd_run_start(args):
     from jav.app import work_readiness, work_runs
     ready = work_readiness.readiness(args.wp)
@@ -416,6 +484,14 @@ def register(sub) -> None:
     p.add_argument("--engine", choices=engines.ids(),  # 265: the engine registry's (configs/engines.json)
                    help="; ".join(f"{e} = {engines.get(e).label}" for e in engines.ids()))
     p.add_argument("--note")
+    p.add_argument("--actor", default="cli")
+    p = add("wp-split", cmd_wp_split, "a batch's PDF item: its boundary suggestion and split, split it, or undo it")
+    p.add_argument("wp")
+    p.add_argument("item", help="the item's fingerprint")
+    p.add_argument("--parts", help='the parts in page order, e.g. "1-2,3,5-7"')
+    p.add_argument("--leave-out", action="append", metavar="PAGE=REASON", help="a page left out, with its reason")
+    p.add_argument("--undo", action="store_true", help="undo the split (with --reason)")
+    p.add_argument("--reason")
     p.add_argument("--actor", default="cli")
     p = add("run-start", cmd_run_start, "start a run with a fixed input (idempotent)")
     p.add_argument("wp")

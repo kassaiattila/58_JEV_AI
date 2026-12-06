@@ -13,7 +13,9 @@ undone split's original is processed again.
   shared intake's `within`). The same plan again changes nothing.
 - `undo_split` removes the parts with the person's reason and marks the split undone, in one revision step.
 - `runnable(wp)` is the package without its split originals: what a run's readiness check, its start and the pending
-  items read, so a split original never goes into a run's frozen input.
+  items read, so a split original never goes into a run's frozen input. The item itself is marked (`work.mark_split`),
+  so a result it had before the split no longer counts, and a run not yet approved leaves it out of its release, as
+  it does a removed item.
 - A part is linked to its original here, by its pages, not through the item's parent (that means an email's
   attachment, which the email routing and the quote request read).
 """
@@ -88,10 +90,9 @@ def parts_of(wp_id: str) -> dict[str, dict[str, Any]]:
 
 def runnable(wp: dict[str, Any]) -> dict[str, Any]:
     """The package (`work.get`) without its split originals in force: what a run reads."""
-    originals = set(active(wp["id"]))
-    if not originals:
+    if not any(i.get("split_revision") for i in wp["items"]):
         return wp
-    return {**wp, "items": [i for i in wp["items"] if i["item_id"] not in originals]}
+    return {**wp, "items": [i for i in wp["items"] if not i.get("split_revision")]}
 
 
 def check_plan(page_count: int, parts: list[list[int]], left_out: dict[int, str] | None = None
@@ -140,6 +141,22 @@ def page_count(wp_id: str, item_id: str) -> int:
     """The number of pages of the batch's PDF item, from its verified bytes."""
     data = _source(_item(work.get(wp_id), item_id))
     return int(isolated_pdf.run(isolated_pdf.page_count, kind="read", path=data))
+
+
+def view(wp_id: str, item_id: str) -> dict[str, Any]:
+    """What a person needs to split the batch's item, nothing written: its pages, the suggestion kept for its content
+    (`jav.app.split_suggestions`; None while it is not made), its split in force (None: not split), and, for a part,
+    its original and pages. KeyError: no such item in use; ValueError: not a PDF."""
+    from jav.app import split_suggestions
+
+    wp = work.get(wp_id)
+    item = _item(wp, item_id)
+    part = parts_of(wp_id).get(item_id)
+    kept = split_suggestions.of(item["sha256"])
+    count = kept["page_count"] if kept and kept.get("page_count") else int(
+        isolated_pdf.run(isolated_pdf.page_count, kind="read", path=_source(item)))
+    return {"workpackage_id": wp_id, "revision": wp["revision"], "item_id": item_id, "name": Path(item["source_path"]).name,
+            "page_count": count, "suggestion": kept, "split": active(wp_id).get(item_id), "part_of": part}
 
 
 def _part_name(source_path: str, pages: list[int]) -> str:
@@ -193,6 +210,7 @@ def split_item(wp_id: str, item_id: str, *, parts: list[list[int]], left_out: di
                       (wp_id, item_id, version, "active", count, json.dumps(new_parts), json.dumps({str(k): v for k, v in
                                                                                                    left.items()}),
                        source, rules_version, rev, now, by, by_id))
+            work.mark_split(c, wp_id, item_id, rev)
             decisions.record(c, DECISION_KIND, f"{wp_id}#{item_id}", "split", actor=actor, workpackage_id=wp_id, at=now,
                              value={"parts": plan, "left_out": {str(k): v for k, v in left.items()}, "source": source})
 
@@ -220,6 +238,7 @@ def undo_split(wp_id: str, item_id: str, *, expected_revision: int, actor: ident
                       current["version"])).rowcount != 1:
             raise explained(work.RevisionConflict, "the split changed while it was being undone")
         work.mark_removed(c, wp_id, [p["item_id"] for p in current["parts"]], rev, actor=actor, reason=reason)
+        work.mark_split(c, wp_id, item_id, None)
         decisions.record(c, DECISION_KIND, f"{wp_id}#{item_id}", "undo", actor=actor, note=reason, workpackage_id=wp_id,
                          at=now)
         work.record_event(c, wp_id, "item_split_undo", actor, {"item_id": item_id, "reason": reason})
@@ -228,4 +247,4 @@ def undo_split(wp_id: str, item_id: str, *, expected_revision: int, actor: ident
 
 
 __all__ = ["AGAIN_REASON", "DECISION_KIND", "active", "check_plan", "page_count", "parts_of", "runnable", "split_item",
-           "undo_split"]
+           "undo_split", "view"]

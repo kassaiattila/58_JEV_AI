@@ -464,8 +464,10 @@ WORKSPACE_INPUTS: dict[str, str | None] = {
     # items removed from a package (`package_result.counted_documents`)
     "runs": "(SELECT group_concat(run_id || ':' || mode || ':' || (status = 'cancelled') || ':' || COALESCE(approval, ''), '|')"
             " FROM runs)",
-    "workpackage_items": "(SELECT group_concat(workpackage_id || ':' || item_id || ':' || removed_revision, '|')"
-                         " FROM workpackage_items WHERE removed_revision IS NOT NULL)",
+    # 320: a split original's results no longer count either (`package_result._DOCUMENT_RUNS`)
+    "workpackage_items": "(SELECT group_concat(workpackage_id || ':' || item_id || ':' || COALESCE(removed_revision, '')"
+                         " || ':' || COALESCE(split_revision, ''), '|')"
+                         " FROM workpackage_items WHERE removed_revision IS NOT NULL OR split_revision IS NOT NULL)",
     "duplicate_decisions": "(SELECT group_concat(pair_key || ':' || decision || ':' || decided_at, '|') FROM duplicate_decisions)",
     "statement_choices": None,
     "reconcile_decisions": "(SELECT group_concat(pair_key || ':' || decision || ':' || decided_at, '|') FROM reconcile_decisions)",

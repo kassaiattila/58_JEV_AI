@@ -66,6 +66,8 @@ CREATE TABLE IF NOT EXISTS workpackage_items (
     removed_by  TEXT,
     removed_by_id TEXT,                        -- 229 (SZ2c): the stable ids beside the names (`jav.core.identity`)
     removed_reason TEXT,
+    split_revision INTEGER,                    -- 320: the revision it was split into parts at (it stays, but no run reads it
+                                               -- and its results do not count, as a removed item's); NULL: not split
     PRIMARY KEY (workpackage_id, item_id)
 );
 CREATE TABLE IF NOT EXISTS recipe_assignments (
@@ -145,6 +147,7 @@ def _migrate(conn) -> None:
         "instance": "TEXT",  # source instance: the unchanging copy made when the item was added
         # 160-C S1 (decision 163 D2): who removed an item, when and why
         "removed_at": "TEXT", "removed_by": "TEXT", "removed_reason": "TEXT",
+        "split_revision": "INTEGER",  # 320: split into parts (`jav/app/item_split.py`)
     })
     # 061: the person responsible for the package (a name from the name list)
     store.add_columns(conn, "workpackages", {"owner": "TEXT"})
@@ -616,6 +619,13 @@ def mark_removed(c: Any, wp_id: str, ids: Iterable[str], rev: int, *, actor: ide
                   [(rev, now, by, by_id, reason, wp_id, i) for i in ids])
 
 
+def mark_split(c: Any, wp_id: str, item_id: str, rev: int | None) -> None:
+    """320: the item is split into parts at revision `rev` (None: not any more), in the caller's write transaction. A
+    split item stays in the package, but no run reads it and its results do not count, as a removed item's
+    (`jav/app/item_split.py`)."""
+    c.execute("UPDATE workpackage_items SET split_revision=? WHERE workpackage_id=? AND item_id=?", (rev, wp_id, item_id))
+
+
 def in_revision(wp_id: str, expected_revision: int, step: Callable[[Any, int], None]) -> dict[str, Any]:
     """320: `step(connection, new revision)` as one revision step of the package's input, under the write lock (a stale
     page gets a conflict first); returns the package. For another module's change of the items (undoing a batch scan
@@ -775,12 +785,13 @@ def get(wp_id: str) -> dict[str, Any]:
         if row is None:
             raise KeyError(wp_id)
         items = [dict(r) for r in c.execute(
-            "SELECT item_id, kind, source_path, sha256, added_revision, parent_item_id, instance FROM workpackage_items"
-            " WHERE workpackage_id=? AND removed_revision IS NULL ORDER BY source_path", (wp_id,))]
-    for i in items:  # 058 K5.2: only an attachment has a parent (the shape of old items is unchanged)
-        parent = i.pop("parent_item_id")
-        if parent:
-            i["parent_item_id"] = parent
+            "SELECT item_id, kind, source_path, sha256, added_revision, parent_item_id, instance, split_revision"
+            " FROM workpackage_items WHERE workpackage_id=? AND removed_revision IS NULL ORDER BY source_path", (wp_id,))]
+    for i in items:  # 058 K5.2: only an attachment has a parent (the shape of old items is unchanged); 320: likewise
+        for optional in ("parent_item_id", "split_revision"):  # only a split original has its split's revision
+            value = i.pop(optional)
+            if value:
+                i[optional] = value
     return {**dict(row), "items": items, "assignment": work_recipes.current_assignment(wp_id)}
 
 

@@ -111,8 +111,9 @@ class CountedDocument:
 
 
 # Per document, the counted result row of a run across every package it is in use in, in the order of `_COUNTED`, of
-# the finished run items that left one. A run item whose package item was removed does not count (decision 160 D3); a
-# run item of no package item (only in synthetic test stores) does.
+# the finished run items that left one. A run item whose package item was removed does not count (decision 160 D3), nor
+# (320) one whose package item was split into parts since (its parts' results count instead); a run item of no package
+# item (only in synthetic test stores) does.
 _DOCUMENT_RUNS = """
 SELECT item_id, seq, run_id, mode, approval FROM (
     SELECT ri.item_id, d.rowid AS seq, r.run_id, r.mode, r.approval,
@@ -123,7 +124,7 @@ SELECT item_id, seq, run_id, mode, approval FROM (
     JOIN datapoints d ON d.run_id = ri.flow_run_id AND d.doc_id = ri.item_id
     WHERE r.status <> 'cancelled' AND ri.status = 'done' AND NOT EXISTS (
         SELECT 1 FROM workpackage_items wi WHERE wi.workpackage_id = r.workpackage_id AND wi.item_id = ri.item_id
-        AND wi.removed_revision IS NOT NULL){only})
+        AND (wi.removed_revision IS NOT NULL OR wi.split_revision IS NOT NULL)){only})
 WHERE pick = 1
 """
 

@@ -219,7 +219,8 @@ def found(*, record_type: str = TYPE) -> list[tuple[str, str]]:
                            " JOIN run_items ri ON ri.flow_run_id = d.run_id AND ri.item_id = d.doc_id"
                            " JOIN runs r ON r.run_id = ri.run_id JOIN workpackage_items wi"
                            " ON wi.workpackage_id = r.workpackage_id AND wi.item_id = ri.item_id"
-                           " WHERE d.doc_type = ? AND wi.removed_revision IS NULL", (record_type,)):
+                           " WHERE d.doc_type = ? AND wi.removed_revision IS NULL"
+                           " AND wi.split_revision IS NULL", (record_type,)):  # 320: its parts stand for a split one
             out.append((r[0], r[2] or r[1]))  # an attachment stands for its email
     return list(dict.fromkeys(out))
 

@@ -75,6 +75,16 @@ class RemoveItems(ItemIds):
     reason: Annotated[str, Field(min_length=1, max_length=500)]
 
 
+Page = Annotated[int, Field(ge=1, le=5000)]
+
+
+class SplitItem(Revision):
+    """320: a batch scan split's plan: the parts in page order (1-based pages, each a run of pages that follow one
+    another) and the pages left out, each with its reason; every page once (the operation checks it)."""
+    parts: Annotated[list[Annotated[list[Page], Field(min_length=1, max_length=5000)]], Field(min_length=1, max_length=500)]
+    left_out: Annotated[dict[Page, Annotated[str, Field(min_length=1, max_length=500)]], Field(max_length=5000)] = {}
+
+
 class OwnSettingsVersion(In):
     """285 (S3): the version of the package's own settings the page read (`meta_revision`); a change made
     meanwhile is refused (409) instead of overwritten. Left out: not checked (a script's own call)."""
@@ -274,6 +284,32 @@ def routes(app: FastAPI, r: str) -> None:
     def restore_item(wp_id: WpId, item_id: ItemId, body: Revision, who: Annotated[identity.Actor, Depends(human_actor)]) -> dict[str, Any]:
         """160-C S1: a removed item back in the package (it takes part in the next run)."""
         work.restore_item(wp_id, item_id, expected_revision=body.expected_revision, actor=who)
+        return work_views.workpackage_view(wp_id)
+
+    @app.get(r + "/workpackages/{wp_id}/items/{item_id}/split")
+    def item_split_view(wp_id: WpId, item_id: ItemId) -> dict[str, Any]:
+        """320: what splitting the PDF item needs, nothing written: its pages, the suggestion kept for it, its split in
+        force, and for a part its original and pages."""
+        from jav.app import item_split
+
+        return item_split.view(wp_id, item_id)
+
+    @app.post(r + "/workpackages/{wp_id}/items/{item_id}/split")
+    def split_item(wp_id: WpId, item_id: ItemId, body: SplitItem, who: Annotated[identity.Actor, Depends(human_actor)]) -> dict[str, Any]:
+        """320: the PDF item split into parts by a person (again, with other boundaries, if it is split already); the
+        same plan again changes nothing."""
+        from jav.app import item_split
+
+        item_split.split_item(wp_id, item_id, parts=body.parts, left_out=body.left_out,
+                              expected_revision=body.expected_revision, actor=who)
+        return work_views.workpackage_view(wp_id)
+
+    @app.post(r + "/workpackages/{wp_id}/items/{item_id}/split/undo")
+    def undo_item_split(wp_id: WpId, item_id: ItemId, body: RemoveItem, who: Annotated[identity.Actor, Depends(human_actor)]) -> dict[str, Any]:
+        """320: the split undone with a reason: its parts are removed, and the original is processed again."""
+        from jav.app import item_split
+
+        item_split.undo_split(wp_id, item_id, expected_revision=body.expected_revision, actor=who, reason=body.reason)
         return work_views.workpackage_view(wp_id)
 
     def _item_source(wp_id: str, item_id: str) -> tuple[Path, bytes]:

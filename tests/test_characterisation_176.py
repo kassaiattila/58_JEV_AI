@@ -50,7 +50,7 @@ def _routes() -> list[APIRoute]:
 
 # --- the addresses of the local service ---------------------------------------------------------------------------------
 
-ROUTE_COUNT = 234  # (method, path) pairs of 176 routes: the unknown-address answer has five methods
+ROUTE_COUNT = 237  # (method, path) pairs of 176 routes: the unknown-address answer has five methods
 # 178 (plan 170 L4): nine new addresses on purpose - the own output templates (list, upload, activate, retire, file,
 # preview), a package's choice of them (read, choose) and the utility cost's workbook (jav/service/api_outputs.py)
 # 181 (plan 170 L5): three more on purpose - the package roles, and a package's scope given and taken away
@@ -110,7 +110,8 @@ ROUTE_COUNT = 234  # (method, path) pairs of 176 routes: the unknown-address ans
 # 264 (plan G, G1): three more, the partner proposals recorded, dismissed and restored (`jav/service/api_partners.py`)
 # 279: two more, this machine's Azure state and its free check (`jav/service/api_system.py`)
 # 289: three more, the owner's overall budget read, set and corrected (`jav/service/api_settings.py`)
-ROUTE_TABLE = "685e124e3c9f9a9d362eed8254c4f4d848f46f6bef72bb034274027c70313543"
+# 320: three more, a batch scan's PDF item: its split read, made and undone (`jav/service/api_workpackages.py`)
+ROUTE_TABLE = "73e0459558b526208cce22e97c27189b42ab1ebcba67b7e930c547d1a62b87cd"
 
 
 def test_the_service_has_these_addresses() -> None:
