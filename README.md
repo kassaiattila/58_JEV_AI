@@ -2,7 +2,7 @@
 
 A multilingual framework for AI flows that read documents and emails. It combines Burr (flow orchestration), Pydantic AI (GPT) and JEV/TypeSafe (typed judgements), keeps its data in a local SQLite database, and runs on Windows. The Hungarian invoice flows — document type recognition, invoice data extraction and email intent — are the reference flows against which the framework's quality is measured.
 
-**Current stable version: `v1.98.1`** (2026-12-06). What each release brought: [changelog](CHANGELOG.md).
+**Current stable version: `v1.98.2`** (2026-12-06). What each release brought: [changelog](CHANGELOG.md).
 
 ## Plain-language summary
 
@@ -73,7 +73,7 @@ Nothing of the legacy project is needed to run it. Details: [setup](docs/guides/
 ## Getting started
 
 ```powershell
-uv venv --python 3.12.15 .venv; uv pip install --require-hashes -r requirements-dev.lock   # a new machine, OCR, keys: docs/guides/SETUP.md
+uv venv --python 3.12.16 .venv; uv pip install --require-hashes -r requirements-dev.lock   # a new machine, OCR, keys: docs/guides/SETUP.md
 .\.venv\Scripts\Activate.ps1
 python -m jav.cli hooks-install        # data guard: checks before commit and push (once per clone)
 cd ui; npm ci; npm run build; cd ..    # the interface (before preflight, so its tests run too)
